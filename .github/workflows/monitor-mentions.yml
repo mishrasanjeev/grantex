@@ -44,28 +44,49 @@ jobs:
             echo "" >> report.md
           }
 
+          # On an error, gh api prints the error body to stdout, so a failed search used to
+          # land in the dashboard as raw JSON (for example a code-search 429). Keep the output
+          # only when the call succeeds; retry rate-limited searches, then say so plainly.
+          search_section() {
+            local title="$1"
+            local empty_message="$2"
+            local endpoint="$3"
+            local jq_filter="$4"
+            local out="$tmp_dir/search.md"
+
+            for attempt in 1 2 3; do
+              if gh api -X GET "$endpoint" --jq "$jq_filter" > "$out" 2> "$tmp_dir/search.err"; then
+                append_section "$title" "$empty_message" "$out"
+                return 0
+              fi
+              echo "::warning::${title}: attempt ${attempt} failed: $(head -c 300 "$tmp_dir/search.err")"
+              sleep $((attempt * 20))
+            done
+
+            echo "### ${title}" >> report.md
+            echo "- Not available this run: GitHub search refused the request 3 times (usually its rate limit). The next run tries again." >> report.md
+            echo "" >> report.md
+          }
+
           echo "## GitHub Mentions Report - $(date -u +%Y-%m-%d)" > report.md
           echo "" >> report.md
           echo "_Updated by the Monitor Mentions workflow. The issue body is replaced on each run so the dashboard stays readable._" >> report.md
           echo "" >> report.md
 
           # Search GitHub issues/PRs/discussions mentioning grantex (exclude our own repo).
-          gh api -X GET "search/issues?q=grantex+NOT+repo:mishrasanjeev/grantex&sort=created&order=desc&per_page=10" \
-            --jq '.items[] | "- [\(.title)](\(.html_url)) - \(.repository_url | split("/") | .[-2:] | join("/")) - \(.created_at | split("T")[0])"' \
-            > "$tmp_dir/issues.md" 2>/dev/null || true
-          append_section "GitHub Code & Issues" "No new mentions found" "$tmp_dir/issues.md"
+          search_section "GitHub Code & Issues" "No new mentions found" \
+            "search/issues?q=grantex+NOT+repo:mishrasanjeev/grantex&sort=created&order=desc&per_page=10" \
+            '.items[] | "- [\(.title)](\(.html_url)) - \(.repository_url | split("/") | .[-2:] | join("/")) - \(.created_at | split("T")[0])"'
 
           # Search GitHub repos mentioning grantex.
-          gh api -X GET "search/repositories?q=grantex+NOT+user:mishrasanjeev&sort=updated&order=desc&per_page=10" \
-            --jq '.items[] | "- [\(.full_name)](\(.html_url)) - \(.description // "No description") - \(.stargazers_count) stars"' \
-            > "$tmp_dir/repositories.md" 2>/dev/null || true
-          append_section "GitHub Repositories" "No new repos found" "$tmp_dir/repositories.md"
+          search_section "GitHub Repositories" "No new repos found" \
+            "search/repositories?q=grantex+NOT+user:mishrasanjeev&sort=updated&order=desc&per_page=10" \
+            '.items[] | "- [\(.full_name)](\(.html_url)) - \(.description // "No description") - \(.stargazers_count) stars"'
 
-          # Search GitHub code references.
-          gh api -X GET "search/code?q=grantex+NOT+repo:mishrasanjeev/grantex&sort=indexed&order=desc&per_page=10" \
-            --jq '.items[] | "- [\(.repository.full_name)/\(.name)](\(.html_url))"' \
-            > "$tmp_dir/code.md" 2>/dev/null || true
-          append_section "GitHub Code References" "No code references found" "$tmp_dir/code.md"
+          # Search GitHub code references outside our own repositories (code search has the tightest rate limit).
+          search_section "GitHub Code References" "No code references found" \
+            "search/code?q=grantex+NOT+user:mishrasanjeev&sort=indexed&order=desc&per_page=10" \
+            '.items[] | "- [\(.repository.full_name)/\(.name)](\(.html_url))"'
 
       - name: Check npm download trends
         run: |
@@ -82,10 +103,14 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "### PyPI Downloads (recent)" >> report.md
+          # Weekly downloads come from pypistats.org (the PyPI JSON API has no download counts).
+          echo "### PyPI Downloads (last 7 days)" >> report.md
           for pkg in "grantex" "grantex-crewai" "grantex-openai-agents" "grantex-adk" "grantex-fastapi" "grantex-a2a"; do
             VERSION=$(curl -fsS "https://pypi.org/pypi/${pkg}/json" 2>/dev/null | jq -r '.info.version // "not found"' 2>/dev/null || echo "unavailable")
-            echo "- \`${pkg}\`: latest v${VERSION}" >> report.md
+            DOWNLOADS=$(curl -fsS "https://pypistats.org/api/packages/${pkg}/recent" 2>/dev/null | jq -r '.data.last_week // "unavailable"' 2>/dev/null || echo "unavailable")
+            DOWNLOADS=${DOWNLOADS:-unavailable}
+            echo "- \`${pkg}\`: ${DOWNLOADS} downloads (latest v${VERSION})" >> report.md
+            sleep 1 # pypistats.org asks clients not to burst
           done
           echo "" >> report.md
 
@@ -108,13 +133,37 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "### Web Mentions (search hits)" >> report.md
-          # Best-effort checks for common sites where Grantex may be discussed.
-          for site in "reddit.com" "news.ycombinator.com" "dev.to" "medium.com" "stackoverflow.com"; do
-            COUNT=$(curl -fsSL "https://www.google.com/search?q=site:${site}+grantex+agent+authorization" -A "Mozilla/5.0" 2>/dev/null | grep -oi "grantex" | wc -l | tr -d '[:space:]' || true)
-            COUNT=${COUNT:-0}
-            echo "- ${site}: ~${COUNT} mention signals" >> report.md
-          done
+          # Each source is queried through its public search API for the exact word "grantex".
+          # (The previous Google scrape counted the search query echoed back in the results
+          # page, so every site showed about one "signal" whatever was really there.)
+          echo "### Web Mentions" >> report.md
+
+          HN=$(curl -fsS "https://hn.algolia.com/api/v1/search_by_date?query=grantex&typoTolerance=false&queryType=prefixNone&hitsPerPage=5" 2>/dev/null || true)
+          if [ -n "$HN" ]; then
+            echo "- Hacker News: $(jq -r '.nbHits' <<< "$HN") stories and comments" >> report.md
+            jq -r '.hits[] | "  - [\((.title // .story_title // "comment") | gsub("[\\[\\]]"; ""))](https://news.ycombinator.com/item?id=\(.objectID)) - \(.created_at | split("T")[0])"' <<< "$HN" >> report.md
+          else
+            echo "- Hacker News: unavailable this run" >> report.md
+          fi
+
+          SO=$(curl -fsS --compressed "https://api.stackexchange.com/2.3/search/advanced?q=grantex&site=stackoverflow&order=desc&sort=creation&pagesize=5&filter=total" 2>/dev/null || true)
+          SO_ITEMS=$(curl -fsS --compressed "https://api.stackexchange.com/2.3/search/advanced?q=grantex&site=stackoverflow&order=desc&sort=creation&pagesize=5" 2>/dev/null || true)
+          if [ -n "$SO" ] && [ -n "$SO_ITEMS" ]; then
+            echo "- Stack Overflow: $(jq -r '.total // 0' <<< "$SO") questions" >> report.md
+            jq -r '.items[]? | "  - [\(.title | gsub("[\\[\\]]"; ""))](\(.link)) - \(.creation_date | todate | split("T")[0])"' <<< "$SO_ITEMS" >> report.md
+          else
+            echo "- Stack Overflow: unavailable this run" >> report.md
+          fi
+
+          DEVTO=$(curl -fsS -A "grantex-mentions-monitor" "https://dev.to/api/articles?tag=grantex&per_page=5" 2>/dev/null || true)
+          if [ -n "$DEVTO" ]; then
+            echo "- dev.to: $(jq -r 'length' <<< "$DEVTO") recent articles tagged grantex" >> report.md
+            jq -r '.[] | "  - [\(.title | gsub("[\\[\\]]"; ""))](\(.url)) - \(.published_at | split("T")[0])"' <<< "$DEVTO" >> report.md
+          else
+            echo "- dev.to: unavailable this run" >> report.md
+          fi
+
+          echo "- Reddit and Medium: not checked (neither offers a search API that CI can call without an account)" >> report.md
           echo "" >> report.md
 
       - name: Publish dashboard to job summary
