@@ -5,7 +5,7 @@ go 1.26.1
 toolchain go1.26.11
 
 require (
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/lestrrat-go/jwx/v2 v2.1.7
 )
 

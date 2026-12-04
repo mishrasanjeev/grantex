@@ -17,7 +17,7 @@
     "@grantex/mpp": "file:../../packages/mpp",
     "@grantex/sdk": "file:../../packages/sdk-ts",
     "@types/express": "^5.0.6",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "typescript": "^7.0.2"
   },
   "overrides": {
