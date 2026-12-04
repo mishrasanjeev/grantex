@@ -1,7 +1,7 @@
 {
   "name": "@grantex/auth-service",
   "version": "0.1.0",
-  "description": "Grantex auth service \u2014 issues RS256 grant tokens",
+  "description": "Grantex auth service — issues RS256 grant tokens",
   "author": {
     "name": "Sanjeev Kumar",
     "email": "sanjeev@orchestrum.in"
@@ -23,7 +23,8 @@
     "esbuild": ">=0.25.0",
     "brace-expansion": "^5.0.8",
     "gaxios": "^7.3.1",
-    "zod": "4.6.7"
+    "zod": "4.6.7",
+    "ws": "^8.23.1"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",
