@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Security - Auth service image refresh (#2196)
+- The auth service now builds on digest-pinned Node 26.14.0 (Alpine) and the
+  runtime stage upgrades busybox, ssl_client, libcrypto3 and libssl3 to the
+  fixed Alpine builds (CVE-2026-140044, CVE-2026-107494, CVE-2026-124709).
+- `ws` is overridden to ^8.23.1 (CVE-2026-140009); viem pins 8.21.0 exactly.
+- Combines 85 Dependabot updates across the SDKs, examples, portal and
+  auth service; no API or behaviour change.
+
 ### Fixed - Atomic budget debit replay storage (#2049)
 - Migration `139` adds tenant/grant-scoped, hashed idempotency keys and request
   fingerprints. With `BUDGET_DEBIT_IDEMPOTENCY_ENABLED=true`, a matching retry
