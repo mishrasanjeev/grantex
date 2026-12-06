@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "files": {
+    "canonicalization/.gitattributes": "2e757c72e83927416bdc3a3db9dc99abe1322745c5bf1127f6e982574ceb3cb3",
+    "canonicalization/es6-numbers.json": "8f51687b42e0061fcd586dd5ec51c99acf3b792e4223d593fba36679a5dc1880",
+    "canonicalization/parity.json": "55fab6a8ebad9c7830d1e3caa4c4f1f36018cab2782ea26e8cf8e65bcee9df7c",
+    "canonicalization/README.md": "65d97896069b291f5ac24c2004e00f71f048318de295d1787fbf0d36c3c255a0",
+    "canonicalization/rfc8785/input/arrays.json": "e503b6d71d1afa595b1c74b1016445c944cd89f90418066b23de1aeda7d17563",
+    "canonicalization/rfc8785/input/french.json": "03676a951cd8753ac62589f72eb2105cc782c33425418cfe1d517c111f6e5d5a",
+    "canonicalization/rfc8785/input/structures.json": "d66893805be1784116af50af3110d08766c70a6b4aad93374723f72346e7aaa6",
+    "canonicalization/rfc8785/input/unicode.json": "4621864e014d4a805a563f55b9ea20aba4a2d2dc09c7394f625496998c00702c",
+    "canonicalization/rfc8785/input/values.json": "c4a041b503d6bc236036ef44db4dac499272f60fc22c40dc3b7a54870ba6f1c3",
+    "canonicalization/rfc8785/input/weird.json": "a3a905266bd4a49a969274ea69baa14ee0c4af0ead926d6fa2b7612b4af75387",
+    "canonicalization/rfc8785/outhex/arrays.txt": "e306733ca0c4da9595ebde73ec072c295f0f9ef0ea4aafc4d267d4a04988ce51",
+    "canonicalization/rfc8785/outhex/french.txt": "f9b3bfd02f4edb3d0a490703153d836db5ef0a2090a9d3357f8c3797e12d4043",
+    "canonicalization/rfc8785/outhex/structures.txt": "063ee2bc6fa3f93b2a131841315f5c6bf0ea7488cc128ed50725cabf5592627b",
+    "canonicalization/rfc8785/outhex/unicode.txt": "0471fea1ee0464e435a52510d2c187b216961a5e7e2665402ea9cb1cd04109ca",
+    "canonicalization/rfc8785/outhex/values.txt": "b8b802e82c7bead71a7841e27fce6458854eb72ffd0eaa51474dacdfbdf3ab64",
+    "canonicalization/rfc8785/outhex/weird.txt": "1061953c7129537722f9abd9de321c787120489d09f34ba58065bd77ba9a84b6",
+    "canonicalization/rfc8785/output/arrays.json": "099601b171cafed97c333f8878d68e7f8c8f795412adb34b2fdcf0e7c7beac42",
+    "canonicalization/rfc8785/output/french.json": "d99d0ebdcb0033cb858cfa830ae46bc0fb3309413b271f1da828c89901a27ed5",
+    "canonicalization/rfc8785/output/structures.json": "605f65004ec2db7692522a0852c22f1c989e036d547e88963d1a3143cf3195d5",
+    "canonicalization/rfc8785/output/unicode.json": "0d99aad92a125196ff887876643fd3206786a84ddce2cee52ba4ad256d2381d3",
+    "canonicalization/rfc8785/output/values.json": "2d5e01a318d0f0879ab568c4be289c8b1f64ef8921a53c6277d5e069978baacb",
+    "canonicalization/rfc8785/output/weird.json": "6af595a9aa80110b964b4de3f82a05fa6ae7423005019bacfa2620dddc4e94d1",
+    "oacp/oacp-artifact-jws-v1.json": "34ab328b26a60f0020e3234f98ccbf8f6ca6757adb33378a15555012c0fdeb59",
+    "oacp/oacp-mandates-v1-extra.json": "687235299deb9776db85ebd7e1f3dfc414eb8bd435d880bc71e872934909f268",
+    "oacp/oacp-mandates-v1.json": "b17eda1d9e43503faeb67092765027ef08b1dd8df33e0b340c4859d93d786914"
+  }
+}

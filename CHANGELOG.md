@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   candidate version changes alone are not evidence of publication.
 - Release the additive OACP artifact and mandate verification APIs in the Go
   minor version rather than a patch to the published v0.4.x line.
+- Bundle the unchanged shared OACP and canonicalization vectors with the Go
+  module, so its full tests work outside the monorepo; verify their byte parity.
 
 ### Fixed - MCP release metadata
 - Align the MCP 0.1.12 candidate package, registry metadata and protocol handshake.

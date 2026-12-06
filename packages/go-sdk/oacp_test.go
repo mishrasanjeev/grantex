@@ -80,7 +80,7 @@ func loadOacpFixture(t *testing.T) *oacpFixture {
 	t.Helper()
 	oacpFixtureOnce.Do(func() {
 		f := &oacpFixture{}
-		raw, err := os.ReadFile("../../spec/examples/oacp/oacp-artifact-jws-v1.json")
+		raw, err := os.ReadFile("testdata/shared-spec/oacp/oacp-artifact-jws-v1.json")
 		if err != nil {
 			oacpFixtureErr = err
 			return
@@ -1071,7 +1071,7 @@ func TestOacpStatusURIRules(t *testing.T) {
 // the checks after the signature can be reached.
 func (f *oacpFixture) resign(t *testing.T, edit func(env, payload map[string]any)) (json.RawMessage, json.RawMessage) {
 	t.Helper()
-	raw, err := os.ReadFile("../../spec/examples/oacp/oacp-artifact-jws-v1.json")
+	raw, err := os.ReadFile("testdata/shared-spec/oacp/oacp-artifact-jws-v1.json")
 	if err != nil {
 		t.Fatal(err)
 	}

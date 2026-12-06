@@ -15,7 +15,7 @@ import (
 	"testing"
 )
 
-const canonicalFixtures = "../../spec/examples/canonicalization"
+const canonicalFixtures = "testdata/shared-spec/canonicalization"
 
 func TestOacpCanonicalParityFixtures(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(canonicalFixtures, "parity.json"))
