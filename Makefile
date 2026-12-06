@@ -107,7 +107,7 @@ test-py:
 # Tests of the repository scripts (the vendor denylist check).
 test-scripts:
 	$(PYTHON) -m pytest -q tests/scripts
-	node --test tests/scripts/security-boundaries.test.mjs tests/scripts/licensing.test.mjs tests/scripts/emergency-stop-race.test.mjs
+	node --test tests/scripts/security-boundaries.test.mjs tests/scripts/licensing.test.mjs tests/scripts/emergency-stop-race.test.mjs tests/scripts/package-release-identity.test.mjs
 
 test-ts:
 	@for pkg in $(TS_PACKAGES); do \
