@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const sdkVersion = "0.4.4"
+const sdkVersion = "0.5.0"
 
 func parseRateLimitHeaders(header http.Header) *RateLimit {
 	limitStr := header.Get("X-RateLimit-Limit")

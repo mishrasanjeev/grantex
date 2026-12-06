@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Changed - Primary SDK release candidates
-- Prepare TypeScript 0.9.0, Python 0.8.0 and Go v0.4.4 with budget-debit
+- Prepare TypeScript 0.9.0, Python 0.8.0 and Go v0.5.0 with budget-debit
   idempotency keys. Python 0.8.0 requires Python 3.10 or newer and retains the
   security-supported dependency floors. Client retries reuse a key, but actual
   deduplication still requires the server replay flag; no flag is activated by
