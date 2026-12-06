@@ -1,9 +1,9 @@
 package grantex
 
 import (
-	"net/url"
 	"context"
 	"fmt"
+	"net/url"
 )
 
 // DomainsService handles custom domain management.
