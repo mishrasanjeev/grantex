@@ -435,7 +435,8 @@ jobs:
           test "${#files[@]}" -eq 1
           test -f "${files[0]}"
           tar -xOf "${files[0]}" package/server.json > "$RUNNER_TEMP/server.json"
-          node scripts/verify-mcp-publication.mjs "${files[0]}" "$RUNNER_TEMP/server.json" before-registry
+          version=$(node -p "require('./packages/mcp/package.json').version")
+          node scripts/verify-mcp-publication.mjs "${files[0]}" "$RUNNER_TEMP/server.json" "$version" before-registry
       - name: Install checksum-verified MCP publisher
         run: |
           set -euo pipefail
@@ -451,7 +452,8 @@ jobs:
         run: |
           set -euo pipefail
           files=(release-artifacts/npm/grantex-mcp-[0-9]*.tgz)
-          node scripts/verify-mcp-publication.mjs "${files[0]}" "$RUNNER_TEMP/server.json" after-registry
+          version=$(node -p "require('./packages/mcp/package.json').version")
+          node scripts/verify-mcp-publication.mjs "${files[0]}" "$RUNNER_TEMP/server.json" "$version" after-registry
 
   pypi:
     name: Publish Python SDK
