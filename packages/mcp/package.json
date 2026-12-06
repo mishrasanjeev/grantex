@@ -1,6 +1,6 @@
 {
   "name": "@grantex/mcp",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "mcpName": "io.github.mishrasanjeev/grantex",
   "description": "MCP server for AI agent authorization — register agents, issue scoped tokens, verify grants, audit actions, revoke access",
   "author": {
@@ -50,7 +50,7 @@
     "vitest": "^5.0.3"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.12.0"
   },
   "keywords": [
     "mcp",

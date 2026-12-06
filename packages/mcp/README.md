@@ -8,6 +8,10 @@ MCP server for AI agent authorization. 17 tools for managing agents, scoped toke
 
 ## Quick Start
 
+The 0.1.12 source candidate aligns its package, registry and protocol versions.
+It requires Node.js 22.12 or newer. Source metadata does not establish that a
+version is published; check the repository Release Status for registry availability.
+
 ```bash
 npm install -g @grantex/mcp
 ```

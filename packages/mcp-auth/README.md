@@ -2,6 +2,10 @@
 
 OAuth authorization and human-confirmed delegation for MCP resources.
 
+The 4.2.0 source candidate adds opt-in UCP identity-linking and ACP delegated-authentication
+scopes. It does not enable commerce settings or establish that this version is published;
+check the repository Release Status for registry availability.
+
 Version 4.1.0 recognizes manifest `risk_tier: high` as requiring a decision
 grant on every call. Check [Release Status](https://docs.grantex.dev/release-status)
 for the version currently available on npm.

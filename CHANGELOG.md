@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed - MCP release metadata
+- Align the MCP 0.1.12 candidate package, registry metadata and protocol handshake.
+  Require Node 22.12 or newer, matching the SDK dependency's supported runtime.
+- Add an MCP-only publication selector, without releasing unrelated packages.
+  Refuse publication when the registry cannot establish that the version is unused.
+  These source changes do not establish registry availability or activate any flag.
+- Prepare MCP Auth 4.2.0 for the opt-in UCP identity-linking and ACP delegated-authentication
+  scope support already in source, without reusing the published 4.1.0 version.
+
 ### Security - Auth service image refresh (#2196)
 - The auth service now builds on digest-pinned Node 26.14.0 (Alpine) and the
   runtime stage upgrades busybox, ssl_client, libcrypto3 and libssl3 to the
