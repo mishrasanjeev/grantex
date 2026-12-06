@@ -243,7 +243,7 @@ func (p *oacpParser) hex4() (rune, bool) {
 	if p.pos+4 > len(p.data) {
 		return 0, false
 	}
-	v, err := strconv.ParseUint(string(p.data[p.pos:p.pos+4]), 16, 32)
+	v, err := strconv.ParseUint(string(p.data[p.pos:p.pos+4]), 16, 16)
 	if err != nil {
 		return 0, false
 	}
