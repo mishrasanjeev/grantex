@@ -24,7 +24,7 @@ func TestBundledOacpFixtures(t *testing.T) {
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if manifest.Format != 1 || len(manifest.Files) != 25 {
+	if manifest.Format != 1 || len(manifest.Files) != 26 {
 		t.Fatal("the complete canonical fixture inventory is required")
 	}
 	sharedRoot := filepath.Join("..", "..", "spec", "examples")
@@ -79,5 +79,22 @@ func TestBundledOacpFixtures(t *testing.T) {
 	}
 	if count != len(manifest.Files) {
 		t.Fatal("a canonical fixture is missing from the package")
+	}
+	documentation, err := os.ReadFile(filepath.Join("testdata", "canonicalization.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	documentationDigest := sha256.Sum256(documentation)
+	if hex.EncodeToString(documentationDigest[:]) != "861e4c1fd61c01e1200908f7121d5aeebe1c1e66637efd923092b6d71a513a47" {
+		t.Fatal("the bundled canonicalization documentation differs from its reviewed source")
+	}
+	if canonicalAvailable {
+		canonical, err := os.ReadFile(filepath.Join("..", "..", "spec", "canonicalization.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sha256.Sum256(canonical) != documentationDigest {
+			t.Fatal("the bundled canonicalization documentation differs from the shared protocol source")
+		}
 	}
 }

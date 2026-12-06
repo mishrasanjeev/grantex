@@ -1,6 +1,7 @@
 {
   "format": 1,
   "files": {
+    "LICENSE": "c95bbd81471e2bebc3870007d52fb91ce3605241af7e248353f6258f0c2a19ff",
     "canonicalization/.gitattributes": "2e757c72e83927416bdc3a3db9dc99abe1322745c5bf1127f6e982574ceb3cb3",
     "canonicalization/es6-numbers.json": "8f51687b42e0061fcd586dd5ec51c99acf3b792e4223d593fba36679a5dc1880",
     "canonicalization/parity.json": "55fab6a8ebad9c7830d1e3caa4c4f1f36018cab2782ea26e8cf8e65bcee9df7c",
