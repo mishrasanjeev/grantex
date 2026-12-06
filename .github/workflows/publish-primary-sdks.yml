@@ -37,6 +37,11 @@ on:
         required: true
         default: false
         type: boolean
+      publish_mcp:
+        description: 'Publish only the validated @grantex/mcp server'
+        required: true
+        default: false
+        type: boolean
       publish_dpdp:
         description: 'Publish the validated @grantex/dpdp package'
         required: true
@@ -68,9 +73,13 @@ jobs:
       - name: Validate confirmation
         env:
           CONFIRMATION: ${{ inputs.confirmation }}
-          PUBLISH: ${{ inputs.publish_typescript_sdk || inputs.publish_x402 || inputs.publish_pypi || inputs.publish_go || inputs.publish_integrations || inputs.publish_mcp_auth || inputs.publish_dpdp || inputs.publish_auxiliary_npm || inputs.publish_auxiliary_pypi }}
+          PUBLISH: ${{ inputs.publish_typescript_sdk || inputs.publish_x402 || inputs.publish_pypi || inputs.publish_go || inputs.publish_integrations || inputs.publish_mcp_auth || inputs.publish_mcp || inputs.publish_dpdp || inputs.publish_auxiliary_npm || inputs.publish_auxiliary_pypi }}
         run: |
           test "$CONFIRMATION" = 'RELEASE_PRIMARY_SDKS'
+          if [ "${{ inputs.publish_mcp }}" = 'true' ] && [ "${{ inputs.publish_auxiliary_npm }}" = 'true' ]; then
+            echo 'Do not select MCP separately and in the auxiliary npm batch' >&2
+            exit 1
+          fi
           if [ "${{ inputs.publish_integrations }}" = 'true' ] && [ "${{ inputs.publish_auxiliary_npm }}" = 'true' ]; then
             echo 'Do not select both the full integration and selective auxiliary npm release batches' >&2
             exit 1
@@ -149,12 +158,17 @@ jobs:
           PUBLISH_PY: ${{ inputs.publish_pypi }}
           PUBLISH_INTEGRATIONS: ${{ inputs.publish_integrations }}
           PUBLISH_MCP_AUTH: ${{ inputs.publish_mcp_auth }}
+          PUBLISH_MCP: ${{ inputs.publish_mcp }}
           PUBLISH_DPDP: ${{ inputs.publish_dpdp }}
           PUBLISH_AUX_NPM: ${{ inputs.publish_auxiliary_npm }}
           PUBLISH_AUX_PYPI: ${{ inputs.publish_auxiliary_pypi }}
         run: |
           set -euo pipefail
           fail=0
+          if [ "$PUBLISH_MCP" = 'true' ]; then
+            version=$(node -p "require('./packages/mcp/package.json').version")
+            node scripts/require-unpublished-npm.mjs '@grantex/mcp' "$version"
+          fi
           if [ "$PUBLISH_DPDP" = 'true' ]; then
             version=$(node -p "require('./packages/dpdp/package.json').version")
             if npm view "@grantex/dpdp@$version" version >/dev/null 2>&1; then
@@ -184,10 +198,7 @@ jobs:
           fi
           if [ "$PUBLISH_MCP_AUTH" = 'true' ]; then
             version=$(node -p "require('./packages/mcp-auth/package.json').version")
-            if npm view "@grantex/mcp-auth@$version" version >/dev/null 2>&1; then
-              echo "::error::@grantex/mcp-auth@$version is already published"
-              fail=1
-            fi
+            node scripts/require-unpublished-npm.mjs '@grantex/mcp-auth' "$version"
           fi
           if [ "$PUBLISH_SDK" = 'true' ] && npm view "@grantex/sdk@$SDK" version >/dev/null 2>&1; then
             echo "::error::@grantex/sdk@$SDK is already published; bump the version in its package.json"
@@ -280,10 +291,14 @@ jobs:
           node scripts/verify-mcp-consent-artifact.mjs "$RUNNER_TEMP/grantex-sdk-consumer"
 
       - name: Verify and pack DPDP and changed auxiliary npm packages
-        if: ${{ inputs.publish_dpdp || inputs.publish_auxiliary_npm }}
+        if: ${{ inputs.publish_dpdp || inputs.publish_auxiliary_npm || inputs.publish_mcp }}
         run: |
           set -euo pipefail
-          for package in dpdp gateway mcp mpp gemma conformance; do
+          packages=(mcp)
+          if [ "${{ inputs.publish_dpdp }}" = 'true' ] || [ "${{ inputs.publish_auxiliary_npm }}" = 'true' ]; then
+            packages=(dpdp gateway mcp mpp gemma conformance)
+          fi
+          for package in "${packages[@]}"; do
             (cd "packages/$package" && npm ci && npm run typecheck && npm test && npm run build && npm pack --pack-destination ../../release-artifacts/npm)
           done
 
@@ -337,7 +352,7 @@ jobs:
   npm:
     name: Publish npm SDKs
     needs: verify
-    if: ${{ inputs.publish_typescript_sdk || inputs.publish_x402 || inputs.publish_integrations || inputs.publish_mcp_auth || inputs.publish_dpdp || inputs.publish_auxiliary_npm }}
+    if: ${{ inputs.publish_typescript_sdk || inputs.publish_x402 || inputs.publish_integrations || inputs.publish_mcp_auth || inputs.publish_mcp || inputs.publish_dpdp || inputs.publish_auxiliary_npm }}
     runs-on: ubuntu-latest
     environment: sdk-release
     permissions:
@@ -374,6 +389,9 @@ jobs:
       - name: Publish only MCP Auth
         if: ${{ inputs.publish_mcp_auth }}
         run: npm publish release-artifacts/npm/grantex-mcp-auth-*.tgz --access public
+      - name: Publish only MCP server
+        if: ${{ inputs.publish_mcp }}
+        run: npm publish release-artifacts/npm/grantex-mcp-[0-9]*.tgz --access public
       - name: Publish DPDP
         if: ${{ inputs.publish_dpdp }}
         run: npm publish release-artifacts/npm/grantex-dpdp-*.tgz --access public
@@ -388,6 +406,52 @@ jobs:
               npm publish release-artifacts/npm/grantex-$package-*.tgz --access public
             fi
           done
+
+  mcp-registry:
+    name: Publish verified MCP registry entry
+    needs: [verify, npm]
+    if: ${{ inputs.publish_mcp }}
+    runs-on: ubuntu-latest
+    environment: sdk-release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: primary-sdk-distributions
+          path: release-artifacts
+      - name: Verify the immutable published package before registry publication
+        run: |
+          set -euo pipefail
+          files=(release-artifacts/npm/grantex-mcp-[0-9]*.tgz)
+          test "${#files[@]}" -eq 1
+          test -f "${files[0]}"
+          tar -xOf "${files[0]}" package/server.json > "$RUNNER_TEMP/server.json"
+          node scripts/verify-mcp-publication.mjs "${files[0]}" "$RUNNER_TEMP/server.json" before-registry
+      - name: Install checksum-verified MCP publisher
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/modelcontextprotocol/registry/releases/download/v1.8.23/mcp-publisher_linux_amd64.tar.gz -o "$RUNNER_TEMP/mcp-publisher.tar.gz"
+          echo 'd338561760933e87af6dfce4673b0b9e76d2bb7b954f8d090a9285a77a2d449c  '"$RUNNER_TEMP/mcp-publisher.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/mcp-publisher.tar.gz" -C "$RUNNER_TEMP" mcp-publisher
+      - name: Authenticate using the workflow identity and publish the validated manifest
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/mcp-publisher" login github-oidc --registry=https://registry.modelcontextprotocol.io
+          "$RUNNER_TEMP/mcp-publisher" publish "$RUNNER_TEMP/server.json"
+      - name: Verify actual registry identity and npm artifact bytes
+        run: |
+          set -euo pipefail
+          files=(release-artifacts/npm/grantex-mcp-[0-9]*.tgz)
+          node scripts/verify-mcp-publication.mjs "${files[0]}" "$RUNNER_TEMP/server.json" after-registry
 
   pypi:
     name: Publish Python SDK

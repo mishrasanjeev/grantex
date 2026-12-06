@@ -15,6 +15,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Package versions, Python distribution metadata and HTTP user agents agree.
   Registry availability remains recorded separately in Release Status; these
   candidate version changes alone are not evidence of publication.
+- Release the additive OACP artifact and mandate verification APIs in the Go
+  minor version rather than a patch to the published v0.4.x line.
+
+### Fixed - MCP release metadata
+- Align the MCP 0.1.12 candidate package, registry metadata and protocol handshake.
+  Require Node 22.12 or newer, matching the SDK dependency's supported runtime.
+- Add an MCP-only publication selector, without releasing unrelated packages.
+  Refuse publication when the registry cannot establish that the version is unused.
+  These source changes do not establish registry availability or activate any flag.
+- Prepare MCP Auth 4.2.0 for the opt-in UCP identity-linking and ACP delegated-authentication
+  scope support already in source, without reusing the published 4.1.0 version.
 
 ### Security - Auth service image refresh (#2196)
 - The auth service now builds on digest-pinned Node 26.14.0 (Alpine) and the
