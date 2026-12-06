@@ -225,7 +225,7 @@ from .prepaid_wallets import (
 SsoConnectionListResponse = ListSsoConnectionsResponse
 SsoSessionListResponse = ListSsoSessionsResponse
 
-__version__ = "0.7.2"
+__version__ = "0.8.0"
 
 __all__ = [
     # Main client

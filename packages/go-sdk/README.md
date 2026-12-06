@@ -1,5 +1,9 @@
 # Grantex Go SDK
 
+Version v0.4.4 is the release candidate for budget-debit idempotency keys. A key
+only prevents duplicate debits when the server's replay flag is enabled;
+publication does not activate that flag. Check Release Status before upgrading.
+
 Version v0.4.3 adds typed DPDP client responses. Version v0.4.2 adds opt-in
 per-invocation current-authority checks and trusted
 principal/agent binding. Offline defaults remain unchanged. Verify public

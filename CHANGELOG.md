@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Changed - Primary SDK release candidates
+- Prepare TypeScript 0.9.0, Python 0.8.0 and Go v0.4.4 with budget-debit
+  idempotency keys. Python 0.8.0 requires Python 3.10 or newer and retains the
+  security-supported dependency floors. Client retries reuse a key, but actual
+  deduplication still requires the server replay flag; no flag is activated by
+  installing or publishing an SDK.
+- Package versions, Python distribution metadata and HTTP user agents agree.
+  Registry availability remains recorded separately in Release Status; these
+  candidate version changes alone are not evidence of publication.
+
 ### Security - Auth service image refresh (#2196)
 - The auth service now builds on digest-pinned Node 26.14.0 (Alpine) and the
   runtime stage upgrades busybox, ssl_client, libcrypto3 and libssl3 to the
