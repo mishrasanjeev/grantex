@@ -19,6 +19,7 @@ from packaging.version import Version
 
 
 ROOT = Path(__file__).resolve().parent.parent
+AUDIT_HTTP_TIMEOUT_SECONDS = 60
 ALLOWED_SPDX = frozenset(
     {
         "0BSD",
@@ -75,7 +76,8 @@ def tracked_files() -> list[Path]:
 def dependency_audit(path: Path) -> subprocess.CompletedProcess[str]:
     target = [str(path.parent)] if path.name == "pyproject.toml" else ["-r", str(path)]
     return subprocess.run(
-        [sys.executable, "-m", "pip_audit", *target, "--progress-spinner", "off"],
+        [sys.executable, "-m", "pip_audit", *target,
+         "--timeout", str(AUDIT_HTTP_TIMEOUT_SECONDS), "--progress-spinner", "off"],
         cwd=ROOT,
         check=False,
         capture_output=True,
@@ -300,7 +302,7 @@ def installed_audit(auditor_python: Path | None = None) -> int:
                 [str(auditor_python) if auditor_python is not None else sys.executable,
                  "-m", "pip_audit", "-r", str(requirements),
                  "--no-deps", "--disable-pip", "--strict", "--vulnerability-service", "osv",
-                 "--format=json", "--progress-spinner", "off"],
+                 "--timeout", str(AUDIT_HTTP_TIMEOUT_SECONDS), "--format=json", "--progress-spinner", "off"],
                 cwd=ROOT, check=False, capture_output=True, text=True, timeout=600,
             )
     except (OSError, subprocess.TimeoutExpired) as error:
