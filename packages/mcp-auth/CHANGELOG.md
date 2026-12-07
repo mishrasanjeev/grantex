@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 4.2.0 Source Candidate
+
+This version is prepared for validation; this entry does not establish publication.
+
 - `commerce.ucpIdentityLinking` offers the six well-known UCP
   identity-linking scopes (UCP 2026-04-08 / 2026-08-25) and
   `commerce.acpDelegatedAuthentication` the Grantex extension scopes

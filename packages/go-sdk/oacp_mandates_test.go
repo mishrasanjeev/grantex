@@ -40,7 +40,7 @@ type oacpMandateVectors struct {
 
 func loadOacpMandateVectors(t *testing.T, name string) oacpMandateVectors {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "spec", "examples", "oacp", name))
+	data, err := os.ReadFile(filepath.Join("testdata", "shared-spec", "oacp", name))
 	if err != nil {
 		t.Fatalf("read vectors: %v", err)
 	}

@@ -9,6 +9,10 @@ TypeScript SDK for the [Grantex](https://grantex.dev) delegated authorization pr
 
 ## Installation
 
+Version 0.9.0 is the release candidate for budget-debit idempotency keys. A key
+only prevents duplicate debits when the server's replay flag is enabled;
+publication does not activate that flag. Check Release Status before upgrading.
+
 Version 0.8.2 adds typed DPDP client responses and the optional enterprise
 SSO `sessionToken` field. Check [Release Status](https://docs.grantex.dev/release-status)
 for the version currently available on npm; a source version is not a registry release.

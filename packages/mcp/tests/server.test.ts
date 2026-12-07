@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { buildServer } from '../src/server.js';
+import { readFileSync } from 'node:fs';
 
 // ---------------------------------------------------------------------------
 // Mock SDK client
@@ -101,6 +102,30 @@ describe('buildServer() — tool registration', () => {
 
   it.each(EXPECTED_TOOLS)('registers %s', (name) => {
     expect(toolNames).toContain(name);
+  });
+});
+
+describe('release metadata', () => {
+  it('reports the package version in the protocol handshake and registry manifest', async () => {
+    const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    const registry = JSON.parse(readFileSync(new URL('../server.json', import.meta.url), 'utf8'));
+    const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'));
+    const { client, server } = await createClientServer(createMockGrantex());
+    try {
+      expect(client.getServerVersion()).toEqual({ name: 'grantex', version: manifest.version });
+      expect(registry.version).toBe(manifest.version);
+      expect(registry.name).toBe(manifest.mcpName);
+      expect(registry.packages).toHaveLength(1);
+      expect(registry.packages[0].identifier).toBe(manifest.name);
+      expect(registry.packages[0].version).toBe(manifest.version);
+      expect(lock.version).toBe(manifest.version);
+      expect(lock.packages[''].version).toBe(manifest.version);
+      expect(manifest.engines.node).toBe('>=22.12.0');
+      expect(lock.packages[''].engines).toEqual(manifest.engines);
+    } finally {
+      await client.close();
+      await server.close();
+    }
   });
 });
 

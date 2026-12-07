@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { assertPackageIdentity, sourcePackageIdentity } from './lib/package-release-identity.mjs';
 
 assert.ok(process.argv[2], 'Pass a clean consumer directory');
 const root = resolve(process.argv[2]);
@@ -17,14 +18,11 @@ const load = async (name) => {
   assert.ok(entry?.import, `${name} ESM export`);
   return import(pathToFileURL(resolve(directory, entry.import)).href);
 };
-const versions = new Map([
-  ['@grantex/sdk', '0.8.2'], ['@grantex/cli', '0.4.2'],
-  ['@grantex/gateway', '0.3.0'], ['@grantex/adapters', '0.2.1'],
-  ['@grantex/strands', '0.2.1'], ['@grantex/mcp-auth', '4.1.0'],
-]);
-for (const [name, version] of versions) {
+const identities = ['sdk-ts', 'cli', 'gateway', 'adapters', 'strands', 'mcp-auth'].map(sourcePackageIdentity);
+for (const expected of identities) {
+  const { name } = expected;
   const manifest = JSON.parse(readFileSync(resolve(root, 'node_modules', name, 'package.json'), 'utf8'));
-  assert.equal(manifest.version, version, name);
+  assertPackageIdentity(manifest, expected);
   assert.equal(manifest.engines.node, '>=22.12.0', `${name} runtime`);
   assert.match(readFileSync(resolve(root, 'node_modules', name, 'LICENSE'), 'utf8'), /Apache License/);
   assert.match(readFileSync(resolve(root, 'node_modules', name, 'NOTICE'), 'utf8'), /Orchestrum Technologies LLP/);
@@ -110,7 +108,7 @@ try {
   const allowed = await client.enforce({ ...call, amount: 10 });
   assert.equal(allowed.allowed, true, JSON.stringify(allowed));
   assert.equal(statusCalls, 1, 'Default must query current status');
-  assert.equal(userAgent, '@grantex/sdk/0.8.2');
+  assert.equal(userAgent, `@grantex/sdk/${sourcePackageIdentity('sdk-ts').version}`);
   const missing = await client.enforce(call);
   assert.equal(missing.allowed, false);
   assert.equal(missing.subReason, 'amount_missing');

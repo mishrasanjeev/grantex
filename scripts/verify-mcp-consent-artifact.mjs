@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
+import { assertPackageIdentity, sourcePackageIdentity } from './lib/package-release-identity.mjs';
 
 assert.ok(process.argv[2], 'Pass a clean installed package directory');
 const root = resolve(process.argv[2]);
@@ -11,8 +12,10 @@ const load = (name, entry = 'index.js') => import(pathToFileURL(resolve(root, 'n
 const mcp = await load('@grantex/mcp-auth');
 const { InMemoryStorage } = await load('@grantex/mcp-auth', 'testing.js');
 const { Grantex } = await load('@grantex/sdk');
-assert.equal(JSON.parse(readFileSync(resolve(root, 'node_modules/@grantex/mcp-auth/package.json'), 'utf8')).version, '4.1.0');
-assert.match(readFileSync(resolve(root, 'node_modules/@grantex/mcp-auth/CHANGELOG.md'), 'utf8'), /4\.1\.0/);
+const expectedMcp = sourcePackageIdentity('mcp-auth');
+assertPackageIdentity(JSON.parse(readFileSync(resolve(root, 'node_modules/@grantex/mcp-auth/package.json'), 'utf8')), expectedMcp);
+assert.ok(readFileSync(resolve(root, 'node_modules/@grantex/mcp-auth/CHANGELOG.md'), 'utf8').includes(expectedMcp.version),
+  'MCP Auth changelog must name the source release');
 
 let subject = 'prn_artifact';
 let active = true;

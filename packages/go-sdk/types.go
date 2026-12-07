@@ -55,9 +55,9 @@ type Agent struct {
 	KeyThumbprint        string                 `json:"keyThumbprint,omitempty"`
 	KeyBindingConfigured bool                   `json:"keyBindingConfigured,omitempty"`
 	// Lifecycle metadata: when the status last changed, the reason given, and when the agent was retired.
-	StatusChangedAt      *string                `json:"statusChangedAt,omitempty"`
-	StatusReason         *string                `json:"statusReason,omitempty"`
-	RetiredAt            *string                `json:"retiredAt,omitempty"`
+	StatusChangedAt *string `json:"statusChangedAt,omitempty"`
+	StatusReason    *string `json:"statusReason,omitempty"`
+	RetiredAt       *string `json:"retiredAt,omitempty"`
 }
 
 // RegisterAgentParams are the parameters for registering an agent.
@@ -69,7 +69,7 @@ type RegisterAgentParams struct {
 	ResourceServers []string               `json:"resourceServers,omitempty"`
 	PublicJWK       map[string]interface{} `json:"publicJwk,omitempty"`
 	// Lifecycle state at registration: "draft" (registered, not yet usable) or "active" (the default).
-	Status          string                 `json:"status,omitempty"`
+	Status string `json:"status,omitempty"`
 }
 
 // UpdateAgentParams are the parameters for updating an agent.
@@ -124,7 +124,7 @@ type ListAgentsResponse struct {
 
 // AuthorizeParams are the parameters for creating an authorization request.
 type AuthorizeParams struct {
-	Audience            string   `json:"audience,omitempty"`
+	Audience string `json:"audience,omitempty"`
 	// DataRegion is the region the grant's data may be processed in ("in", "eu", ...),
 	// carried in the token's urn:grantex:tools:v1 entries.
 	DataRegion          string   `json:"dataRegion,omitempty"`
@@ -150,8 +150,8 @@ type AuthorizationRequest struct {
 	Status        string   `json:"status"`
 	CreatedAt     string   `json:"createdAt"`
 	// Purpose and DataRegion are present when the request binds the grant to them.
-	Purpose       string   `json:"purpose,omitempty"`
-	DataRegion    string   `json:"dataRegion,omitempty"`
+	Purpose    string `json:"purpose,omitempty"`
+	DataRegion string `json:"dataRegion,omitempty"`
 }
 
 // --- Tokens ---

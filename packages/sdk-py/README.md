@@ -1,5 +1,10 @@
 # grantex
 
+Version 0.8.0 is the release candidate for budget-debit idempotency keys and
+Python 3.10+ support. A key only prevents duplicate debits when the server's
+replay flag is enabled; publication does not activate that flag. Check
+[Release Status](https://docs.grantex.dev/release-status) for registry availability.
+
 Version 0.7.2 adds typed DPDP client responses and the optional enterprise
 SSO `session_token` field. Check [Release Status](https://docs.grantex.dev/release-status)
 for the version currently available on PyPI; a source version is not a registry release.

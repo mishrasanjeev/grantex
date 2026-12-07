@@ -175,8 +175,30 @@ def test_actual_installed_osv_audit_propagates_vulnerabilities_and_transport_err
     assert calls[0][2:] == ["pip", "list", "--editable", "--format=json", "--disable-pip-version-check"]
     assert calls[1][2:] == ["pip", "list", "--format=json", "--disable-pip-version-check"]
     assert calls[2][2:4] == ["pip_audit", "-r"]
-    assert calls[2][5:] == ["--no-deps", "--disable-pip", "--strict", "--vulnerability-service", "osv", "--format=json", "--progress-spinner", "off"]
+    assert calls[2][5:] == ["--no-deps", "--disable-pip", "--strict", "--vulnerability-service", "osv", "--timeout", "60", "--format=json", "--progress-spinner", "off"]
     assert "--skip-editable" not in calls[2] and "--dry-run" not in calls[2]
+
+
+@pytest.mark.parametrize("target", ["pyproject.toml", "requirements.txt"])
+@pytest.mark.parametrize("exit_code", [0, 1, 2])
+def test_dependency_http_read_budget_preserves_the_process_bound_and_every_failure(monkeypatch, tmp_path, target, exit_code):
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        assert kwargs["timeout"] == 600
+        assert kwargs["check"] is False and kwargs["capture_output"] is True
+        assert command[command.index("--timeout") + 1] == "60"
+        assert "--ignore-vuln" not in command and "--dry-run" not in command
+        return subprocess.CompletedProcess(command, exit_code, "audit output", "audit diagnostics")
+
+    monkeypatch.setattr(audit.subprocess, "run", run)
+    result = audit.dependency_audit(tmp_path / target)
+    assert len(calls) == 1
+    assert result.returncode == exit_code
+    assert result.stdout == "audit output" and result.stderr == "audit diagnostics"
+    expected = [str(tmp_path)] if target == "pyproject.toml" else ["-r", str(tmp_path / target)]
+    assert calls[0][3:3 + len(expected)] == expected
 
 
 def test_foreign_editable_cannot_reach_a_skip_editable_audit(monkeypatch, tmp_path):
