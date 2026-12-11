@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@grantex/langchain": "^0.1.8",
-    "@grantex/sdk": "^0.8.2",
+    "@grantex/sdk": "^0.9.0",
     "@langchain/core": "^1.5.1"
   },
   "devDependencies": {
