@@ -1,5 +1,5 @@
 grantex-gemma>=0.1.2
 PyJWT>=2.15.1
-idna>=3.20
+idna>=3.21
 httpx>=0.29.0
 python-dotenv>=1.2.4
