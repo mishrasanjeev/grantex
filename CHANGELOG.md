@@ -8,9 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security - Go 1.26.12 toolchain, auth image digest and coordinated dependency batch
 - Build, test, audit and release workflows move to Go 1.26.12 (GO-2026-7051,
-  GO-2026-7052 in `net/http`); `packages/go-sdk`, `packages/terraform-provider-grantex`
-  and `examples/quickstart-go` set `toolchain go1.26.12`, and the SDK authority
-  audit container moves to digest-pinned `golang:1.26.12`.
+  GO-2026-7052 in `net/http` and `golang.org/x/net`); `packages/go-sdk`,
+  `packages/terraform-provider-grantex` and `examples/quickstart-go` set
+  `toolchain go1.26.12`, `packages/terraform-provider-grantex` updates
+  `golang.org/x/net` to `v0.64.0`, and the SDK authority audit container moves
+  to digest-pinned `golang:1.26.12`.
 - Refresh `apps/auth-service/Dockerfile` to the reviewed `node:26.14.0-alpine`
   digest (`454d0b047f8c...`) and update `tests/scripts/runtime-image.test.mjs`.
 - Update `tests/base-usdc/TestUSDC.sol` pragma for `solc` 0.9.0 and combine the
