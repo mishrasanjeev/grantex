@@ -17,20 +17,20 @@ test('Go validation and release workflows use the patched toolchain', () => {
     const workflow = readFileSync(new URL(`../../.github/workflows/${filename}`, import.meta.url), 'utf8');
     const versions = [...workflow.matchAll(/go-version: '([^']+)'/g)].map((match) => match[1]);
     assert.ok(versions.length > 0, filename);
-    assert.ok(versions.every((version) => version === '1.26.11'), filename);
+    assert.ok(versions.every((version) => version === '1.26.12'), filename);
   }
   const authority = readFileSync(new URL('../../.github/workflows/sdk-authority.yml', import.meta.url), 'utf8');
-  assert.match(authority, /golang:1\.26\.11@sha256:[a-f0-9]{64}/);
+  assert.match(authority, /golang:1\.26\.12@sha256:[a-f0-9]{64}/);
   for (const module of ['packages/go-sdk', 'packages/terraform-provider-grantex', 'examples/quickstart-go']) {
     const goMod = readFileSync(new URL(`../../${module}/go.mod`, import.meta.url), 'utf8');
-    assert.match(goMod, /^toolchain go1\.26\.11\r?$/m, module);
+    assert.match(goMod, /^toolchain go1\.26\.12\r?$/m, module);
   }
 });
 
 test('both auth image stages pin the reviewed Node security release', () => {
   const dockerfile = readFileSync(new URL('../../apps/auth-service/Dockerfile', import.meta.url), 'utf8');
   const images = [...dockerfile.matchAll(/^FROM (\S+)/gm)].map((match) => match[1]);
-  assert.deepEqual(images, Array(2).fill('node:26.14.0-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f'));
+  assert.deepEqual(images, Array(2).fill('node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb'));
 });
 
 test('CI checks native fetch in the actual isolated production image', () => {

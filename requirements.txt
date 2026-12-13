@@ -5,10 +5,10 @@
 # Install only what you need — sections are labeled.
 
 # ─── Core SDK ────────────────────────────────────────────────────────────────
-grantex==0.7.2                    # Published SDK required by current integrations
+grantex==0.8.0                    # Published SDK required by current integrations
 PyJWT>=2.15.1                     # JWT verification fixes
-idna>=3.20                        # IDNA validation fixes
-cryptography>=50.0.2              # RSA/Ed25519 key operations
+idna>=3.21                        # IDNA validation fixes
+cryptography>=51.0.1              # RSA/Ed25519 key operations
 
 # ─── Framework Integrations (install as needed) ─────────────────────────────
 grantex-fastapi>=0.1.7            # FastAPI middleware (requires: fastapi>=0.115.0)
@@ -23,8 +23,8 @@ mcp>=1.30.0,<2                   # Patched compatibility line: GHSA-84m7-p3x7-pc
 # ─── SDK Runtime Dependencies (installed automatically with grantex) ────────
 # httpx>=0.27.0                   # HTTP client (async + sync)
 # PyJWT>=2.15.1                   # JWT decoding
-# idna>=3.20                      # IDNA validation
-# cryptography>=50.0.2            # RSA/Ed25519 key operations
+# idna>=3.21                      # IDNA validation
+# cryptography>=51.0.1            # RSA/Ed25519 key operations
 
 # ─── FastAPI Integration Dependencies ────────────────────────────────────────
 # fastapi>=0.115.0                # Required by grantex-fastapi

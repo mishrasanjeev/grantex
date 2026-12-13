@@ -2,7 +2,7 @@ module github.com/mishrasanjeev/grantex/examples/quickstart-go
 
 go 1.26.1
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 require github.com/mishrasanjeev/grantex-go v0.2.0
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Orchestrum-Personal-Use-1.0
-pragma solidity ^0.8.35;
+pragma solidity ^0.9.0;
 
 // Test fixture only. Never deploy this mintable token outside the isolated Anvil chain.
 contract TestUSDC {
