@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Security - Go 1.26.12 toolchain, auth image digest and coordinated dependency batch
+- Build, test, audit and release workflows move to Go 1.26.12 (GO-2026-7051,
+  GO-2026-7052 in `net/http`); `packages/go-sdk`, `packages/terraform-provider-grantex`
+  and `examples/quickstart-go` set `toolchain go1.26.12`, and the SDK authority
+  audit container moves to digest-pinned `golang:1.26.12`.
+- Refresh `apps/auth-service/Dockerfile` to the reviewed `node:26.14.0-alpine`
+  digest (`454d0b047f8c...`) and update `tests/scripts/runtime-image.test.mjs`.
+- Update `tests/base-usdc/TestUSDC.sol` pragma for `solc` 0.9.0 and combine the
+  56 open dependency updates across the auth service, portal, SDKs, packages,
+  examples and workflows; no API or behaviour change.
+
 ### Changed - Primary SDK release candidates
 - Prepare TypeScript 0.9.0, Python 0.8.0 and Go v0.5.0 with budget-debit
   idempotency keys. Python 0.8.0 requires Python 3.10 or newer and retains the

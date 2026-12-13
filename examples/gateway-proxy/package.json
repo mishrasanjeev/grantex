@@ -8,7 +8,7 @@
   },
   "dependencies": {
     "@grantex/gateway": "^0.3.0",
-    "@grantex/sdk": "^0.8.2"
+    "@grantex/sdk": "^0.9.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
