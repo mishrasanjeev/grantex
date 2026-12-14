@@ -18,7 +18,7 @@ class WebhooksClient:
 
     def create(self, *, url: str, events: List[str]) -> WebhookEndpointWithSecret:
         params = CreateWebhookParams(url=url, events=events)
-        data = self._http.post("/v1/webhooks", params.to_dict())
+        data = self._http.post("/v1/webhooks", params.to_dict(), retry=False)
         return WebhookEndpointWithSecret.from_dict(data)
 
     def list(self) -> ListWebhooksResponse:

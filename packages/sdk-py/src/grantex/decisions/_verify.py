@@ -148,7 +148,13 @@ def _default_key_resolver(jwks_uri: str, *, bounded: bool = False) -> KeyResolve
             raise DecisionGrantError(DecisionSubReason.MALFORMED, f"decision grant algorithm {alg!r} is not allowed")
 
         def select(keys: Sequence[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:
-            matches = [k for k in keys if k.get("kid") == kid and k.get("kty") == kty]
+            matches = [
+                k for k in keys
+                if k.get("kid") == kid
+                and k.get("kty") == kty
+                and ("use" not in k or k.get("use") == "sig")
+                and ("alg" not in k or k.get("alg") == alg)
+            ]
             if len(matches) > 1:
                 raise DecisionGrantError(DecisionSubReason.MALFORMED, f"JWKS has several keys with kid {kid!r}")
             if matches and kty == "EC" and matches[0].get("crv") != "P-256":
@@ -166,9 +172,12 @@ def _default_key_resolver(jwks_uri: str, *, bounded: bool = False) -> KeyResolve
         if matched is None:
             raise DecisionGrantError(DecisionSubReason.MALFORMED, f"no {kty} key with kid {kid!r} in the issuer's JWKS")
         try:
-            return (RSAAlgorithm if kty == "RSA" else ECAlgorithm).from_jwk(dict(matched))
+            key = (RSAAlgorithm if kty == "RSA" else ECAlgorithm).from_jwk(dict(matched))
         except Exception as exc:  # noqa: BLE001 - an unusable key refuses the grant
             raise DecisionGrantError(DecisionSubReason.MALFORMED, "issuer key cannot be used") from exc
+        if kty == "RSA" and getattr(key, "key_size", 2048) < 2048:
+            raise DecisionGrantError(DecisionSubReason.MALFORMED, "decision grant RSA key must be at least 2048 bits")
+        return key
 
     return resolve
 
@@ -317,6 +326,9 @@ def verify_decision_grant(
         raise DecisionGrantError(DecisionSubReason.MALFORMED, "decision grant memo or policy score hash is malformed")
     iat = _claim_int(payload, "iat")
     exp = _claim_int(payload, "exp")
+    nbf = _claim_int(payload, "nbf") if "nbf" in payload and payload["nbf"] is not None else None
+    if "nbf" in payload and payload["nbf"] is None:
+        raise DecisionGrantError(DecisionSubReason.MALFORMED, "decision grant claim nbf is invalid")
     if exp <= iat or exp - iat > 86_400:
         raise DecisionGrantError(DecisionSubReason.MALFORMED, "decision grant lifetime exceeds 24 hours")
 
@@ -357,6 +369,8 @@ def verify_decision_grant(
     if grant.case_version != case_version:
         raise DecisionGrantError(DecisionSubReason.CASE_CHANGED, "decision grant was approved for another case version")
     current = int(time.time()) if now is None else now
+    if nbf is not None and nbf > current + clock_tolerance:
+        raise DecisionGrantError(DecisionSubReason.MALFORMED, "decision grant is not yet valid")
     if grant.iat > current + clock_tolerance + 60:
         raise DecisionGrantError(DecisionSubReason.MALFORMED, "decision grant is issued in the future")
     if current >= grant.exp + clock_tolerance:

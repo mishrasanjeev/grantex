@@ -25,10 +25,21 @@ export interface PolicyContext {
   nowUtcHHMM?: string;
 }
 
+export interface PolicyEvalOptions {
+  /**
+   * When true, evaluate all matching `deny` policies (highest priority first)
+   * before evaluating any `allow` policy, matching SPEC.md §11.4. Defaults to
+   * false (strict priority-first order).
+   */
+  denyBeforeAllow?: boolean;
+}
+
 /**
  * Return the first matching policy, or `null` if none match.
  *
- * Policies must be provided in priority order (highest first).
+ * Policies must be provided in priority order (highest first). When
+ * `options.denyBeforeAllow` is true, matching `deny` rules are checked first
+ * (in priority order) before matching `allow` rules.
  *
  * Callers that report *which* policy decided a request must use this rather
  * than re-deriving it — picking the first row in the list instead attributes
@@ -37,8 +48,19 @@ export interface PolicyContext {
 export function findMatchingPolicy(
   policies: PolicyRow[],
   ctx: PolicyContext,
+  options?: PolicyEvalOptions,
 ): PolicyRow | null {
   const time = ctx.nowUtcHHMM ?? utcHHMM(new Date());
+
+  if (options?.denyBeforeAllow) {
+    for (const policy of policies) {
+      if (policy.effect === 'deny' && matchesPolicy(policy, ctx, time)) return policy;
+    }
+    for (const policy of policies) {
+      if (policy.effect === 'allow' && matchesPolicy(policy, ctx, time)) return policy;
+    }
+    return null;
+  }
 
   for (const policy of policies) {
     if (matchesPolicy(policy, ctx, time)) return policy;
@@ -55,8 +77,9 @@ export function findMatchingPolicy(
 export function evaluatePolicies(
   policies: PolicyRow[],
   ctx: PolicyContext,
+  options?: PolicyEvalOptions,
 ): 'allow' | 'deny' | null {
-  return findMatchingPolicy(policies, ctx)?.effect ?? null;
+  return findMatchingPolicy(policies, ctx, options)?.effect ?? null;
 }
 
 function matchesPolicy(

@@ -14,10 +14,12 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 const sdkVersion = "0.5.0"
+const maxResponseBodyBytes = 10 << 20 // 10 MiB
 
 func parseRateLimitHeaders(header http.Header) *RateLimit {
 	limitStr := header.Get("X-RateLimit-Limit")
@@ -44,6 +46,12 @@ func parseRateLimitHeaders(header http.Header) *RateLimit {
 	if ra := header.Get("Retry-After"); ra != "" {
 		if v, err := strconv.Atoi(ra); err == nil {
 			rl.RetryAfter = v
+		} else if t, err := http.ParseTime(ra); err == nil {
+			delta := int(time.Until(t).Seconds())
+			if delta < 0 {
+				delta = 0
+			}
+			rl.RetryAfter = delta
 		}
 	}
 
@@ -63,7 +71,21 @@ type httpClient struct {
 	client        *http.Client
 	maxRetries    int
 	maxRetriesSet bool
+	rlMu          sync.RWMutex
 	lastRateLimit *RateLimit
+}
+
+func (h *httpClient) setLastRateLimit(rl *RateLimit) {
+	h.rlMu.Lock()
+	h.lastRateLimit = rl
+	h.rlMu.Unlock()
+}
+
+func (h *httpClient) getLastRateLimit() *RateLimit {
+	h.rlMu.RLock()
+	rl := h.lastRateLimit
+	h.rlMu.RUnlock()
+	return rl
 }
 
 func (h *httpClient) get(ctx context.Context, path string) ([]byte, error) {
@@ -236,12 +258,16 @@ func (h *httpClient) doOnce(ctx context.Context, method, path string, bodyBytes 
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes+1))
 	if err != nil {
 		return nil, &NetworkError{Message: "failed to read response body", Cause: err}
 	}
+	if len(respBody) > maxResponseBodyBytes {
+		return nil, &NetworkError{Message: "response body exceeds 10 MiB limit"}
+	}
 
-	h.lastRateLimit = parseRateLimitHeaders(resp.Header)
+	rl := parseRateLimitHeaders(resp.Header)
+	h.setLastRateLimit(rl)
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		if resp.StatusCode == http.StatusNoContent || len(respBody) == 0 {
@@ -250,7 +276,7 @@ func (h *httpClient) doOnce(ctx context.Context, method, path string, bodyBytes 
 		return respBody, nil
 	}
 
-	return nil, h.parseError(resp.StatusCode, respBody, h.lastRateLimit)
+	return nil, h.parseError(resp.StatusCode, respBody, rl)
 }
 
 func (h *httpClient) parseError(statusCode int, body []byte, rl *RateLimit) error {

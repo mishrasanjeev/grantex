@@ -16,7 +16,7 @@ export class BudgetsClient {
 
   /** Allocate a spending budget for a grant. */
   allocate(params: AllocateBudgetParams): Promise<BudgetAllocation> {
-    return this.#http.post<BudgetAllocation>('/v1/budget/allocate', params);
+    return this.#http.post<BudgetAllocation>('/v1/budget/allocate', params, { retry: false });
   }
 
   /**

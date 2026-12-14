@@ -19,11 +19,12 @@ function parseRateLimitHeaders(headers: Headers): RateLimit | undefined {
   }
 
   const retryAfterRaw = headers.get('retry-after');
+  const retryAfterNum = retryAfterRaw !== null ? Number(retryAfterRaw) : Number.NaN;
   return {
     limit: Number(limit),
     remaining: Number(remaining),
     reset: Number(reset),
-    ...(retryAfterRaw !== null ? { retryAfter: Number(retryAfterRaw) } : {}),
+    ...(retryAfterRaw !== null && Number.isFinite(retryAfterNum) ? { retryAfter: retryAfterNum } : {}),
   };
 }
 
@@ -135,74 +136,86 @@ export class HttpClient {
       const controller = new AbortController();
       const timerId = setTimeout(() => controller.abort(), this.#timeout);
 
-      let response: Response;
       try {
-        response = await fetch(url, {
-          ...(this.#rejectRedirects ? { redirect: 'error' as const } : {}),
-          method,
-          headers,
-          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-          signal: controller.signal,
-        });
-      } catch (err) {
-        clearTimeout(timerId);
-        const isTimeout =
-          err instanceof Error && err.name === 'AbortError';
-        lastError = new GrantexNetworkError(
-          isTimeout
-            ? `Request timed out after ${this.#timeout}ms`
-            : `Network error: ${err instanceof Error ? err.message : String(err)}`,
-          err,
-        );
-        // Network errors are retryable
-        if (attempt < maxRetries) {
-          continue;
+        let response: Response;
+        try {
+          response = await fetch(url, {
+            ...(this.#rejectRedirects ? { redirect: 'error' as const } : {}),
+            method,
+            headers,
+            ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+            signal: controller.signal,
+          });
+        } catch (err) {
+          const isTimeout =
+            err instanceof Error && err.name === 'AbortError';
+          lastError = new GrantexNetworkError(
+            isTimeout
+              ? `Request timed out after ${this.#timeout}ms`
+              : `Network error: ${err instanceof Error ? err.message : String(err)}`,
+            err,
+          );
+          // Network errors are retryable
+          if (attempt < maxRetries) {
+            continue;
+          }
+          throw lastError;
         }
-        throw lastError;
+
+        const requestId = response.headers.get('x-request-id') ?? undefined;
+        this.#lastRateLimit = parseRateLimitHeaders(response.headers);
+
+        if (!response.ok) {
+          let responseBody: unknown;
+          try {
+            responseBody = await response.json();
+          } catch {
+            responseBody = await response.text().catch(() => null);
+          }
+
+          // Retry on transient status codes
+          if (RETRYABLE_STATUS_CODES.has(response.status) && attempt < maxRetries) {
+            pendingRetryAfterMs = this.#parseRetryAfter(response.headers);
+            continue;
+          }
+
+          const message = extractErrorMessage(responseBody, response.status);
+          const errorCode = extractErrorCode(responseBody);
+          const errorRequestId = requestId ?? extractRequestId(responseBody);
+
+          if (response.status === 401 || response.status === 403) {
+            throw new GrantexAuthError(
+              message,
+              response.status as 401 | 403,
+              responseBody,
+              errorRequestId,
+              errorCode,
+              this.#lastRateLimit,
+            );
+          }
+
+          throw new GrantexApiError(message, response.status, responseBody, errorRequestId, errorCode, this.#lastRateLimit);
+        }
+
+        if (response.status === 204) {
+          return undefined as T;
+        }
+
+        try {
+          return (await response.json()) as T;
+        } catch (err) {
+          if (err instanceof Error && err.name === 'AbortError') {
+            lastError = new GrantexNetworkError(`Request timed out after ${this.#timeout}ms`, err);
+            if (attempt < maxRetries) {
+              continue;
+            }
+            throw lastError;
+          }
+          throw err;
+        }
       } finally {
         clearTimeout(timerId);
       }
-
-      const requestId = response.headers.get('x-request-id') ?? undefined;
-      this.#lastRateLimit = parseRateLimitHeaders(response.headers);
-
-      if (!response.ok) {
-        let responseBody: unknown;
-        try {
-          responseBody = await response.json();
-        } catch {
-          responseBody = await response.text().catch(() => null);
-        }
-
-        // Retry on transient status codes
-        if (RETRYABLE_STATUS_CODES.has(response.status) && attempt < maxRetries) {
-          pendingRetryAfterMs = this.#parseRetryAfter(response.headers);
-          continue;
-        }
-
-        const message = extractErrorMessage(responseBody, response.status);
-        const errorCode = extractErrorCode(responseBody);
-        const errorRequestId = requestId ?? extractRequestId(responseBody);
-
-        if (response.status === 401 || response.status === 403) {
-          throw new GrantexAuthError(
-            message,
-            response.status as 401 | 403,
-            responseBody,
-            errorRequestId,
-            errorCode,
-            this.#lastRateLimit,
-          );
-        }
-
-        throw new GrantexApiError(message, response.status, responseBody, errorRequestId, errorCode, this.#lastRateLimit);
-      }
-
-      if (response.status === 204) {
-        return undefined as T;
-      }
-
-      return response.json() as Promise<T>;
     }
 
     // Should not reach here, but satisfy TypeScript

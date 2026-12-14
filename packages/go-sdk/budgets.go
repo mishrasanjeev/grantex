@@ -70,7 +70,7 @@ type listTransactionsResponse struct {
 
 // Allocate creates a new budget allocation for a grant.
 func (s *BudgetsService) Allocate(ctx context.Context, params AllocateBudgetParams) (*BudgetAllocation, error) {
-	return unmarshal[BudgetAllocation](s.http.post(ctx, "/v1/budget/allocate", params))
+	return unmarshal[BudgetAllocation](s.http.postNoRetry(ctx, "/v1/budget/allocate", params))
 }
 
 // Debit debits an amount from a grant's budget.

@@ -196,10 +196,21 @@ async def _resolve(value: MaybeAwaitable) -> Any:
 
 
 def _header_decision_grants(request: Any) -> Sequence[str]:
-    raw = request.headers.get(DECISION_GRANT_HEADER)
-    if not raw:
-        return []
-    return [token.strip() for token in str(raw).split(",") if token.strip()]
+    headers = request.headers
+    if hasattr(headers, "getlist"):
+        raw_values = headers.getlist(DECISION_GRANT_HEADER)
+    else:
+        single = headers.get(DECISION_GRANT_HEADER)
+        raw_values = [single] if single else []
+    tokens: list[str] = []
+    for raw in raw_values:
+        if not raw:
+            continue
+        for token in str(raw).split(","):
+            stripped = token.strip()
+            if stripped:
+                tokens.append(stripped)
+    return tokens
 
 
 async def _json_body_arguments(request: Any) -> Optional[Mapping[str, Any]]:

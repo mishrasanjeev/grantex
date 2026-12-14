@@ -33,7 +33,7 @@ class AuditClient:
             metadata=metadata,
             status=status,
         )
-        data = self._http.post("/v1/audit/log", params.to_dict())
+        data = self._http.post("/v1/audit/log", params.to_dict(), retry=False)
         return AuditEntry.from_dict(data)
 
     def list(self, params: ListAuditParams | None = None) -> ListAuditResponse:
@@ -47,7 +47,7 @@ class AuditClient:
         return AuditEntry.from_dict(data)
 
     def checkpoint(self) -> AuditCheckpoint:
-        data = self._http.post("/v1/audit/checkpoints")
+        data = self._http.post("/v1/audit/checkpoints", retry=False)
         return AuditCheckpoint.from_dict(data)
 
 

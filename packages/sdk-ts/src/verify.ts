@@ -1,8 +1,23 @@
-import { createRemoteJWKSet, jwtVerify, decodeJwt, type RemoteJWKSet } from 'jose';
+import { createRemoteJWKSet, jwtVerify, decodeJwt, type JWTVerifyGetKey, type RemoteJWKSet } from 'jose';
 import { createBoundedRemoteJWKSet, resolveDidWebIssuer } from './jwks.js';
 import { missingScopes } from './scopes.js';
 import { GrantexTokenError } from './errors.js';
 import type { ActorClaim, VerifiedGrant, VerifyGrantTokenOptions, GrantTokenPayload, WebAuthnGrantEvidence } from './types.js';
+
+const MIN_RSA_MODULUS_BITS = 2048;
+const ALLOWED_LEGACY_TYPS = new Set(['at+jwt', 'jwt']);
+
+function assertMinimumRsaKeySize(key: unknown): void {
+  if (typeof key !== 'object' || key === null) return;
+  const details = (key as { asymmetricKeyDetails?: { modulusLength?: number } }).asymmetricKeyDetails;
+  if (typeof details?.modulusLength === 'number' && details.modulusLength < MIN_RSA_MODULUS_BITS) {
+    throw new GrantexTokenError(`RSA verification key must be at least ${MIN_RSA_MODULUS_BITS} bits`);
+  }
+  const algorithm = (key as { algorithm?: { modulusLength?: number } }).algorithm;
+  if (typeof algorithm?.modulusLength === 'number' && algorithm.modulusLength < MIN_RSA_MODULUS_BITS) {
+    throw new GrantexTokenError(`RSA verification key must be at least ${MIN_RSA_MODULUS_BITS} bits`);
+  }
+}
 
 /** Claim holding Grantex's grant record fields (spec/grant-token-0.6.md). */
 export const GRANT_CLAIM = 'urn:grantex:grant';
@@ -160,6 +175,15 @@ export async function verifyGrantToken(
   const legacyClaims = options.legacyClaims ?? true;
   let payload: GrantTokenPayload;
   try {
+    const keyResolver: JWTVerifyGetKey = typeof jwks === 'function'
+      ? (async (protectedHeader, tokenObj) => {
+        const key = await jwks(protectedHeader, tokenObj);
+        if (protectedHeader.alg === 'RS256') {
+          assertMinimumRsaKeySize(key);
+        }
+        return key;
+      }) as JWTVerifyGetKey
+      : jwks;
     const jwtOptions = {
       algorithms,
       issuer: expectedIssuer,
@@ -172,9 +196,16 @@ export async function verifyGrantToken(
         ? { audience: options.audience }
         : {}),
     };
-    const result = await jwtVerify(token, jwks, jwtOptions);
+    const result = await jwtVerify(token, keyResolver, jwtOptions);
+    if (legacyClaims && result.protectedHeader?.typ !== undefined) {
+      const typ = result.protectedHeader.typ;
+      if (typeof typ !== 'string' || !ALLOWED_LEGACY_TYPS.has(typ.toLowerCase())) {
+        throw new GrantexTokenError(`Grant token typ ${JSON.stringify(typ)} is not allowed`);
+      }
+    }
     payload = result.payload as unknown as GrantTokenPayload;
   } catch (err) {
+    if (err instanceof GrantexTokenError) throw err;
     const message =
       err instanceof Error ? err.message : String(err);
     throw new GrantexTokenError(`Grant token verification failed: ${message}`);
@@ -294,6 +325,9 @@ function depthClaim(record: Record<string, unknown>, name: string, label: string
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
     throw new GrantexTokenError(`Grant token claim ${label} must be a non-negative integer`);
   }
+  if (value > MAX_ACTOR_CHAIN_DEPTH) {
+    throw new GrantexTokenError(`Grant token claim ${label} exceeds maximum delegation depth ${MAX_ACTOR_CHAIN_DEPTH}`);
+  }
   return value;
 }
 
@@ -325,7 +359,22 @@ function checkProofOfPossession(grant: VerifiedGrant, options: VerifyGrantTokenO
   if (diff !== 0) throw new GrantexTokenError('Grant token cnf.jkt does not match the proof key');
 }
 
-const NON_NULLABLE_CLAIMS = [GRANT_CLAIM, 'scope', 'scp', 'act', 'cnf', 'client_id', 'aud', 'authorization_details'];
+const NON_NULLABLE_CLAIMS = [
+  GRANT_CLAIM,
+  'scope',
+  'scp',
+  'agt',
+  'dev',
+  'grnt',
+  'parentAgt',
+  'parentGrnt',
+  'delegationDepth',
+  'act',
+  'cnf',
+  'client_id',
+  'aud',
+  'authorization_details',
+];
 
 function normalizeGrantClaims(payload: Record<string, unknown>, legacyClaims: boolean): VerifiedGrant {
   // A claim present with a null value is refused, never treated as absent.
@@ -408,6 +457,10 @@ function normalizeGrantClaims(payload: Record<string, unknown>, legacyClaims: bo
   if (cnf !== undefined && !isPlainObject(cnf)) {
     throw new GrantexTokenError('Grant token claim cnf must be an object');
   }
+  const authorizationDetails = payload['authorization_details'];
+  if (authorizationDetails !== undefined && !Array.isArray(authorizationDetails)) {
+    throw new GrantexTokenError('Grant token claim authorization_details must be an array');
+  }
   const aud = payload['aud'];
   if (aud !== undefined && typeof aud !== 'string'
       && !(Array.isArray(aud) && aud.every((value) => typeof value === 'string'))) {
@@ -428,8 +481,8 @@ function normalizeGrantClaims(payload: Record<string, unknown>, legacyClaims: bo
     ...(parentAgentDid !== undefined ? { parentAgentDid } : {}),
     ...(parentGrantId !== undefined ? { parentGrantId } : {}),
     ...(delegationDepth !== undefined ? { delegationDepth } : {}),
-    ...(payload['authorization_details'] !== undefined
-      ? { authorizationDetails: payload['authorization_details'] }
+    ...(authorizationDetails !== undefined
+      ? { authorizationDetails }
       : {}),
     ...(act !== undefined ? { act } : {}),
     ...(cnf !== undefined ? { cnf: cnf as { jkt?: string } } : {}),

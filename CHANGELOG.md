@@ -6,6 +6,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Core SDKs, Middleware Parity, Policy Engine & SPEC Reconciliation
+- **Policy Engine (`apps/auth-service`):** Add opt-in default-off feature flag
+  `POLICY_DENY_BEFORE_ALLOW=true` (`config.ts`, `lib/policy.ts`,
+  `lib/backends/builtin.ts`) so matching `deny` policies supersede `allow`
+  policies regardless of priority while preserving default priority-first
+  semantics when unset.
+- **`SPEC.md` Reconciliation:** Align §8.2 (canonical JSON audit hash chain,
+  monotonic multi-instance writers, immutability), §9.1 (full server-side
+  signature, expiry, and revocation verification on `POST /v1/tokens/verify`),
+  §9.2 (delegation cascade revocation through suspended/revoked nodes),
+  §11.2–§11.5 (policy `allow`/`deny`, `priority`, `timeOfDayStart`/`End`,
+  `POLICY_DENY_BEFORE_ALLOW`), §12.1–§12.2 (SCIM deactivation/session
+  revocation, OIDC issuer/JWKS/active checks), §13.5, and §14 (minimum 2048-bit
+  RSA keys, append-only audit storage, deny-before-allow).
+- **TypeScript, Python, and Go Core SDKs (`@grantex/sdk`, `grantex`,
+  `grantex-go`):** Enforce minimum 2048-bit RSA verification keys, cross-token
+  `typ` rejection, `delegation_depth <= 10` cap, non-null legacy claim aliases,
+  and array `authorization_details` validation across all three SDKs; disable
+  automatic retries on non-idempotent POST mutations (`rotateKey`,
+  `grants.delegate`, `webhooks.create`, `audit.log`, `audit.checkpoint`,
+  `budgets.allocate`); reject negative `amount` values in `enforce()`; harden
+  HTTP clients (full body-read timeout coverage in TS, thread-safe local
+  `Retry-After` handling + HTTP-date parsing + `follow_redirects=False` in
+  Python, `sync.RWMutex` + 10 MiB response cap + redirect refusal + bounded
+  64-entry JWKS cache + unique `kid` lookup + `did:web` parity in Go); validate
+  decision grant `nbf` against `now + clockTolerance` (replacing `Date(0)` in TS
+  and checking `use: "sig"` + `alg` + 2048-bit RSA in Python); harden OACP
+  status-list fetchers (reject encoded traversal/separators, enforce prefix
+  boundaries, cap caches at 256 entries, add `invalidate()`, refresh JWKS once
+  on verification error) and reject Python `bool` amounts in
+  `check_oacp_mandate_chain()`; forward repeated `Grantex-Decision-Grant`
+  headers in `grantex._fastapi` and catch unexpected `CapsMeter` errors as
+  `METER_UNAVAILABLE`.
+- **Framework Middleware Parity (`@grantex/express`, `grantex-fastapi`):**
+  Expose and forward `issuer`, `issuerDid`/`issuer_did`,
+  `boundedJwksFetch`/`bounded_jwks_fetch`, `legacyClaims`/`legacy_claims`,
+  `algorithms`, `proofJkt`/`proof_jkt`, and
+  `requireProofOfPossession`/`require_proof_of_possession` to core token
+  verification.
+
 ### Protocol Packages, CLI, MCP Auth, Gateways & Framework Adapters - Security and 0.7 parity
 - **`@grantex/x402`:** Add `trustedIssuers` allowlist and fail-closed
   `X402_REQUIRE_TRUSTED_ISSUERS=true` enforcement (with explicit

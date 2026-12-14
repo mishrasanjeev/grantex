@@ -188,6 +188,13 @@ export const config = {
   ldapTlsRejectUnauthorized: process.env['LDAP_TLS_REJECT_UNAUTHORIZED'] !== 'false',
   // Policy backend ('builtin' | 'opa' | 'cedar')
   policyBackend: parsePolicyBackend(optional('POLICY_BACKEND', 'builtin')),
+  /**
+   * When enabled, the built-in policy backend evaluates all matching `deny`
+   * policies (highest priority first) before evaluating any `allow` policy.
+   * Defaults to `false` (strict priority-first order) for backwards
+   * compatibility with existing priority tables.
+   */
+  get policyDenyBeforeAllow() { return process.env['POLICY_DENY_BEFORE_ALLOW'] === 'true'; },
   opaUrl: process.env['OPA_URL'] ?? null,
   opaFallbackToBuiltin: process.env['OPA_FALLBACK_TO_BUILTIN'] === 'true',
   cedarUrl: process.env['CEDAR_URL'] ?? null,

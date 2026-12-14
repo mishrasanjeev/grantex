@@ -5,6 +5,7 @@
  * priority-ordered first-match-wins algorithm.
  */
 
+import { config } from '../../config.js';
 import { getSql } from '../../db/client.js';
 import { findMatchingPolicy, type PolicyRow } from '../policy.js';
 import type { PolicyBackend, PolicyEvalContext, PolicyDecision } from '../policy-backend.js';
@@ -25,12 +26,16 @@ export class BuiltinBackend implements PolicyBackend {
     // name the policy that actually decided it. Re-deriving the id by grabbing
     // the first row attributed every decision to the highest-priority policy,
     // regardless of which one matched.
-    const matchingPolicy = findMatchingPolicy(policyRows, {
-      agentId: ctx.agentId,
-      principalId: ctx.principalId,
-      scopes: ctx.scopes,
-      ...(ctx.time !== undefined ? { nowUtcHHMM: ctx.time } : {}),
-    });
+    const matchingPolicy = findMatchingPolicy(
+      policyRows,
+      {
+        agentId: ctx.agentId,
+        principalId: ctx.principalId,
+        scopes: ctx.scopes,
+        ...(ctx.time !== undefined ? { nowUtcHHMM: ctx.time } : {}),
+      },
+      { denyBeforeAllow: config.policyDenyBeforeAllow },
+    );
 
     if (matchingPolicy === null) return { effect: null };
 

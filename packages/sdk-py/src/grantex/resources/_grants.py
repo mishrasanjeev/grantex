@@ -42,7 +42,7 @@ class GrantsClient:
             scopes=scopes,
             expires_in=expires_in,
         )
-        return self._http.post("/v1/grants/delegate", params.to_dict())
+        return self._http.post("/v1/grants/delegate", params.to_dict(), retry=False)
 
     def verify(self, token: str) -> VerifiedGrant:
         response = self._http.post("/v1/grants/verify", {"token": token})

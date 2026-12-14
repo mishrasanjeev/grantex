@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { evaluatePolicies, type PolicyRow } from '../src/lib/policy.js';
+import { evaluatePolicies, findMatchingPolicy, type PolicyRow } from '../src/lib/policy.js';
 
 const BASE: PolicyRow = {
   id: 'pol_1',
@@ -139,5 +139,35 @@ describe('evaluatePolicies', () => {
     expect(evaluatePolicies([policy], { ...CTX, nowUtcHHMM: '23:30' })).toBe('deny');
     expect(evaluatePolicies([policy], { ...CTX, nowUtcHHMM: '05:00' })).toBe('deny');
     expect(evaluatePolicies([policy], { ...CTX, nowUtcHHMM: '10:00' })).toBeNull();
+  });
+
+  it('keeps priority-first evaluation by default when allow outranks deny', () => {
+    const policies: PolicyRow[] = [
+      { ...BASE, id: 'pol_allow', effect: 'allow', priority: 100 },
+      { ...BASE, id: 'pol_deny', effect: 'deny', priority: 10 },
+    ];
+    expect(evaluatePolicies(policies, CTX)).toBe('allow');
+    expect(findMatchingPolicy(policies, CTX)?.id).toBe('pol_allow');
+  });
+
+  it('evaluates matching deny policies before allow policies when denyBeforeAllow is enabled', () => {
+    const policies: PolicyRow[] = [
+      { ...BASE, id: 'pol_allow_hi', effect: 'allow', priority: 100 },
+      { ...BASE, id: 'pol_deny_unmatched', effect: 'deny', priority: 50, agent_id: 'ag_other' },
+      { ...BASE, id: 'pol_deny_lo', effect: 'deny', priority: 10 },
+      { ...BASE, id: 'pol_deny_lower', effect: 'deny', priority: 1 },
+    ];
+    expect(evaluatePolicies(policies, CTX, { denyBeforeAllow: true })).toBe('deny');
+    expect(findMatchingPolicy(policies, CTX, { denyBeforeAllow: true })?.id).toBe('pol_deny_lo');
+  });
+
+  it('falls back to highest-priority matching allow when denyBeforeAllow is enabled and no deny matches', () => {
+    const policies: PolicyRow[] = [
+      { ...BASE, id: 'pol_deny_unmatched', effect: 'deny', priority: 100, scopes: ['payments:transfer'] },
+      { ...BASE, id: 'pol_allow_hi', effect: 'allow', priority: 20 },
+      { ...BASE, id: 'pol_allow_lo', effect: 'allow', priority: 5 },
+    ];
+    expect(evaluatePolicies(policies, CTX, { denyBeforeAllow: true })).toBe('allow');
+    expect(findMatchingPolicy(policies, CTX, { denyBeforeAllow: true })?.id).toBe('pol_allow_hi');
   });
 });

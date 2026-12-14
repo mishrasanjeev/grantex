@@ -449,7 +449,7 @@ export class Grantex {
    * Rotate the current API key. Returns a new key; the old key is invalidated.
    */
   rotateKey(): Promise<RotateKeyResponse> {
-    return this.#http.post<RotateKeyResponse>('/v1/keys/rotate');
+    return this.#http.post<RotateKeyResponse>('/v1/keys/rotate', undefined, { retry: false });
   }
 
   /**
@@ -882,9 +882,9 @@ export class Grantex {
     //     with no amount follows the same modes (it used to pass too); a
     //     malformed amount, a malformed cap with an amount, or an amount above
     //     the cap is denied in every mode.
-    if (amount !== undefined && (typeof amount !== 'number' || !Number.isFinite(amount))) {
+    if (amount !== undefined && (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0)) {
       return denied(
-        `Amount must be a finite number to enforce a budget cap on ${connector}.`,
+        `Amount must be a non-negative finite number to enforce a budget cap on ${connector}.`,
         DenialReason.CAP_EXCEEDED,
         CapSubReason.INVALID_AMOUNT,
       );

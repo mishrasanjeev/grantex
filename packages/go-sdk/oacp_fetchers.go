@@ -280,6 +280,20 @@ func NewOacpStatusListFetcher(opts OacpStatusListFetcherOptions) (*OacpStatusLis
 	}, nil
 }
 
+const oacpStatusListCacheMaxEntries = 256
+
+func oacpMatchesAllowedPrefix(href, prefix string) bool {
+	if strings.HasSuffix(prefix, "/") {
+		return strings.HasPrefix(href, prefix)
+	}
+	return href == prefix || strings.HasPrefix(href, prefix+"/")
+}
+
+func oacpHasEncodedPathSeparator(rawURI string) bool {
+	lower := strings.ToLower(rawURI)
+	return strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") || strings.Contains(lower, "%2e")
+}
+
 // Fetch returns the Status List Token text served at uri.
 func (f *OacpStatusListFetcher) Fetch(ctx context.Context, uri string) (string, error) {
 	if ctx == nil {
@@ -293,9 +307,11 @@ func (f *OacpStatusListFetcher) Fetch(ctx context.Context, uri string) (string, 
 	if u.RawQuery != "" || u.Fragment != "" || hasCredentials {
 		return "", errors.New("status list URI must not carry a query, fragment or credentials")
 	}
-	// A dot segment (RFC 3986 §5.2.4, also percent-encoded) would let a URI
-	// that starts with an allowed prefix resolve outside it. u.Path is
-	// already percent-decoded.
+	// A dot segment (RFC 3986 §5.2.4, also percent-encoded) or encoded path
+	// separator would let a URI starting with an allowed prefix resolve outside it.
+	if oacpHasEncodedPathSeparator(uri) {
+		return "", errors.New("status list URI must not carry dot segments or encoded path separators")
+	}
 	for _, segment := range strings.Split(u.Path, "/") {
 		if segment == "." || segment == ".." {
 			return "", errors.New("status list URI must not carry dot segments")
@@ -304,7 +320,7 @@ func (f *OacpStatusListFetcher) Fetch(ctx context.Context, uri string) (string, 
 	href := oacpHref(u)
 	allowed := false
 	for _, p := range f.prefixes {
-		if strings.HasPrefix(href, p) {
+		if oacpMatchesAllowedPrefix(href, p) {
 			allowed = true
 			break
 		}
@@ -328,10 +344,22 @@ func (f *OacpStatusListFetcher) Fetch(ctx context.Context, uri string) (string, 
 	now := f.now()
 	ttl, ok := oacpUnverifiedTTLSeconds(token, now)
 	f.mu.Lock()
-	if ok && f.maxCacheSeconds > 0 {
+	if ok && ttl > 0 && f.maxCacheSeconds > 0 {
 		keep := ttl
 		if int64(f.maxCacheSeconds) < keep {
 			keep = int64(f.maxCacheSeconds)
+		}
+		if _, exists := f.cache[href]; !exists && len(f.cache) >= oacpStatusListCacheMaxEntries {
+			var oldestKey string
+			var oldestUntil time.Time
+			for k, v := range f.cache {
+				if oldestKey == "" || v.until.Before(oldestUntil) {
+					oldestKey, oldestUntil = k, v.until
+				}
+			}
+			if oldestKey != "" {
+				delete(f.cache, oldestKey)
+			}
 		}
 		f.cache[href] = oacpCachedStatusList{token: token, until: now.Add(time.Duration(keep) * time.Second)}
 	} else {
@@ -339,6 +367,16 @@ func (f *OacpStatusListFetcher) Fetch(ctx context.Context, uri string) (string, 
 	}
 	f.mu.Unlock()
 	return token, nil
+}
+
+// Invalidate drops a single cached list entry (e.g. after verification fails).
+func (f *OacpStatusListFetcher) Invalidate(uri string) {
+	f.mu.Lock()
+	if u, err := oacpRequireHTTPS(uri, f.allowLoopbackHTTP, "status list URI"); err == nil {
+		delete(f.cache, oacpHref(u))
+	}
+	delete(f.cache, uri)
+	f.mu.Unlock()
 }
 
 // Clear drops every cached list.

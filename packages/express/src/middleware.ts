@@ -76,6 +76,13 @@ export function requireGrantToken(options: GrantexMiddlewareOptions): RequestHan
     try {
       const grant = await verifyGrantToken(token, {
         jwksUri,
+        ...(options.issuer !== undefined ? { issuer: options.issuer } : {}),
+        ...(options.issuerDid !== undefined ? { issuerDid: options.issuerDid } : {}),
+        ...(options.boundedJwksFetch !== undefined ? { boundedJwksFetch: options.boundedJwksFetch } : {}),
+        ...(options.legacyClaims !== undefined ? { legacyClaims: options.legacyClaims } : {}),
+        ...(options.algorithms !== undefined ? { algorithms: options.algorithms } : {}),
+        ...(options.proofJkt !== undefined ? { proofJkt: options.proofJkt } : {}),
+        ...(options.requireProofOfPossession !== undefined ? { requireProofOfPossession: options.requireProofOfPossession } : {}),
         ...(options.currentAuthority !== undefined ? { currentAuthority: options.currentAuthority } : {}),
         ...(options.expectedPrincipalId !== undefined ? { expectedPrincipalId: options.expectedPrincipalId } : {}),
         ...(options.expectedAgentDid !== undefined ? { expectedAgentDid: options.expectedAgentDid } : {}),
