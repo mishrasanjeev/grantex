@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Security - SCIM SSO revocation and audit hash-chain integrity
+- Atomically delete active `sso_sessions` on SCIM user deactivation (`PUT`/`PATCH`
+  `active: false`) and deletion (`DELETE /scim/v2/Users/:id`), add optional
+  `SCIM_DEPROVISION_REVOKES_GRANTS` (default `false`) to also cascade-revoke
+  principal grants, join `scim_users.active IS TRUE` in `findSsoSession()`, and
+  reject deactivated users in `jitProvision()` (`403 USER_DEACTIVATED`) across
+  OIDC, SAML, and LDAP callbacks.
+- Route `POST /v1/audit/log` and `lib/decisions/store.ts` audit writes through
+  `nextStamp()` under advisory lock `0` so multi-instance clock skew cannot fork
+  the `(timestamp, id)` hash chain, enforce genesis `prevHash === null` detection
+  in `verifyChain()` (`requireGenesis`), and add migration
+  `142_audit_entries_immutability.sql` installing `BEFORE UPDATE OR DELETE` and
+  `BEFORE TRUNCATE` immutability triggers on `audit_entries`.
+
 ### Security - Revocation cascade, OAuth refresh replay, feed snapshot and triggers
 - Require active grant, active agent, and unexpired grant status unconditionally
   during the OAuth refresh-token replay window (removing the

@@ -441,4 +441,35 @@ describe('GET /v1/compliance/evidence-pack', () => {
     expect(body.chainIntegrity.firstBrokenAt).toBe('alog_02');
     expect(body.chainIntegrity.reason).toBe('content');
   });
+
+  it('detects prefix deletion when first entry in full-chain export has non-null previous_hash (C-18)', async () => {
+    const orphanFirst = auditRow({ id: 'alog_02', previous_hash: 'a'.repeat(64) });
+    seedEvidencePack([orphanFirst]);
+    const fullRes = await app.inject({
+      method: 'GET',
+      url: '/v1/compliance/evidence-pack',
+      headers: authHeader(),
+    });
+    expect(fullRes.statusCode).toBe(200);
+    expect(fullRes.json().chainIntegrity).toMatchObject({
+      valid: false,
+      checkedEntries: 0,
+      firstBrokenAt: 'alog_02',
+      reason: 'link',
+    });
+
+    // When a `since` window is explicitly requested, a non-null previous_hash on the first window row is valid.
+    seedEvidencePack([orphanFirst]);
+    const windowRes = await app.inject({
+      method: 'GET',
+      url: '/v1/compliance/evidence-pack?since=2026-01-01T00:00:00Z',
+      headers: authHeader(),
+    });
+    expect(windowRes.statusCode).toBe(200);
+    expect(windowRes.json().chainIntegrity).toMatchObject({
+      valid: true,
+      checkedEntries: 1,
+      firstBrokenAt: null,
+    });
+  });
 });

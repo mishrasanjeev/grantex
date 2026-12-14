@@ -273,10 +273,16 @@ describePostgres('evidence records and export against real Postgres', () => {
         id: relinked['id'], agentId: relinked['agent_id'], agentDid: relinked['agent_did'], grantId: relinked['grant_id'], principalId: relinked['principal_id'],
         developerId, action: relinked['action'], metadata: relinked['metadata'], timestamp: new Date(relinked['timestamp']).toISOString(), prevHash: forgedPrev, status: relinked['status'],
       });
-      await admin`UPDATE audit_entries SET previous_hash = ${forgedPrev}, hash = ${forgedHash} WHERE id = ${relinked['id']}`;
+      await admin.begin(async (tx) => {
+        await tx`SELECT set_config('grantex.allow_audit_mutation', 'true', true)`;
+        await tx`UPDATE audit_entries SET previous_hash = ${forgedPrev}, hash = ${forgedHash} WHERE id = ${relinked['id']}`;
+      });
       await expectError(exportCasePackage(sql, { developerId, caseId, issuer: ISSUER, settings, options: {} }), 'EVIDENCE_CHAIN_VERIFICATION_FAILED');
-      await admin`UPDATE audit_entries SET previous_hash = ${victim!['previous_hash']}, hash = ${victim!['hash']} WHERE id = ${victim!['id']}`;
-      await admin`UPDATE audit_entries SET metadata = jsonb_set(metadata, '{evidence,data,cost_units}', '0') WHERE id = ${victim!['id']}`;
+      await admin.begin(async (tx) => {
+        await tx`SELECT set_config('grantex.allow_audit_mutation', 'true', true)`;
+        await tx`UPDATE audit_entries SET previous_hash = ${victim!['previous_hash']}, hash = ${victim!['hash']} WHERE id = ${victim!['id']}`;
+        await tx`UPDATE audit_entries SET metadata = jsonb_set(metadata, '{evidence,data,cost_units}', '0') WHERE id = ${victim!['id']}`;
+      });
       await expectError(exportCasePackage(sql, { developerId, caseId, issuer: ISSUER, settings, options: {} }), 'EVIDENCE_CHAIN_VERIFICATION_FAILED');
 
       // Plan limits use the counter kept by the trigger.

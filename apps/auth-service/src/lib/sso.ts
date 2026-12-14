@@ -100,6 +100,14 @@ export function hashSsoToken(token: string): string | null {
   return createHash('sha256').update(token).digest('hex');
 }
 
+export class ScimUserDeactivatedError extends Error {
+  readonly code = 'USER_DEACTIVATED';
+  constructor(message = 'User account has been deactivated') {
+    super(message);
+    this.name = 'ScimUserDeactivatedError';
+  }
+}
+
 export async function findSsoSession(token: string): Promise<SsoSessionRow | null> {
   const tokenHash = hashSsoToken(token);
   if (!tokenHash) return null;
@@ -108,10 +116,12 @@ export async function findSsoSession(token: string): Promise<SsoSessionRow | nul
     SELECT ss.* FROM sso_sessions ss
     JOIN sso_connections sc ON sc.id = ss.connection_id
     JOIN developers d ON d.id = ss.developer_id
+    LEFT JOIN scim_users su ON su.id = ss.principal_id AND su.developer_id = ss.developer_id
     WHERE ss.token_hash = ${tokenHash}
       AND ss.expires_at > NOW()
       AND sc.status = 'active'
       AND sc.developer_id = ss.developer_id
+      AND (ss.principal_id IS NULL OR su.active IS TRUE)
       AND (${!config.ssoHumanEnforcementEnabled} OR d.sso_enforced = FALSE OR ss.subject_namespace_version = 1)
     LIMIT 1
   `;
@@ -602,15 +612,18 @@ export async function jitProvision(
   const sql = getSql();
 
   // Check if the user already exists (by external_id = IdP subject)
-  const existing = await sql<Array<{ id: string }>>`
-    SELECT id FROM scim_users
+  const existing = await sql<Array<{ id: string; active?: boolean }>>`
+    SELECT id, active FROM scim_users
     WHERE developer_id = ${developerId}
       AND external_id = ${userInfo.sub}
     LIMIT 1
   `;
 
   if (existing[0]) {
-    // Update existing user
+    if (existing[0].active === false) {
+      throw new ScimUserDeactivatedError('User account has been deactivated');
+    }
+    // Update existing active user
     await sql`
       UPDATE scim_users
       SET display_name = ${userInfo.name ?? null},
@@ -622,13 +635,14 @@ export async function jitProvision(
   }
 
   if (legacyBinding) {
-    const promoted = await sql<Array<{ id: string }>>`
+    const promoted = await sql<Array<{ id: string; active?: boolean }>>`
       UPDATE scim_users u
       SET external_id = ${userInfo.sub},
           display_name = ${userInfo.name ?? null},
           updated_at = NOW()
       WHERE u.developer_id = ${developerId}
         AND u.external_id = ${legacyBinding.subject}
+        AND u.active = TRUE
         AND NOT EXISTS (
           SELECT 1 FROM scim_users other
           WHERE other.developer_id = u.developer_id
@@ -648,9 +662,22 @@ export async function jitProvision(
             AND (ss.connection_id <> ${legacyBinding.connectionId}
               OR ss.idp_subject <> ${legacyBinding.subject})
         )
-      RETURNING id
+      RETURNING id, active
     `;
     if (promoted.length === 1) return promoted[0]!.id;
+
+    // Never bypass deactivation by creating a duplicate active user for a
+    // deactivated legacy-bound SCIM principal.
+    const legacyInactive = await sql<Array<{ id: string }>>`
+      SELECT id FROM scim_users
+      WHERE developer_id = ${developerId}
+        AND external_id = ${legacyBinding.subject}
+        AND active = FALSE
+      LIMIT 1
+    `;
+    if (legacyInactive[0]) {
+      throw new ScimUserDeactivatedError('User account has been deactivated');
+    }
   }
 
   // Create new user

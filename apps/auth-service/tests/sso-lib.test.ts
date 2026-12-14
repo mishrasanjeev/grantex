@@ -339,6 +339,24 @@ describe('jitProvision', () => {
     expect(id).toMatch(/^scimuser_/);
     expect(sqlMock).toHaveBeenCalledTimes(2);
   });
+
+  it('refuses SSO login / JIT provisioning for a deactivated SCIM user (C-09)', async () => {
+    const { jitProvision, ScimUserDeactivatedError } = await import('../src/lib/sso.js');
+    sqlMock.mockResolvedValueOnce([{ id: 'scimuser_INACTIVE', active: false }]);
+    await expect(
+      jitProvision('dev_TEST', { sub: 'idp_user_01', email: 'alice@corp.com', name: 'Alice' }),
+    ).rejects.toThrow(ScimUserDeactivatedError);
+  });
+
+  it('checks scim_users.active IS TRUE in findSsoSession (C-09)', async () => {
+    const { findSsoSession } = await import('../src/lib/sso.js');
+    sqlMock.mockClear();
+    sqlMock.mockResolvedValueOnce([]);
+    await findSsoSession(`gx_sso_${'b'.repeat(43)}`);
+    const sqlText = sqlMock.mock.calls.map((c) => Array.isArray(c[0]) ? c[0].join('?') : String(c[0])).join('\n');
+    expect(sqlText).toContain('LEFT JOIN scim_users su');
+    expect(sqlText).toContain('su.active IS TRUE');
+  });
 });
 
 // ── OIDC authorization-request store (nonce + PKCE) ────────────────────────

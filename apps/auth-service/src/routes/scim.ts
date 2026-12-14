@@ -1,8 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { getSql } from '../db/client.js';
+import { getSql, type TxSql } from '../db/client.js';
+import { config } from '../config.js';
 import { hashApiKey } from '../lib/hash.js';
 import { newScimTokenId, newScimUserId } from '../lib/ids.js';
+import { cascadeGrantAction } from '../lib/revocation/cascade.js';
 
 // ─── SCIM response helpers ─────────────────────────────────────────────────
 
@@ -249,21 +251,36 @@ export async function scimRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const sql = getSql();
-    const rows = await sql<Array<Record<string, unknown>>>`
-      UPDATE scim_users
-      SET user_name    = ${userName},
-          display_name = ${displayName ?? null},
-          external_id  = ${externalId ?? null},
-          active       = ${active},
-          emails       = ${JSON.stringify(emails)},
-          updated_at   = NOW()
-      WHERE id = ${request.params.id} AND developer_id = ${developerId}
-      RETURNING id, external_id, user_name, display_name, active, emails, created_at, updated_at
-    `;
-    if (!rows[0]) {
+    let updatedRow: Record<string, unknown> | undefined;
+    await sql.begin(async (_tx) => {
+      const tx = _tx as unknown as TxSql;
+      const rows = await tx<Array<Record<string, unknown>>>`
+        UPDATE scim_users
+        SET user_name    = ${userName},
+            display_name = ${displayName ?? null},
+            external_id  = ${externalId ?? null},
+            active       = ${active},
+            emails       = ${JSON.stringify(emails)},
+            updated_at   = NOW()
+        WHERE id = ${request.params.id} AND developer_id = ${developerId}
+        RETURNING id, external_id, user_name, display_name, active, emails, created_at, updated_at
+      `;
+      updatedRow = rows[0];
+      if (!updatedRow) return;
+      if (updatedRow['active'] === false) {
+        await tx`
+          DELETE FROM sso_sessions
+          WHERE developer_id = ${developerId} AND principal_id = ${request.params.id}
+        `;
+      }
+    });
+    if (!updatedRow) {
       return reply.status(404).send(scimError('User not found', 'noTarget', 404));
     }
-    return reply.send(rowToScimUser(rows[0]));
+    if (updatedRow['active'] === false && config.scimDeprovisionRevokesGrants) {
+      await revokeDeprovisionedPrincipalGrants(sql, developerId, request.params.id, 'scim_deactivated');
+    }
+    return reply.send(rowToScimUser(updatedRow));
   });
 
   /** PATCH /scim/v2/Users/:id — partial update via Operations */
@@ -294,19 +311,34 @@ export async function scimRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const sql = getSql();
-    const rows = await sql<Array<Record<string, unknown>>>`
-      UPDATE scim_users
-      SET user_name    = COALESCE(${(patch['userName'] as string | undefined) ?? null}, user_name),
-          display_name = COALESCE(${(patch['displayName'] as string | undefined) ?? null}, display_name),
-          active       = COALESCE(${(patch['active'] as boolean | undefined) ?? null}, active),
-          updated_at   = NOW()
-      WHERE id = ${request.params.id} AND developer_id = ${developerId}
-      RETURNING id, external_id, user_name, display_name, active, emails, created_at, updated_at
-    `;
-    if (!rows[0]) {
+    let updatedRow: Record<string, unknown> | undefined;
+    await sql.begin(async (_tx) => {
+      const tx = _tx as unknown as TxSql;
+      const rows = await tx<Array<Record<string, unknown>>>`
+        UPDATE scim_users
+        SET user_name    = COALESCE(${(patch['userName'] as string | undefined) ?? null}, user_name),
+            display_name = COALESCE(${(patch['displayName'] as string | undefined) ?? null}, display_name),
+            active       = COALESCE(${(patch['active'] as boolean | undefined) ?? null}, active),
+            updated_at   = NOW()
+        WHERE id = ${request.params.id} AND developer_id = ${developerId}
+        RETURNING id, external_id, user_name, display_name, active, emails, created_at, updated_at
+      `;
+      updatedRow = rows[0];
+      if (!updatedRow) return;
+      if (updatedRow['active'] === false) {
+        await tx`
+          DELETE FROM sso_sessions
+          WHERE developer_id = ${developerId} AND principal_id = ${request.params.id}
+        `;
+      }
+    });
+    if (!updatedRow) {
       return reply.status(404).send(scimError('User not found', 'noTarget', 404));
     }
-    return reply.send(rowToScimUser(rows[0]));
+    if (updatedRow['active'] === false && config.scimDeprovisionRevokesGrants) {
+      await revokeDeprovisionedPrincipalGrants(sql, developerId, request.params.id, 'scim_deactivated');
+    }
+    return reply.send(rowToScimUser(updatedRow));
   });
 
   /** DELETE /scim/v2/Users/:id — deprovision a user */
@@ -315,14 +347,50 @@ export async function scimRoutes(app: FastifyInstance): Promise<void> {
     if (!developerId) return;
 
     const sql = getSql();
-    const rows = await sql`
-      DELETE FROM scim_users
-      WHERE id = ${request.params.id} AND developer_id = ${developerId}
-      RETURNING id
-    `;
-    if (!rows[0]) {
+    let deleted = false;
+    await sql.begin(async (_tx) => {
+      const tx = _tx as unknown as TxSql;
+      const rows = await tx`
+        DELETE FROM scim_users
+        WHERE id = ${request.params.id} AND developer_id = ${developerId}
+        RETURNING id
+      `;
+      if (!rows[0]) return;
+      deleted = true;
+      await tx`
+        DELETE FROM sso_sessions
+        WHERE developer_id = ${developerId} AND principal_id = ${request.params.id}
+      `;
+    });
+    if (!deleted) {
       return reply.status(404).send(scimError('User not found', 'noTarget', 404));
     }
+    if (config.scimDeprovisionRevokesGrants) {
+      await revokeDeprovisionedPrincipalGrants(sql, developerId, request.params.id, 'scim_deleted');
+    }
     return reply.status(204).send();
+  });
+}
+
+async function revokeDeprovisionedPrincipalGrants(
+  sql: ReturnType<typeof getSql>,
+  developerId: string,
+  principalId: string,
+  reason: string,
+): Promise<void> {
+  const grantRows = await sql<{ id: string }[]>`
+    SELECT id FROM grants
+    WHERE developer_id = ${developerId}
+      AND principal_id = ${principalId}
+      AND status IN ('active', 'suspended')
+  `;
+  if (grantRows.length === 0) return;
+  await cascadeGrantAction(sql, {
+    developerId,
+    rootGrantIds: grantRows.map((row) => row.id),
+    action: 'revoke',
+    cause: 'event',
+    reason,
+    context: { principalId },
   });
 }

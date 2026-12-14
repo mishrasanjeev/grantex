@@ -12,6 +12,7 @@ import {
   mapGroupsToScopes,
   normalizeGroupMappings,
   jitProvision,
+  ScimUserDeactivatedError,
   createSsoSession,
   saveOidcAuthRequest,
   consumeOidcAuthRequest,
@@ -1048,6 +1049,9 @@ export async function ssoRoutes(app: FastifyInstance): Promise<void> {
             ...(claimName !== undefined ? { name: claimName } : {}),
           }, namespaceVersion === 1 ? { connectionId: conn.id, subject: String(claims['sub']) } : undefined);
         } catch (error) {
+          if (error instanceof ScimUserDeactivatedError) {
+            return reply.status(403).send({ message: error.message, code: error.code, requestId: request.id });
+          }
           if ((error as { code?: string }).code !== '23505') throw error;
           return reply.status(409).send({ message: 'SSO identity conflicts with an existing principal', code: 'SSO_IDENTITY_CONFLICT', requestId: request.id });
         }
@@ -1151,6 +1155,9 @@ export async function ssoRoutes(app: FastifyInstance): Promise<void> {
             ...(attributes.name !== undefined ? { name: attributes.name } : {}),
           }, namespaceVersion === 1 ? { connectionId: conn.id, subject: attributes.sub } : undefined);
         } catch (error) {
+          if (error instanceof ScimUserDeactivatedError) {
+            return reply.status(403).send({ message: error.message, code: error.code, requestId: request.id });
+          }
           if ((error as { code?: string }).code !== '23505') throw error;
           return reply.status(409).send({ message: 'SSO identity conflicts with an existing principal', code: 'SSO_IDENTITY_CONFLICT', requestId: request.id });
         }
@@ -1254,6 +1261,9 @@ export async function ssoRoutes(app: FastifyInstance): Promise<void> {
             ...(userInfo.displayName !== undefined ? { name: userInfo.displayName } : {}),
           }, namespaceVersion === 1 ? { connectionId: conn.id, subject: userInfo.dn } : undefined);
         } catch (error) {
+          if (error instanceof ScimUserDeactivatedError) {
+            return reply.status(403).send({ message: error.message, code: error.code, requestId: request.id });
+          }
           if ((error as { code?: string }).code !== '23505') throw error;
           return reply.status(409).send({ message: 'SSO identity conflicts with an existing principal', code: 'SSO_IDENTITY_CONFLICT', requestId: request.id });
         }
