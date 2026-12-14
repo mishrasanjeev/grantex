@@ -518,12 +518,22 @@ export function expectedSchemaOf(files: readonly string[]): SchemaExpectation {
   };
 }
 
+export const REQUIRED_TRIGGERS = [
+  'audit_entry_counter_trg',
+  'grant_revocation_event_trg',
+  'grant_token_revocation_event_trg',
+  'grant_deletion_event_trg',
+  'grant_token_deletion_event_trg',
+] as const;
+
 export interface HeadCheck {
   atHead: boolean;
   /** Tables the files build that this database does not have. */
   missingTables: string[];
   /** Columns the files add that this database does not have. */
   missingColumns: Array<{ table: string; column: string }>;
+  /** Required operational triggers missing from pg_trigger. */
+  missingTriggers: string[];
   /** How many objects were compared, so "nothing missing" can be read as real. */
   checked: number;
 }
@@ -536,6 +546,7 @@ export function describeHeadCheck(check: HeadCheck): string {
   const missing = [
     ...check.missingTables.map((table) => `table ${table}`),
     ...check.missingColumns.map((entry) => `${entry.table}.${entry.column}`),
+    ...check.missingTriggers.map((trigger) => `trigger ${trigger}`),
   ];
   const shown = missing.slice(0, 20).join(', ');
   const rest = missing.length > 20 ? `, and ${missing.length - 20} more` : '';
@@ -566,17 +577,25 @@ export async function checkAtHead(sql: ReturnType<typeof postgres>): Promise<Hea
       SELECT table_name, column_name FROM information_schema.columns
        WHERE table_schema = current_schema()`).map((row) => `${row.table_name}.${row.column_name}`),
   );
+  const presentTriggers = new Set(
+    (await sql<{ tgname: string }[]>`
+      SELECT tgname FROM pg_trigger
+       WHERE NOT tgisinternal
+         AND tgname = ANY(${REQUIRED_TRIGGERS as unknown as string[]})`).map((row) => row.tgname),
+  );
 
   const missingTables = expected.tables.filter((table) => !presentTables.has(table));
   // A column is only reported when its table exists; otherwise the missing
   // table already says it, several times over.
   const missingColumns = expected.columns.filter((entry) =>
     presentTables.has(entry.table) && !presentColumns.has(`${entry.table}.${entry.column}`));
+  const missingTriggers = REQUIRED_TRIGGERS.filter((trigger) => !presentTriggers.has(trigger));
 
   return {
-    atHead: missingTables.length === 0 && missingColumns.length === 0,
+    atHead: missingTables.length === 0 && missingColumns.length === 0 && missingTriggers.length === 0,
     missingTables,
     missingColumns,
+    missingTriggers,
     checked: expected.tables.length + expected.columns.length,
   };
 }

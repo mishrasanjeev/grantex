@@ -33,6 +33,7 @@ import {
   issuanceRefusal,
   issueForCommittedGrant,
 } from '../lib/revocation/issuance-freeze.js';
+import { revokeGrantCascade } from '../lib/revoke.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { DpopError, verifyDpopProof, type VerifiedDpopProof } from '../lib/dpop.js';
 import {
@@ -385,6 +386,20 @@ export async function tokenRoutes(app: FastifyInstance): Promise<void> {
           );
         }
 
+        if (config.agentLifecycleStatesEnabled) {
+          // Strict per-developer advisory lock order is 3 -> 4 -> 5 -> 0 so
+          // issuance, delegation/revocation, and emergency-stop lockouts never
+          // form a 3-way deadlock cycle.
+          await tx`SELECT pg_advisory_xact_lock(hashtextextended(${developerId}, 4))`;
+          const activeAgent = await tx`
+            SELECT id FROM agents
+            WHERE id = ${authReq['agent_id'] as string}
+              AND developer_id = ${developerId}
+              AND status = 'active'
+          `;
+          if (!activeAgent[0]) routeError(400, 'Agent is not active', 'AGENT_INACTIVE');
+        }
+
         // An emergency stop's lockout, checked in the transaction that writes
         // the grant: a freeze committed while this waited is seen, and a
         // freeze placed after this commits finds the grant in its sweep. The
@@ -447,19 +462,6 @@ export async function tokenRoutes(app: FastifyInstance): Promise<void> {
         const tokenAuthorizationDetails = passportBinding === null
           ? grantAuthorizationDetails
           : [...(grantAuthorizationDetails ?? []), commerceAuthorizationDetail(passportBinding, commerceConstraints)];
-
-        if (config.agentLifecycleStatesEnabled) {
-          // Lock order is the capacity lock (3), then the lifecycle sweep lock
-          // (4). This read runs after a sweep that committed while we waited.
-          await tx`SELECT pg_advisory_xact_lock(hashtextextended(${developerId}, 4))`;
-          const activeAgent = await tx`
-            SELECT id FROM agents
-            WHERE id = ${authReq['agent_id'] as string}
-              AND developer_id = ${developerId}
-              AND status = 'active'
-          `;
-          if (!activeAgent[0]) routeError(400, 'Agent is not active', 'AGENT_INACTIVE');
-        }
 
         await tx`
           INSERT INTO grants (
@@ -1004,7 +1006,16 @@ export async function tokenRoutes(app: FastifyInstance): Promise<void> {
           VALUES (${jti}, ${grantId}, ${grantExpiresAt})
         `;
       }));
-      if (refreshReplayRejected) routeError(400, REFRESH_TOKEN_ALREADY_USED);
+      if (refreshReplayRejected) {
+        if (config.v1RefreshReuseRevokesGrant && grantId) {
+          await revokeGrantCascade(grantId, developerId);
+          await sql`
+            UPDATE grant_tokens SET is_revoked = TRUE
+            WHERE grant_id = ${grantId} AND is_revoked = FALSE
+          `.catch(() => {});
+        }
+        routeError(400, REFRESH_TOKEN_ALREADY_USED);
+      }
     } catch (err) {
       const refusal = issuanceRefusal(err);
       if (refusal) return reply.status(refusal.statusCode).send({ ...refusal.body, requestId: request.id });

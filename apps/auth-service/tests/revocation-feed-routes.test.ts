@@ -161,6 +161,56 @@ describe('GET /v1/revocations', () => {
     expect(body.entries.map((entry) => entry.seq)).toEqual([8, 9]);
     expect(body.cursor).toBe(9);
   });
+
+  it('includes unexpired hard-deleted grants from grant_revocation_events in cold-start snapshots (C-10)', async () => {
+    state.handlers.push([/SELECT MAX\(seq\)/, [{ cursor: '55' }]]);
+    state.handlers.push([/FROM grant_revocation_events[\s\S]*cause = 'deleted'/, [
+      {
+        seq: '54',
+        developer_id: TEST_DEVELOPER.id,
+        grant_id: 'grnt_deleted_agent',
+        jti: null,
+        action: 'revoked',
+        expires_at: new Date(Date.now() + 3_600_000),
+        created_at: new Date(),
+      },
+    ]]);
+
+    const res = await app.inject({ method: 'GET', url: '/v1/revocations', headers: authHeader() });
+    expect(res.statusCode).toBe(200);
+    const body = res.json<{ entries: Array<{ grantId: string; action: string }>; cursor: number; snapshot: boolean }>();
+    expect(body.snapshot).toBe(true);
+    expect(body.cursor).toBe(55);
+    expect(body.entries).toEqual([
+      expect.objectContaining({ grantId: 'grnt_deleted_agent', action: 'revoked' }),
+    ]);
+  });
+
+  it('pins page-1 cursor in nextPageToken so page 2 does not drift past concurrent revocations (L-2)', async () => {
+    state.handlers.push([/SELECT MAX\(seq\)/, [{ cursor: '100' }]]);
+    state.handlers.push([/FROM grants\s+WHERE developer_id/, [
+      { id: 'grnt_a', status: 'revoked', expires_at: new Date(Date.now() + 3_600_000), changed_at: new Date() },
+    ]]);
+
+    const page1 = await app.inject({ method: 'GET', url: '/v1/revocations?limit=1', headers: authHeader() });
+    expect(page1.statusCode).toBe(200);
+    const p1Body = page1.json<{ cursor: number; nextPageToken: string | null }>();
+    expect(p1Body.cursor).toBe(100);
+    expect(p1Body.nextPageToken).toBeTruthy();
+
+    // Even if settledCursor would now return 250, page 2 must keep page 1's pinned cursor (100).
+    state.handlers = [
+      [/SELECT MAX\(seq\)/, [{ cursor: '250' }]],
+      [/FROM grants\s+WHERE developer_id/, []],
+    ];
+    const page2 = await app.inject({
+      method: 'GET',
+      url: `/v1/revocations?limit=1&pageToken=${encodeURIComponent(p1Body.nextPageToken!)}`,
+      headers: authHeader(),
+    });
+    expect(page2.statusCode).toBe(200);
+    expect(page2.json<{ cursor: number }>().cursor).toBe(100);
+  });
 });
 
 describe('GET /v1/revocations/status', () => {

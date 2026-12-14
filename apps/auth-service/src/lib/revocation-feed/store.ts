@@ -119,32 +119,53 @@ export async function headSeq(sql: Sql, developerId: string): Promise<number> {
   return value === null || value === undefined ? 0 : Number(value);
 }
 
-function encodeToken(kind: 'g' | 't', id: string): string {
-  return Buffer.from(`${kind}:${id}`, 'utf8').toString('base64url');
+type SnapshotKind = 'g' | 't' | 'd';
+
+export interface DecodedSnapshotToken {
+  kind: SnapshotKind;
+  id: string;
+  cursor: number | null;
 }
 
-function decodeToken(token: string | undefined): { kind: 'g' | 't'; id: string } {
-  if (token === undefined || token === '') return { kind: 'g', id: '' };
+function encodeToken(kind: SnapshotKind, id: string, pinnedCursor: number | null): string {
+  const payload = pinnedCursor !== null ? `${kind}:${pinnedCursor}:${id}` : `${kind}:${id}`;
+  return Buffer.from(payload, 'utf8').toString('base64url');
+}
+
+export function decodeSnapshotToken(token: string | undefined): DecodedSnapshotToken {
+  if (token === undefined || token === '') return { kind: 'g', id: '', cursor: null };
   const decoded = Buffer.from(token, 'base64url').toString('utf8');
   const kind = decoded.slice(0, 1);
-  if ((kind !== 'g' && kind !== 't') || decoded.slice(1, 2) !== ':') {
+  if ((kind !== 'g' && kind !== 't' && kind !== 'd') || decoded.slice(1, 2) !== ':') {
     throw new Error('pageToken is not a revocation snapshot cursor');
   }
-  return { kind, id: decoded.slice(2) };
+  const rest = decoded.slice(2);
+  // New pinned-cursor format: "<kind>:<nonneg-int-cursor>:<id>"
+  const secondColon = rest.indexOf(':');
+  if (secondColon !== -1 && /^\d+$/.test(rest.slice(0, secondColon))) {
+    const parsedCursor = Number(rest.slice(0, secondColon));
+    if (Number.isSafeInteger(parsedCursor)) {
+      return { kind, id: rest.slice(secondColon + 1), cursor: parsedCursor };
+    }
+  }
+  return { kind, id: rest, cursor: null };
 }
 
 /**
- * One page of everything currently revoked or suspended and still inside its
- * validity: grants first, then individually revoked tokens.
+ * One page of everything currently revoked, suspended, or hard-deleted and
+ * still inside its validity: grants first, then individually revoked tokens,
+ * then unexpired `cause = 'deleted'` feed entries (e.g. from DELETE /v1/agents/:id).
  */
 export async function snapshotPage(
   sql: Sql,
   developerId: string,
   pageToken: string | undefined,
   limit = MAX_PAGE,
+  pinnedCursor: number | null = null,
 ): Promise<SnapshotPage> {
   const size = Math.min(limit, MAX_PAGE);
-  const from = decodeToken(pageToken);
+  const from = decodeSnapshotToken(pageToken);
+  const effectiveCursor = pinnedCursor ?? from.cursor;
   const entries: FeedEntry[] = [];
 
   if (from.kind === 'g') {
@@ -168,35 +189,83 @@ export async function snapshotPage(
       });
     }
     if (rows.length === size) {
-      return { entries, nextPageToken: encodeToken('g', rows[rows.length - 1]!.id) };
+      return { entries, nextPageToken: encodeToken('g', rows[rows.length - 1]!.id, effectiveCursor) };
     }
   }
 
-  const remaining = size - entries.length;
-  const tokenRows = await sql<Array<{ jti: string; grant_id: string; expires_at: Date | string }>>`
-    SELECT gt.jti, gt.grant_id, gt.expires_at
-      FROM grant_tokens gt JOIN grants g ON g.id = gt.grant_id
-     WHERE g.developer_id = ${developerId}
-       AND gt.is_revoked = TRUE
-       AND gt.expires_at > NOW()
-       AND gt.jti > ${from.kind === 't' ? from.id : ''}
-     ORDER BY gt.jti
-     LIMIT ${remaining}`;
-  for (const row of tokenRows) {
-    entries.push({
-      seq: 0,
-      action: 'token_revoked',
-      grantId: row.grant_id,
-      jti: row.jti,
-      expiresAt: new Date(row.expires_at).toISOString(),
-      at: new Date(row.expires_at).toISOString(),
-    });
+  if (from.kind === 'g' || from.kind === 't') {
+    const remaining = size - entries.length;
+    if (remaining > 0) {
+      const tokenRows = await sql<Array<{ jti: string; grant_id: string; expires_at: Date | string }>>`
+        SELECT gt.jti, gt.grant_id, gt.expires_at
+          FROM grant_tokens gt JOIN grants g ON g.id = gt.grant_id
+         WHERE g.developer_id = ${developerId}
+           AND gt.is_revoked = TRUE
+           AND gt.expires_at > NOW()
+           AND gt.jti > ${from.kind === 't' ? from.id : ''}
+         ORDER BY gt.jti
+         LIMIT ${remaining}`;
+      for (const row of tokenRows) {
+        entries.push({
+          seq: 0,
+          action: 'token_revoked',
+          grantId: row.grant_id,
+          jti: row.jti,
+          expiresAt: new Date(row.expires_at).toISOString(),
+          at: new Date(row.expires_at).toISOString(),
+        });
+      }
+      if (tokenRows.length === remaining) {
+        return {
+          entries,
+          nextPageToken: encodeToken('t', tokenRows[tokenRows.length - 1]!.jti, effectiveCursor),
+        };
+      }
+    }
   }
+
+  const remainingAfterTokens = size - entries.length;
+  if (remainingAfterTokens > 0) {
+    let fromSeq = 0;
+    if (from.kind === 'd') {
+      if (!/^\d+$/.test(from.id)) {
+        throw new Error('pageToken is not a revocation snapshot cursor');
+      }
+      fromSeq = Number(from.id);
+      if (!Number.isSafeInteger(fromSeq)) {
+        throw new Error('pageToken is not a revocation snapshot cursor');
+      }
+    }
+    const deletedRows = await sql<FeedRow[]>`
+      SELECT seq, developer_id, grant_id, jti, action, expires_at, created_at
+        FROM grant_revocation_events
+       WHERE developer_id = ${developerId}
+         AND cause = 'deleted'
+         AND (expires_at IS NULL OR expires_at > NOW())
+         AND seq > ${fromSeq}
+       ORDER BY seq
+       LIMIT ${remainingAfterTokens}`;
+    for (const row of deletedRows) {
+      entries.push({
+        seq: 0,
+        action: row.action,
+        grantId: row.grant_id,
+        jti: row.jti,
+        expiresAt: row.expires_at === null ? null : new Date(row.expires_at).toISOString(),
+        at: new Date(row.created_at).toISOString(),
+      });
+    }
+    if (deletedRows.length === remainingAfterTokens) {
+      return {
+        entries,
+        nextPageToken: encodeToken('d', String(deletedRows[deletedRows.length - 1]!.seq), effectiveCursor),
+      };
+    }
+  }
+
   return {
     entries,
-    nextPageToken: tokenRows.length === remaining && remaining > 0
-      ? encodeToken('t', tokenRows[tokenRows.length - 1]!.jti)
-      : null,
+    nextPageToken: null,
   };
 }
 

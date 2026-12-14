@@ -31,6 +31,7 @@ import { getRevocationFeedHub, resetRevocationFeedHub, type FeedBatch } from '..
 import { revocationFeedEnabledFor, revocationFeedSettings } from '../lib/revocation-feed/settings.js';
 import { STATUS_RATE_LIMIT } from '../plugins/dynamicRateLimit.js';
 import {
+  decodeSnapshotToken,
   feedReady,
   readSince,
   revocationStatus,
@@ -113,13 +114,22 @@ export async function revocationRoutes(app: FastifyInstance): Promise<void> {
       reply.header('Cache-Control', 'private, max-age=1');
 
       if (since === null) {
-        // A client starting cold: everything currently revoked or suspended,
-        // plus the position to stream from. Read the cursor first, so nothing
-        // that happens while paging can fall between the two.
-        const cursor = await settledCursor(sql, developerId, 0, settings.settleSeconds);
+        // A client starting cold: everything currently revoked, suspended, or
+        // hard-deleted, plus the position to stream from. Pin page 1's cursor
+        // inside nextPageToken so events that occur while paging are never
+        // skipped by a drifting cursor on page 2+.
+        let decodedToken;
+        try {
+          decodedToken = decodeSnapshotToken(request.query.pageToken);
+        } catch (err) {
+          return badRequest(request, reply, err instanceof Error ? err.message : 'invalid pageToken');
+        }
+        const cursor = decodedToken.cursor !== null
+          ? decodedToken.cursor
+          : await settledCursor(sql, developerId, 0, settings.settleSeconds);
         let page;
         try {
-          page = await snapshotPage(sql, developerId, request.query.pageToken, limit ?? MAX_PAGE);
+          page = await snapshotPage(sql, developerId, request.query.pageToken, limit ?? MAX_PAGE, cursor);
         } catch (err) {
           return badRequest(request, reply, err instanceof Error ? err.message : 'invalid pageToken');
         }
@@ -132,9 +142,10 @@ export async function revocationRoutes(app: FastifyInstance): Promise<void> {
         });
       }
 
-      let entries = await readSince(sql, developerId, since, limit ?? MAX_PAGE);
+      const pageLimit = limit ?? MAX_PAGE;
+      let entries = await readSince(sql, developerId, since, pageLimit);
       if (entries.length === 0 && wait !== null && wait > 0) {
-        entries = await waitForEntries(developerId, since, wait);
+        entries = await waitForEntries(developerId, since, wait, pageLimit);
       }
       // The cursor may never run ahead of what this response carried: a page
       // is bounded by `limit`, the settled maximum is not, and a client that
@@ -333,7 +344,12 @@ export async function revocationRoutes(app: FastifyInstance): Promise<void> {
   );
 }
 
-async function waitForEntries(developerId: string, since: number, waitSeconds: number): Promise<FeedEntry[]> {
+async function waitForEntries(
+  developerId: string,
+  since: number,
+  waitSeconds: number,
+  maxEntries: number,
+): Promise<FeedEntry[]> {
   const hub = getRevocationFeedHub(getSql());
   return new Promise<FeedEntry[]>((resolve) => {
     let settled = false;
@@ -345,7 +361,7 @@ async function waitForEntries(developerId: string, since: number, waitSeconds: n
       resolve(entries);
     };
     const unsubscribe = hub.subscribe(developerId, (batch) => {
-      const fresh = batch.entries.filter((entry) => entry.seq > since);
+      const fresh = batch.entries.filter((entry) => entry.seq > since).slice(0, maxEntries);
       if (fresh.length > 0) finish(fresh);
     });
     const timer = setTimeout(() => finish([]), waitSeconds * 1_000);

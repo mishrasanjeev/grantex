@@ -357,6 +357,42 @@ describe('OAuth agent-grants profile routes', () => {
     }
   });
 
+  it('refuses an OAuth refresh replay for a revoked or suspended grant even when AGENT_LIFECYCLE_STATES_ENABLED is unset', async () => {
+    delete process.env['AGENT_LIFECYCLE_STATES_ENABLED'];
+    for (const status of ['revoked', 'suspended'] as const) {
+      const refreshToken = `ref_oauth_${status}`;
+      const idempotencyKey = `oauth-refresh-${status}-000001`;
+      sqlMock
+        .mockResolvedValueOnce([oauthRefreshRow({
+          status,
+          is_used: true,
+          rotated_to_token_id: 'ref_oauth_child',
+          replay_expires_at: new Date(Date.now() + 60_000).toISOString(),
+          replay_request_hash: oauthRefreshReplayHash(refreshToken, idempotencyKey),
+          replay_jti: 'tok_oauth_replay',
+          replay_issued_at: Math.floor(Date.now() / 1000),
+          replay_grant_token: sealRefreshReplayToken('committed-access-token'),
+        })])
+        .mockResolvedValueOnce([{
+          id: 'ref_oauth_child', grant_id: 'grnt_oauth_refresh', is_used: false,
+          expires_at: new Date(Date.now() + 3600_000).toISOString(),
+        }]);
+
+      const res = await app.inject({
+        method: 'POST', url: '/oauth/token',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          'idempotency-key': idempotencyKey,
+          dpop: await dpopProof({ method: 'POST', uri: 'https://grantex.dev/oauth/token' }),
+        },
+        payload: form({ grant_type: 'refresh_token', refresh_token: refreshToken, client_id: 'ag_oauth' }),
+      });
+
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ error: 'invalid_grant' });
+    }
+  });
+
   it('revokes the OAuth token family when a used refresh token has a different retry key', async () => {
     const refreshToken = 'ref_oauth_parent';
     sqlMock

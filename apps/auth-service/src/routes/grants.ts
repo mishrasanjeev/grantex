@@ -42,7 +42,8 @@ export async function grantsRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const rows = await sql.unsafe(`
-      SELECT id, agent_id, principal_id, developer_id, scopes, status, issued_at, expires_at, revoked_at, purpose, fido_evidence
+      SELECT id, agent_id, principal_id, developer_id, scopes, status, issued_at, expires_at, revoked_at,
+             parent_grant_id, delegation_depth, purpose, fido_evidence
       FROM grants
       WHERE ${predicates.join(' AND ')}
       ORDER BY issued_at DESC
@@ -55,7 +56,8 @@ export async function grantsRoutes(app: FastifyInstance): Promise<void> {
   app.get<{ Params: { id: string } }>('/v1/grants/:id', async (request, reply) => {
     const sql = getSql();
     const rows = await sql`
-      SELECT id, agent_id, principal_id, developer_id, scopes, status, issued_at, expires_at, revoked_at, purpose, fido_evidence
+      SELECT id, agent_id, principal_id, developer_id, scopes, status, issued_at, expires_at, revoked_at,
+             parent_grant_id, delegation_depth, purpose, fido_evidence
       FROM grants
       WHERE id = ${request.params.id} AND developer_id = ${request.developer.id}
     `;

@@ -177,7 +177,7 @@ export async function principalRoutes(app: FastifyInstance): Promise<void> {
         WHERE id = ${request.params.id}
           AND developer_id = ${session.developerId}
           AND principal_id = ${session.principalId}
-          AND status = 'active'
+          AND status IN ('active', 'suspended')
       `;
 
       if (grantRows.length === 0) {

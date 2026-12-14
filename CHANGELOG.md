@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Security - Revocation cascade, OAuth refresh replay, feed snapshot and triggers
+- Require active grant, active agent, and unexpired grant status unconditionally
+  during the OAuth refresh-token replay window (removing the
+  `AGENT_LIFECYCLE_STATES_ENABLED` gate) and route OAuth refresh-token reuse
+  detection and `POST /oauth/revoke` through atomic `revokeGrantInTx` +
+  `grant_tokens` revocation + post-commit `publishGrantRevocation`.
+- Add `GRANTEX_V1_REFRESH_REUSE_REVOKES_GRANT` (default `false`) to optionally
+  cascade-revoke grants when a consumed `/v1/token/refresh` token is reused
+  outside its valid recovery window.
+- Allow revoking `suspended` grants (cleaning `grant_suspensions`) and traverse
+  past non-active intermediate grants during recursive cascade revocations and
+  suspensions (`lib/revoke.ts`, `lib/revocation/cascade.ts`,
+  `DELETE /v1/principal/grants/:id`), deduplicating covered roots across
+  multi-batch cascades.
+- Include unexpired hard-deleted grant/token events (`cause = 'deleted'`) in
+  cold-start `GET /v1/revocations` snapshots, pin page-1's cursor inside
+  `nextPageToken` across multi-page snapshots, and enforce `limit` during
+  long-polling (`waitForEntries`).
+- Add migration `141_ensure_required_triggers.sql` to idempotently create the
+  audit-counter and revocation-feed triggers without swallowing
+  `lock_not_available`, verify those triggers in `checkAtHead()`, standardize
+  per-developer advisory lock acquisition order to `3 -> 4 -> 5 -> 0` across
+  `/v1/token` and `/oauth/token`, and select `parent_grant_id` and
+  `delegation_depth` on `GET /v1/grants` and `GET /v1/grants/:id`.
+
 ### Fixed - Budget validation, JSONB metadata and Stripe billing webhooks
 - Enforce finite, positive, 4-decimal-scale numeric amounts and 3-letter ISO
   4217 currency validation in `/v1/budget/allocate` and `/v1/budget/debit`
