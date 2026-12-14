@@ -232,6 +232,7 @@ export async function revokeAgentGrantsInTx(
       SELECT child.id, parent.depth + 1 FROM grants child
       JOIN affected parent ON child.parent_grant_id = parent.id
       WHERE child.developer_id = ${developerId}
+        AND (${includeSuspended} OR child.status = 'active')
         AND parent.depth < 64
     )
     UPDATE grants SET status = 'revoked', revoked_at = NOW()
