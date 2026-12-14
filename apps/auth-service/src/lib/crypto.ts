@@ -10,6 +10,7 @@ import {
   type CryptoKey as KeyLike,
 } from 'jose';
 import { config } from '../config.js';
+import { newTokenId } from './ids.js';
 import { logger } from './logger.js';
 import {
   buildGrantTokenClaims,
@@ -317,13 +318,21 @@ export async function signAuditCheckpoint(payload: {
     .sign(privateKey);
 }
 
+const GRANT_TOKEN_ALLOWED_TYPS = new Set(['at+jwt', 'JWT', 'application/at+jwt']);
+
 export async function verifyGrantToken(
   token: string,
 ): Promise<VerifiedGrantTokenClaims> {
-  const { payload } = await jwtVerify(token, resolvePlatformVerificationKey, {
+  const { payload, protectedHeader } = await jwtVerify(token, resolvePlatformVerificationKey, {
     issuer: config.jwtIssuer,
     algorithms: PLATFORM_ALGORITHMS,
   });
+
+  // Explicit JWT typing (RFC 8725 §3.11): reject tokens explicitly typed for
+  // other Grantex surfaces (principal sessions, wallet auth, VCs, DPoP).
+  if (protectedHeader.typ !== undefined && !GRANT_TOKEN_ALLOWED_TYPS.has(protectedHeader.typ)) {
+    throw new Error('Invalid grant token type');
+  }
 
   // Standard claims and legacy aliases are both read; they must agree.
   const grant = normalizeGrantTokenClaims(payload);
@@ -566,6 +575,8 @@ export function parseExpiresIn(expiresIn: string): number {
 
 // ─── Principal session tokens ────────────────────────────────────────────────
 
+const PRINCIPAL_SESSION_JWT_TYP = 'grantex-principal-session+jwt';
+
 export interface PrincipalSessionPayload {
   principalId: string;
   developerId: string;
@@ -580,9 +591,10 @@ export async function signPrincipalSessionToken(
     dev: payload.developerId,
     purpose: 'principal_dashboard',
   })
-    .setProtectedHeader({ alg, kid })
+    .setProtectedHeader({ alg, kid, typ: PRINCIPAL_SESSION_JWT_TYP })
     .setIssuer(config.jwtIssuer)
     .setSubject(payload.principalId)
+    .setJti(newTokenId())
     .setIssuedAt()
     .setExpirationTime(Math.floor(Date.now() / 1000) + expiresInSeconds)
     .sign(privateKey);
@@ -591,10 +603,17 @@ export async function signPrincipalSessionToken(
 export async function verifyPrincipalSessionToken(
   token: string,
 ): Promise<PrincipalSessionPayload> {
-  const { payload } = await jwtVerify(token, resolvePlatformVerificationKey, {
+  const { payload, protectedHeader } = await jwtVerify(token, resolvePlatformVerificationKey, {
     issuer: config.jwtIssuer,
     algorithms: PLATFORM_ALGORITHMS,
   });
+
+  // Explicit JWT typing (RFC 8725 §3.11). Legacy tokens issued before rollout
+  // omitted `typ` and remain valid until expiry; any explicit `typ` other than
+  // `grantex-principal-session+jwt` is rejected to prevent cross-token reuse.
+  if (protectedHeader.typ !== undefined && protectedHeader.typ !== PRINCIPAL_SESSION_JWT_TYP) {
+    throw new Error('Invalid token type');
+  }
 
   if (payload['purpose'] !== 'principal_dashboard') {
     throw new Error('Invalid token purpose');

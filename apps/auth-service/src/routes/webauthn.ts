@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { getSql } from '../db/client.js';
 import { config } from '../config.js';
@@ -5,8 +6,11 @@ import { newWebAuthnCredentialId, newWebAuthnChallengeId } from '../lib/ids.js';
 import { generateRegOptions, verifyRegResponse, generateAuthOptions, verifyAuthResponse } from '../lib/webauthn.js';
 import { createWebAuthnEvidence } from '../lib/webauthn-evidence.js';
 import { emitEvent } from '../lib/events.js';
+import { getPolicyBackend } from '../lib/policy-backend.js';
 import { isoBase64URL } from '@simplewebauthn/server/helpers';
 import type { RegistrationResponseJSON, AuthenticationResponseJSON } from '@simplewebauthn/server';
+
+type ConsentAssertionAction = 'approve' | 'deny';
 
 export async function webauthnRoutes(app: FastifyInstance): Promise<void> {
   // POST /v1/webauthn/register/options — generate registration options (protected)
@@ -36,7 +40,13 @@ export async function webauthnRoutes(app: FastifyInstance): Promise<void> {
         transports: (r['transports'] as string[]) ?? [],
       }));
 
-      const options = await generateRegOptions(principalId, rpName, existing);
+      const options = await generateRegOptions(
+        principalId,
+        rpName,
+        existing,
+        Boolean(config.passkeyEnrollmentEnabled),
+        developerId,
+      );
 
       // Store challenge
       const challengeId = newWebAuthnChallengeId();
@@ -77,7 +87,16 @@ export async function webauthnRoutes(app: FastifyInstance): Promise<void> {
         return reply.status(400).send({ message: 'Invalid or expired challenge', code: 'BAD_REQUEST', requestId: request.id });
       }
 
-      const verification = await verifyRegResponse(response, challengeRow['challenge'] as string);
+      let verification: Awaited<ReturnType<typeof verifyRegResponse>>;
+      try {
+        verification = await verifyRegResponse(
+          response,
+          challengeRow['challenge'] as string,
+          Boolean(config.passkeyEnrollmentEnabled),
+        );
+      } catch {
+        return reply.status(400).send({ message: 'Registration verification failed', code: 'BAD_REQUEST', requestId: request.id });
+      }
       if (!verification.verified || !verification.registrationInfo) {
         return reply.status(400).send({ message: 'Registration verification failed', code: 'BAD_REQUEST', requestId: request.id });
       }
@@ -166,11 +185,11 @@ export async function webauthnRoutes(app: FastifyInstance): Promise<void> {
   );
 
   // POST /v1/webauthn/assert/options — generate assertion options (PUBLIC, used from consent page)
-  app.post<{ Body: { authRequestId: string; principalId?: string } }>(
+  app.post<{ Body: { authRequestId: string; principalId?: string; action?: ConsentAssertionAction } }>(
     '/v1/webauthn/assert/options',
-    { config: { skipAuth: true } },
+    { config: { skipAuth: true, rateLimit: { max: 30, timeWindow: '1 minute' } } },
     async (request, reply) => {
-      const { authRequestId, principalId: requestedPrincipalId } = request.body;
+      const { authRequestId, principalId: requestedPrincipalId, action } = request.body;
       if (!authRequestId) {
         return reply.status(400).send({ message: 'authRequestId is required', code: 'BAD_REQUEST', requestId: request.id });
       }
@@ -179,6 +198,12 @@ export async function webauthnRoutes(app: FastifyInstance): Promise<void> {
             || requestedPrincipalId.trim().length === 0
             || requestedPrincipalId.length > 256)) {
         return reply.status(400).send({ message: 'principalId must contain 1 to 256 characters', code: 'BAD_REQUEST', requestId: request.id });
+      }
+      if (action !== undefined && action !== 'approve' && action !== 'deny') {
+        return reply.status(400).send({ message: 'action must be approve or deny', code: 'BAD_REQUEST', requestId: request.id });
+      }
+      if (config.webauthnRequireActionBinding && action === undefined) {
+        return reply.status(400).send({ message: 'action (approve or deny) is required', code: 'BAD_REQUEST', requestId: request.id });
       }
 
       const sql = getSql();
@@ -201,23 +226,16 @@ export async function webauthnRoutes(app: FastifyInstance): Promise<void> {
 
       let principalId = ar['principal_id'] as string;
       const developerId = ar['developer_id'] as string;
+      let principalLateBound = false;
       if (principalId.length === 0) {
         if (requestedPrincipalId === undefined) {
           return reply.status(400).send({ message: 'principalId is required for this authorization request', code: 'BAD_REQUEST', requestId: request.id });
         }
+        // Defer binding auth_requests.principal_id until cryptographic passkey
+        // verification succeeds in /v1/webauthn/assert/verify so an unauthenticated
+        // caller cannot brick a pending request with an arbitrary principalId.
         principalId = requestedPrincipalId.trim();
-        const boundRows = await sql`
-          UPDATE auth_requests
-          SET principal_id = ${principalId}
-          WHERE id = ${authRequestId}
-            AND principal_id = ''
-            AND status = 'pending'
-            AND expires_at > NOW()
-          RETURNING id
-        `;
-        if (!boundRows[0]) {
-          return reply.status(409).send({ message: 'Principal selection has already been bound; restart verification', code: 'CONFLICT', requestId: request.id });
-        }
+        principalLateBound = true;
       } else if (requestedPrincipalId !== undefined && requestedPrincipalId.trim() !== principalId) {
         return reply.status(400).send({ message: 'principalId does not match this authorization request', code: 'BAD_REQUEST', requestId: request.id });
       }
@@ -246,8 +264,10 @@ export async function webauthnRoutes(app: FastifyInstance): Promise<void> {
       const challengeId = newWebAuthnChallengeId();
       const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
       await sql`
-        INSERT INTO webauthn_challenges (id, challenge, principal_id, developer_id, ceremony_type, auth_request_id, expires_at)
-        VALUES (${challengeId}, ${options.challenge}, ${principalId}, ${developerId}, 'assertion', ${authRequestId}, ${expiresAt})
+        INSERT INTO webauthn_challenges
+          (id, challenge, principal_id, developer_id, ceremony_type, auth_request_id, action, principal_late_bound, expires_at)
+        VALUES
+          (${challengeId}, ${options.challenge}, ${principalId}, ${developerId}, 'assertion', ${authRequestId}, ${action ?? null}, ${principalLateBound}, ${expiresAt})
       `;
 
       return reply.send({ challengeId, publicKey: options });
@@ -257,10 +277,10 @@ export async function webauthnRoutes(app: FastifyInstance): Promise<void> {
   // POST /v1/webauthn/assert/verify — verify assertion (PUBLIC, used from consent page)
   app.post<{ Body: { challengeId: string; response: AuthenticationResponseJSON } }>(
     '/v1/webauthn/assert/verify',
-    { config: { skipAuth: true } },
+    { config: { skipAuth: true, rateLimit: { max: 30, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const { challengeId, response } = request.body;
-      if (!challengeId || !response) {
+      if (!challengeId || !response || typeof response.id !== 'string' || response.id.length === 0) {
         return reply.status(400).send({ message: 'challengeId and response are required', code: 'BAD_REQUEST', requestId: request.id });
       }
 
@@ -272,13 +292,21 @@ export async function webauthnRoutes(app: FastifyInstance): Promise<void> {
         UPDATE webauthn_challenges
         SET consumed = TRUE
         WHERE id = ${challengeId} AND ceremony_type = 'assertion' AND consumed = FALSE AND expires_at > NOW()
-        RETURNING challenge, principal_id, developer_id, auth_request_id
+        RETURNING challenge, principal_id, developer_id, auth_request_id, action, principal_late_bound
       `;
       const challengeRow = challengeRows[0];
       if (!challengeRow) {
         return reply.status(400).send({ message: 'Invalid or expired challenge', code: 'BAD_REQUEST', requestId: request.id });
       }
       const authRequestId = challengeRow['auth_request_id'] as string | null;
+      const challengePrincipalId = challengeRow['principal_id'] as string;
+      const challengeDeveloperId = challengeRow['developer_id'] as string;
+      const verifiedAction: ConsentAssertionAction | null =
+        challengeRow['action'] === 'approve' || challengeRow['action'] === 'deny'
+          ? challengeRow['action']
+          : null;
+      const principalLateBound = challengeRow['principal_late_bound'] === true;
+
       if (config.portableWebAuthnEvidenceEnabled && !authRequestId) {
         return reply.status(400).send({ message: 'Assertion is not bound to an authorization request', code: 'BAD_REQUEST', requestId: request.id });
       }
@@ -289,8 +317,8 @@ export async function webauthnRoutes(app: FastifyInstance): Promise<void> {
         SELECT id, credential_id, public_key, counter, transports
         FROM webauthn_credentials
         WHERE credential_id = ${credentialId}
-          AND principal_id = ${challengeRow['principal_id'] as string}
-          AND developer_id = ${challengeRow['developer_id'] as string}
+          AND principal_id = ${challengePrincipalId}
+          AND developer_id = ${challengeDeveloperId}
       `;
       const credRow = credRows[0];
       if (!credRow) {
@@ -304,7 +332,12 @@ export async function webauthnRoutes(app: FastifyInstance): Promise<void> {
         transports: (credRow['transports'] as string[]) ?? [],
       };
 
-      const verification = await verifyAuthResponse(response, challengeRow['challenge'] as string, storedCred);
+      let verification: Awaited<ReturnType<typeof verifyAuthResponse>>;
+      try {
+        verification = await verifyAuthResponse(response, challengeRow['challenge'] as string, storedCred);
+      } catch {
+        return reply.status(400).send({ message: 'Assertion verification failed', code: 'BAD_REQUEST', requestId: request.id });
+      }
       if (!verification.verified) {
         return reply.status(400).send({ message: 'Assertion verification failed', code: 'BAD_REQUEST', requestId: request.id });
       }
@@ -325,6 +358,87 @@ export async function webauthnRoutes(app: FastifyInstance): Promise<void> {
         });
       }
 
+      // Mint a single-use browser-held consent proof token whenever the assertion
+      // is bound to an explicit consent action ('approve' or 'deny').
+      const consentProof = verifiedAction ? randomBytes(32).toString('base64url') : undefined;
+      const consentProofHash = consentProof
+        ? createHash('sha256').update(consentProof).digest('hex')
+        : null;
+
+      if (verifiedAction === 'deny') {
+        // Never flip fido_verified = TRUE on a Deny assertion so a racing caller
+        // polling /v1/consent/:id/approve cannot turn a Deny ceremony into Approve.
+        if (authRequestId) {
+          const denyRows = await sql`
+            UPDATE auth_requests
+            SET fido_verified_action = 'deny',
+                fido_proof_hash = ${consentProofHash}
+            WHERE id = ${authRequestId}
+              AND (principal_id = ${challengePrincipalId} OR principal_id = '')
+              AND developer_id = ${challengeDeveloperId}
+              AND status = 'pending'
+              AND expires_at > NOW()
+            RETURNING id
+          `;
+          if (!denyRows[0]) {
+            return reply.status(410).send({ message: 'Authorization request expired or already processed', code: 'GONE', requestId: request.id });
+          }
+        }
+
+        emitEvent(challengeDeveloperId, 'fido.assertion', {
+          principalId: challengePrincipalId,
+          authRequestId,
+          action: 'deny',
+        }).catch(() => {});
+
+        return reply.header('Cache-Control', 'no-store').send({
+          verified: true,
+          action: 'deny',
+          consentProof,
+        });
+      }
+
+      // When OAuth PAR omitted login_hint, policies could only run with an empty
+      // principalId at /oauth/authorize. Re-evaluate the policy backend now that
+      // the principal has been cryptographically verified, before binding or
+      // marking fido_verified = TRUE.
+      if (principalLateBound && authRequestId) {
+        const pendingRows = await sql<{ agent_id: string; scopes: string[] }[]>`
+          SELECT agent_id, scopes
+          FROM auth_requests
+          WHERE id = ${authRequestId}
+            AND (principal_id = ${challengePrincipalId} OR principal_id = '')
+            AND developer_id = ${challengeDeveloperId}
+            AND status = 'pending'
+            AND expires_at > NOW()
+        `;
+        const pendingReq = pendingRows[0];
+        if (!pendingReq) {
+          return reply.status(410).send({ message: 'Authorization request expired or already processed', code: 'GONE', requestId: request.id });
+        }
+        const policyDecision = await getPolicyBackend().evaluate({
+          agentId: pendingReq.agent_id,
+          principalId: challengePrincipalId,
+          scopes: pendingReq.scopes,
+          developerId: challengeDeveloperId,
+        });
+        if (policyDecision.effect === 'deny') {
+          await sql`
+            UPDATE auth_requests
+            SET status = 'denied',
+                principal_id = CASE WHEN principal_id = '' THEN ${challengePrincipalId} ELSE principal_id END
+            WHERE id = ${authRequestId}
+              AND developer_id = ${challengeDeveloperId}
+              AND status = 'pending'
+          `;
+          return reply.status(403).send({
+            message: policyDecision.reason ?? 'Authorization denied by policy',
+            code: 'POLICY_DENIED',
+            requestId: request.id,
+          });
+        }
+      }
+
       // Keep the verified assertion so token exchange can bind it to the grant.
       const evidence = config.portableWebAuthnEvidenceEnabled && authRequestId ? createWebAuthnEvidence({
         authRequestId,
@@ -343,10 +457,13 @@ export async function webauthnRoutes(app: FastifyInstance): Promise<void> {
       if (evidence) {
         const verifiedRows = await sql`
           UPDATE auth_requests
-          SET fido_verified = TRUE, fido_evidence = ${sql.json(evidence as never)}
+          SET fido_verified = TRUE, fido_evidence = ${sql.json(evidence as never)},
+              principal_id = CASE WHEN principal_id = '' THEN ${challengePrincipalId} ELSE principal_id END,
+              fido_verified_action = ${verifiedAction},
+              fido_proof_hash = ${consentProofHash}
           WHERE id = ${authRequestId}
-            AND principal_id = ${challengeRow['principal_id'] as string}
-            AND developer_id = ${challengeRow['developer_id'] as string}
+            AND (principal_id = ${challengePrincipalId} OR principal_id = '')
+            AND developer_id = ${challengeDeveloperId}
             AND status = 'pending'
             AND expires_at > NOW()
           RETURNING id
@@ -355,21 +472,35 @@ export async function webauthnRoutes(app: FastifyInstance): Promise<void> {
           return reply.status(410).send({ message: 'Authorization request expired or already processed', code: 'GONE', requestId: request.id });
         }
       } else if (authRequestId) {
-        await sql`
-          UPDATE auth_requests SET fido_verified = TRUE
+        const verifiedRows = await sql`
+          UPDATE auth_requests SET fido_verified = TRUE,
+              principal_id = CASE WHEN principal_id = '' THEN ${challengePrincipalId} ELSE principal_id END,
+              fido_verified_action = ${verifiedAction},
+              fido_proof_hash = ${consentProofHash}
           WHERE id = ${authRequestId}
-            AND principal_id = ${challengeRow['principal_id'] as string}
-            AND developer_id = ${challengeRow['developer_id'] as string}
+            AND (principal_id = ${challengePrincipalId} OR principal_id = '')
+            AND developer_id = ${challengeDeveloperId}
             AND status = 'pending' AND expires_at > NOW()
+          RETURNING id
         `;
+        if (!verifiedRows[0]) {
+          return reply.status(410).send({ message: 'Authorization request expired or already processed', code: 'GONE', requestId: request.id });
+        }
       }
 
-      emitEvent(challengeRow['developer_id'] as string, 'fido.assertion', {
-        principalId: challengeRow['principal_id'] as string,
+      emitEvent(challengeDeveloperId, 'fido.assertion', {
+        principalId: challengePrincipalId,
         authRequestId,
+        ...(verifiedAction ? { action: verifiedAction } : {}),
       }).catch(() => {});
 
-      return reply.send({ verified: true });
+      if (consentProof) {
+        reply.header('Cache-Control', 'no-store');
+      }
+      return reply.send({
+        verified: true,
+        ...(verifiedAction && consentProof ? { action: verifiedAction, consentProof } : {}),
+      });
     },
   );
 }

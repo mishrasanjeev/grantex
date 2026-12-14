@@ -329,5 +329,38 @@ describe('GET /permissions', () => {
     expect(res.body).toContain('/v1/principal/prepaid-wallet-payment-approvals');
     expect(res.body).toContain('Layered spend policies');
     expect(res.body).toContain('/v1/principal/prepaid-wallet-spend-policies');
+    // H-04: no broken inline onclick+jsString handlers and no ?session= query fallback
+    expect(res.body).not.toContain('jsString(');
+    expect(res.body).not.toContain('onclick="');
+    expect(res.body).not.toContain('window.location.search');
+    expect(res.body).toContain('data-action="revoke-grant"');
+    expect(res.body).toContain('data-action="set-agent-block"');
+    expect(res.body).toContain('history.replaceState');
+  });
+
+  it('mints principal session tokens with explicit typ header and jti, and rejects grant tokens', async () => {
+    const { decodeProtectedHeader, decodeJwt } = await import('jose');
+    const { signGrantToken, verifyPrincipalSessionToken, verifyGrantToken } = await import('../src/lib/crypto.js');
+    const sessionToken = await makeSessionToken();
+    const header = decodeProtectedHeader(sessionToken);
+    const claims = decodeJwt(sessionToken);
+    expect(header.typ).toBe('grantex-principal-session+jwt');
+    expect(typeof claims.jti).toBe('string');
+    expect((claims.jti as string).length).toBeGreaterThan(0);
+
+    // Cross-token rejection: principal session token must not verify as grant token
+    await expect(verifyGrantToken(sessionToken)).rejects.toThrow();
+
+    // Grant token must not verify as principal session token
+    const grantToken = await signGrantToken({
+      sub: 'user_123',
+      agt: TEST_AGENT.did,
+      dev: TEST_DEVELOPER.id,
+      scp: ['read'],
+      jti: 'tok_cross_test',
+      grnt: TEST_GRANT.id,
+      exp: Math.floor(Date.now() / 1000) + 300,
+    });
+    await expect(verifyPrincipalSessionToken(grantToken)).rejects.toThrow();
   });
 });

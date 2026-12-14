@@ -287,7 +287,7 @@ function dashboardHtml(): string {
         ? '<span class="badge" style="background:#e0e7ff;color:#3730a3">depth ' + depth + '</span>'
         : '<span style="color:#9ca3af;font-size:12px">root</span>';
       var revokeBtn = g.status === 'active'
-        ? '<button class="btn-revoke" onclick="revokeGrant(' + jsString(g.grantId) + ')">Revoke</button>'
+        ? '<button type="button" class="btn-revoke" data-action="revoke-grant" data-id="' + esc(g.grantId) + '">Revoke</button>'
         : '';
       return '<tr>'
         + '<td>' + safeShortId(g.grantId) + '</td>'
@@ -301,6 +301,12 @@ function dashboardHtml(): string {
         + '</tr>';
     }).join('');
   }
+
+  document.getElementById('grants-body').addEventListener('click', function(event) {
+    var target = event.target;
+    var btn = target && target.closest ? target.closest('button[data-action="revoke-grant"]') : null;
+    if (btn) revokeGrant(btn.getAttribute('data-id') || '');
+  });
 
   function renderAudit(entries) {
     var tbody = document.getElementById('audit-body');
@@ -337,11 +343,7 @@ function dashboardHtml(): string {
   }
 
   function esc(str) {
-    return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-  }
-
-  function jsString(str) {
-    return JSON.stringify(String(str || '')).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+    return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
   }
 
   function safeStatusBadge(status) {
@@ -501,6 +503,11 @@ function principalDashboardHtml(prefillId: string): string {
 
   document.getElementById('api-key').addEventListener('keydown', function(e) { if (e.key === 'Enter') connectKey(); });
   document.getElementById('principal-id').addEventListener('keydown', function(e) { if (e.key === 'Enter') connectKey(); });
+  document.getElementById('grant-list').addEventListener('click', function(event) {
+    var target = event.target;
+    var btn = target && target.closest ? target.closest('button[data-action="revoke-grant"]') : null;
+    if (btn) revokeGrant(btn.getAttribute('data-id') || '');
+  });
 
   function connectKey() {
     apiKey = document.getElementById('api-key').value.trim();
@@ -552,10 +559,10 @@ function principalDashboardHtml(prefillId: string): string {
           ? '<span class="badge b-revoked">revoked</span>'
           : '<span class="badge b-expired">' + esc(g.status || 'expired') + '</span>';
       var depthBadge = g.delegationDepth > 0
-        ? '<span class="depth-badge">sub-agent depth ' + g.delegationDepth + '</span>'
+        ? '<span class="depth-badge">sub-agent depth ' + esc(g.delegationDepth) + '</span>'
         : '';
       var revokeBtn = isActive
-        ? '<button class="btn-revoke" onclick="revokeGrant(' + jsString(g.grantId) + ')">Revoke access</button>'
+        ? '<button type="button" class="btn-revoke" data-action="revoke-grant" data-id="' + esc(g.grantId) + '">Revoke access</button>'
         : '';
       var scopes = (g.scopes || []).map(function(s) {
         return '<span class="scope">' + esc(s) + '</span>';
@@ -618,11 +625,7 @@ function principalDashboardHtml(prefillId: string): string {
   }
 
   function esc(str) {
-    return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-  }
-
-  function jsString(str) {
-    return JSON.stringify(String(str || '')).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+    return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
   }
 </script>
 </body>

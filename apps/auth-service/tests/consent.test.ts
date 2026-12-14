@@ -415,12 +415,42 @@ describe('POST /v1/consent/:id/deny', () => {
     expect(updateSql).toMatch(/d\.mode = 'sandbox' AND COALESCE\(d\.fido_required, FALSE\) = FALSE/);
   });
 
+  it('blocks approval when a Deny assertion or missing consent proof token is raced against /approve', async () => {
+    sqlMock.mockClear();
+    sqlMock.mockResolvedValueOnce([]);
+    sqlMock.mockResolvedValueOnce([{
+      fido_required: true,
+      mode: 'live',
+      fido_verified: true,
+      fido_verified_action: 'deny',
+      fido_proof_hash: 'expected-hash',
+      principal_id: 'user_123',
+      status: 'pending',
+      expires_at: FUTURE,
+    }]);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/consent/areq_TEST01/approve',
+    });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.json<{ code: string }>().code).toBe('PRINCIPAL_VERIFICATION_REQUIRED');
+    const updateSql = (sqlMock.mock.calls[0]![0] as TemplateStringsArray).join('?');
+    expect(updateSql).toContain("fido_verified_action = 'approve'");
+    expect(updateSql).toContain('fido_proof_hash =');
+    expect(updateSql).toContain("principal_id <> ''");
+  });
+
   it('requires principal verification for live denial even when developer FIDO is optional', async () => {
+    sqlMock.mockClear();
     sqlMock.mockResolvedValueOnce([]);
     sqlMock.mockResolvedValueOnce([{
       fido_required: false,
       mode: 'live',
       fido_verified: false,
+      fido_verified_action: null,
+      fido_proof_hash: null,
       status: 'pending',
       expires_at: FUTURE,
     }]);
@@ -432,6 +462,18 @@ describe('POST /v1/consent/:id/deny', () => {
 
     expect(res.statusCode).toBe(403);
     expect(res.json<{ code: string }>().code).toBe('PRINCIPAL_VERIFICATION_REQUIRED');
+    const updateSql = (sqlMock.mock.calls[0]![0] as TemplateStringsArray).join('?');
+    expect(updateSql).toContain('expires_at > NOW()');
+    expect(updateSql).toContain("fido_verified_action = 'deny'");
+    expect(updateSql).toContain('fido_proof_hash =');
+  });
+
+  it('hosted consent page binds assertions to approve/deny actions and forwards X-Grantex-Consent-Proof', async () => {
+    const res = await app.inject({ method: 'GET', url: '/consent?req=areq_TEST01' });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain("verifyPrincipalPresence('approve')");
+    expect(res.body).toContain("verifyPrincipalPresence('deny')");
+    expect(res.body).toContain('X-Grantex-Consent-Proof');
   });
 });
 

@@ -99,7 +99,7 @@ describe('hosted passkey enrollment', () => {
     const result = await app.inject({ method: 'POST', url: '/v1/webauthn/enroll/options', payload: { ticket } });
     expect(result.statusCode).toBe(200);
     expect(result.json().challengeId).toMatch(/^wac_/);
-    expect(vi.mocked(generateRegOptions)).toHaveBeenCalledWith('person_1', 'Example App', [], true);
+    expect(vi.mocked(generateRegOptions)).toHaveBeenCalledWith('person_1', 'Example App', [], true, 'dev_TEST');
     const insertQuery = (sqlMock.mock.calls[3]?.[0] as TemplateStringsArray).join(' ');
     expect(insertQuery).toContain('enrollment_ticket_id');
   });

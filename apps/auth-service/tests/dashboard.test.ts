@@ -86,4 +86,18 @@ describe('GET /dashboard/principal', () => {
 
     expect(res.statusCode).toBe(200);
   });
+
+  it('uses delegated data-action revoke handlers without broken jsString onclick quoting', async () => {
+    const devRes = await app.inject({ method: 'GET', url: '/dashboard' });
+    expect(devRes.statusCode).toBe(200);
+    expect(devRes.body).not.toContain('jsString(');
+    expect(devRes.body).not.toContain('onclick="revokeGrant(');
+    expect(devRes.body).toContain('data-action="revoke-grant"');
+
+    const principalRes = await app.inject({ method: 'GET', url: '/dashboard/principal' });
+    expect(principalRes.statusCode).toBe(200);
+    expect(principalRes.body).not.toContain('jsString(');
+    expect(principalRes.body).not.toContain('onclick="revokeGrant(');
+    expect(principalRes.body).toContain('data-action="revoke-grant"');
+  });
 });
