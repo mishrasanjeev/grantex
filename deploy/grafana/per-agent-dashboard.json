@@ -23,72 +23,72 @@
   "links": [],
   "panels": [
     {
-      "title": "Token Exchanges for $agent_id",
+      "title": "HTTP Request Rate for $route",
       "type": "timeseries",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "rate(grantex_token_exchange_total{agent_id=\"$agent_id\"}[5m])",
-          "legendFormat": "{{status}}"
+          "expr": "sum by (status_code) (rate(grantex_http_request_duration_seconds_count{route=\"$route\"}[5m]))",
+          "legendFormat": "{{status_code}}"
         }
       ],
       "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
     },
     {
-      "title": "Authorization Latency for $agent_id",
+      "title": "HTTP Latency (p50 / p99) for $route",
       "type": "timeseries",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "histogram_quantile(0.50, rate(grantex_authorize_duration_seconds_bucket{agent_id=\"$agent_id\"}[5m]))",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(grantex_http_request_duration_seconds_bucket{route=\"$route\"}[5m])))",
           "legendFormat": "p50"
         },
         {
           "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "histogram_quantile(0.99, rate(grantex_authorize_duration_seconds_bucket{agent_id=\"$agent_id\"}[5m]))",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(grantex_http_request_duration_seconds_bucket{route=\"$route\"}[5m])))",
           "legendFormat": "p99"
         }
       ],
       "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
     },
     {
-      "title": "Anomalies for $agent_id",
+      "title": "Rate-Limit Decisions by Bucket & Outcome",
       "type": "timeseries",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "rate(grantex_anomalies_detected_total{agent_id=\"$agent_id\"}[5m])",
-          "legendFormat": "{{type}} ({{severity}})"
+          "expr": "sum by (bucket, outcome) (rate(grantex_rate_limit_decisions_total[5m]))",
+          "legendFormat": "{{bucket}} ({{outcome}})"
         }
       ],
       "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
     },
     {
-      "title": "Webhook Deliveries for $agent_id",
+      "title": "Decision Grants Rejected by Stage & Reason",
       "type": "timeseries",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "rate(grantex_webhook_deliveries_total{agent_id=\"$agent_id\"}[5m])",
-          "legendFormat": "{{status}}"
+          "expr": "sum by (stage, reason) (rate(grantex_decision_grants_rejected_total[5m]))",
+          "legendFormat": "{{stage}}: {{reason}}"
         }
       ],
       "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
     }
   ],
   "schemaVersion": 39,
-  "tags": ["grantex", "agent"],
+  "tags": ["grantex", "routes"],
   "templating": {
     "list": [
       {
         "current": {},
         "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-        "definition": "label_values(grantex_token_exchange_total, agent_id)",
-        "name": "agent_id",
+        "definition": "label_values(grantex_http_request_duration_seconds_count, route)",
+        "name": "route",
         "type": "query",
         "refresh": 2,
         "regex": "",
@@ -101,7 +101,7 @@
   "time": { "from": "now-6h", "to": "now" },
   "timepicker": {},
   "timezone": "",
-  "title": "Grantex Per-Agent",
+  "title": "Grantex Route & Rate-Limit Breakdown",
   "uid": "grantex-per-agent",
-  "version": 1
+  "version": 2
 }

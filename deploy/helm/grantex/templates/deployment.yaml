@@ -6,7 +6,9 @@ metadata:
   labels:
     {{- include "grantex.labels" . | nindent 4 }}
 spec:
+  {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "grantex.selectorLabels" . | nindent 6 }}
@@ -21,6 +23,7 @@ spec:
         {{- include "grantex.selectorLabels" . | nindent 8 }}
     spec:
       serviceAccountName: {{ include "grantex.serviceAccountName" . }}
+      terminationGracePeriodSeconds: 30
       {{- if .Values.networkPolicy.enabled }}
       automountServiceAccountToken: false
       {{- end }}
@@ -44,10 +47,18 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+          {{- with .Values.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           livenessProbe:
             {{- toYaml .Values.livenessProbe | nindent 12 }}
           readinessProbe:
             {{- toYaml .Values.readinessProbe | nindent 12 }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 5"]
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
         {{- if and .Values.opentelemetry.enabled .Values.opentelemetry.collector.enabled }}

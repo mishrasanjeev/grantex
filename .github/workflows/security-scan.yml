@@ -6,6 +6,15 @@ on:
   pull_request:
   schedule:
     - cron: '0 2 * * 1'   # Weekly full scan Mondays 02:00 UTC
+  workflow_dispatch:
+    inputs:
+      zap_full_target_url:
+        description: 'Optional non-production staging URL for OWASP ZAP Full Scan (defaults to ephemeral CI auth-service)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
 
 jobs:
   secret-scan:
@@ -313,18 +322,97 @@ jobs:
 
   zap-full:
     name: OWASP ZAP Full Scan
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       issues: write
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: grantex
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine@sha256:ff02b58f971e7d7d156a1267e283fcbbeee91773b6aa36c49dac28ecfe28eadf
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
+      - name: Reject production host targets
+        env:
+          TARGET_URL: ${{ inputs.zap_full_target_url || 'http://localhost:3001' }}
+        run: |
+          set -euo pipefail
+          if [[ "$TARGET_URL" =~ grantex\.dev|grantex-auth-dd4mtrt2gq-uc\.a\.run\.app ]]; then
+            echo "Refusing to run active OWASP ZAP Full Scan against production host: $TARGET_URL" >&2
+            exit 1
+          fi
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        if: ${{ !inputs.zap_full_target_url }}
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install and build ephemeral auth-service for ZAP full scan
+        if: ${{ !inputs.zap_full_target_url }}
+        run: |
+          npm ci --prefix apps/auth-service
+          npm run build --prefix apps/auth-service
+
+      - name: Start ephemeral auth-service
+        if: ${{ !inputs.zap_full_target_url }}
+        run: |
+          openssl genrsa 2048 > "$RUNNER_TEMP/ci-rsa-private.pem"
+          RSA_PRIVATE_KEY="$(cat "$RUNNER_TEMP/ci-rsa-private.pem")" \
+          nohup node apps/auth-service/dist/index.js > auth-full.log 2>&1 &
+          echo $! > auth-full.pid
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:3001/health > /dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat auth-full.log || true
+          exit 1
+        env:
+          NODE_ENV: production
+          AUTO_GENERATE_KEYS: 'false'
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/grantex
+          REDIS_URL: redis://localhost:6379
+          PORT: '3001'
+          JWT_ISSUER: http://localhost:3001
+          LOG_LEVEL: info
+          ADMIN_API_KEY: ci-zap-admin
+          METRICS_API_KEY: ci-zap-metrics
+          VAULT_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+
       - name: OWASP ZAP Full Scan
         uses: zaproxy/action-full-scan@3c58388149901b9a03b7718852c5ba889646c27c # v0.13.0
         with:
-          target: 'https://grantex-auth-dd4mtrt2gq-uc.a.run.app'
+          target: ${{ inputs.zap_full_target_url || 'http://localhost:3001' }}
           rules_file_name: '.zap/rules.tsv'
+
+      - name: Stop ephemeral auth-service
+        if: always()
+        run: |
+          if [ -f auth-full.pid ]; then
+            kill "$(cat auth-full.pid)" || true
+          fi

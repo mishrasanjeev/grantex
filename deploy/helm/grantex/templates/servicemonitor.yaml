@@ -22,4 +22,9 @@ spec:
       path: /metrics
       interval: {{ .Values.metrics.serviceMonitor.interval }}
       scrapeTimeout: 10s
+      authorization:
+        type: Bearer
+        credentials:
+          name: {{ .Values.existingSecret | default (include "grantex.fullname" .) }}
+          key: METRICS_API_KEY
 {{- end }}

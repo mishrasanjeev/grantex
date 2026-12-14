@@ -30,7 +30,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "rate(grantex_token_exchange_total[5m])",
+          "expr": "sum by (status) (rate(grantex_token_exchange_total[5m]))",
           "legendFormat": "{{status}}"
         }
       ],
@@ -46,7 +46,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "sum(rate(grantex_token_exchange_total{status=\"success\"}[5m])) / sum(rate(grantex_token_exchange_total[5m])) * 100"
+          "expr": "sum(rate(grantex_token_exchange_total{status=\"success\"}[5m])) / clamp_min(sum(rate(grantex_token_exchange_total[5m])), 1e-9) * 100"
         }
       ],
       "fieldConfig": {
@@ -72,7 +72,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "grantex_active_grants"
+          "expr": "max(grantex_active_grants)"
         }
       ],
       "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
@@ -84,12 +84,12 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "histogram_quantile(0.50, rate(grantex_authorize_duration_seconds_bucket[5m]))",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(grantex_authorize_duration_seconds_bucket[5m])))",
           "legendFormat": "p50"
         },
         {
           "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "histogram_quantile(0.99, rate(grantex_authorize_duration_seconds_bucket[5m]))",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(grantex_authorize_duration_seconds_bucket[5m])))",
           "legendFormat": "p99"
         }
       ],
@@ -102,12 +102,12 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "histogram_quantile(0.50, rate(grantex_token_exchange_duration_seconds_bucket[5m]))",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(grantex_token_exchange_duration_seconds_bucket[5m])))",
           "legendFormat": "p50"
         },
         {
           "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "histogram_quantile(0.99, rate(grantex_token_exchange_duration_seconds_bucket[5m]))",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(grantex_token_exchange_duration_seconds_bucket[5m])))",
           "legendFormat": "p99"
         }
       ],
@@ -120,7 +120,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "rate(grantex_grants_revoked_total[5m])"
+          "expr": "sum(rate(grantex_grants_revoked_total[5m]))"
         }
       ],
       "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
@@ -132,20 +132,20 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "rate(grantex_webhook_deliveries_total[5m])",
+          "expr": "sum by (status) (rate(grantex_webhook_deliveries_total[5m]))",
           "legendFormat": "{{status}}"
         }
       ],
       "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
     },
     {
-      "title": "Anomalies Detected",
+      "title": "Irregularities Detected",
       "type": "timeseries",
       "gridPos": { "h": 8, "w": 8, "x": 16, "y": 16 },
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "rate(grantex_anomalies_detected_total[5m])",
+          "expr": "sum by (type, severity) (rate(grantex_anomalies_detected_total[5m]))",
           "legendFormat": "{{type}} ({{severity}})"
         }
       ],
@@ -170,13 +170,13 @@
       "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
     },
     {
-      "title": "Unacknowledged Anomalies",
+      "title": "Unacknowledged Irregularities",
       "type": "stat",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 },
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "grantex_anomalies_unacknowledged"
+          "expr": "max(grantex_anomalies_unacknowledged)"
         }
       ],
       "fieldConfig": {

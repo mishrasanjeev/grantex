@@ -82,16 +82,18 @@ gcloud services vpc-peerings connect \
   --project="${PROJECT_ID}" || echo "Peering may already exist."
 
 echo ""
-echo "==> [5/17] Creating Cloud SQL instance (postgres16, private VPC only)..."
+echo "==> [5/17] Creating Cloud SQL instance (postgres16, private VPC only, SSL required)..."
 echo "    This can take 5-10 minutes..."
+SQL_TIER="${SQL_TIER:-db-custom-1-3840}"
 gcloud sql instances create "${SQL_INSTANCE}" \
   --database-version=POSTGRES_16 \
   --edition=ENTERPRISE \
-  --tier=db-f1-micro \
+  --tier="${SQL_TIER}" \
   --region="${REGION}" \
   --no-assign-ip \
   --network="projects/${PROJECT_ID}/global/networks/${VPC_NAME}" \
-  --storage-size=10GB \
+  --ssl-mode=ENCRYPTED_ONLY \
+  --storage-size=20GB \
   --storage-auto-increase \
   --project="${PROJECT_ID}" || echo "SQL instance may already exist."
 
@@ -117,7 +119,7 @@ echo ""
 echo "==> [7/17] Storing DB password in Secret Manager..."
 SQL_INSTANCE_IP=$(gcloud sql instances describe "${SQL_INSTANCE}" \
   --format='value(ipAddresses[0].ipAddress)' --project="${PROJECT_ID}")
-DB_URL="postgresql://${SQL_USER}:${SQL_PASSWORD}@${SQL_INSTANCE_IP}:5432/${SQL_DB}"
+DB_URL="postgresql://${SQL_USER}:${SQL_PASSWORD}@${SQL_INSTANCE_IP}:5432/${SQL_DB}?sslmode=require"
 
 echo -n "${DB_URL}" | gcloud secrets create grantex-db-password \
   --replication-policy=automatic \
@@ -130,7 +132,7 @@ echo -n "${DB_URL}" | gcloud secrets create grantex-db-password \
 echo "    DATABASE_URL stored in Secret Manager: grantex-db-password"
 
 echo ""
-echo "==> [8/17] Creating Memorystore Redis (private, redis 7)..."
+echo "==> [8/17] Creating Memorystore Redis (private, redis 7, AUTH + TLS)..."
 gcloud redis instances create "${REDIS_INSTANCE}" \
   --tier=BASIC \
   --size=1 \
@@ -138,7 +140,31 @@ gcloud redis instances create "${REDIS_INSTANCE}" \
   --redis-version=redis_7_0 \
   --connect-mode=PRIVATE_SERVICE_ACCESS \
   --network="projects/${PROJECT_ID}/global/networks/${VPC_NAME}" \
+  --enable-auth \
+  --transit-encryption-mode=SERVER_AUTHENTICATION \
   --project="${PROJECT_ID}" || echo "Redis instance may already exist."
+
+REDIS_HOST=$(gcloud redis instances describe "${REDIS_INSTANCE}" \
+  --region="${REGION}" \
+  --format='value(host)' \
+  --project="${PROJECT_ID}")
+REDIS_PORT=$(gcloud redis instances describe "${REDIS_INSTANCE}" \
+  --region="${REGION}" \
+  --format='value(port)' \
+  --project="${PROJECT_ID}")
+REDIS_AUTH=$(gcloud redis instances get-auth-string "${REDIS_INSTANCE}" \
+  --region="${REGION}" \
+  --format='value(authString)' \
+  --project="${PROJECT_ID}")
+REDIS_URL_SECRET="rediss://:${REDIS_AUTH}@${REDIS_HOST}:${REDIS_PORT}"
+echo -n "${REDIS_URL_SECRET}" | gcloud secrets create grantex-redis-url \
+  --replication-policy=automatic \
+  --data-file=- \
+  --project="${PROJECT_ID}" 2>/dev/null || \
+  echo -n "${REDIS_URL_SECRET}" | gcloud secrets versions add grantex-redis-url \
+    --data-file=- \
+    --project="${PROJECT_ID}"
+unset REDIS_AUTH REDIS_URL_SECRET
 
 echo ""
 echo "==> [9/17] Creating Serverless VPC Access Connector..."
@@ -156,12 +182,16 @@ gcloud artifacts repositories create "${AR_REPO}" \
   --project="${PROJECT_ID}" || echo "Registry may already exist."
 
 echo ""
-echo "==> [11/17] Creating Cloud Run service account..."
+echo "==> [11/17] Creating least-privilege Cloud Run runtime service account..."
 gcloud iam service-accounts create "${SA_NAME}" \
-  --display-name="Grantex Auth Service" \
+  --display-name="Grantex Auth Service Runtime" \
   --project="${PROJECT_ID}" || echo "Service account may already exist."
 
-for ROLE in "roles/cloudsql.client" "roles/secretmanager.secretAccessor" "roles/artifactregistry.reader"; do
+# Runtime SA only needs Cloud SQL client and Artifact Registry reader at the
+# project level; Secret Manager access is granted per-secret in step 12, and
+# deployment privileges belong exclusively to the separate CI deployer SA
+# created in deploy/gcp/setup-wif.sh.
+for ROLE in "roles/cloudsql.client" "roles/artifactregistry.reader"; do
   gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
     --member="serviceAccount:${SA_EMAIL}" \
     --role="${ROLE}" \
@@ -169,7 +199,7 @@ for ROLE in "roles/cloudsql.client" "roles/secretmanager.secretAccessor" "roles/
 done
 
 echo ""
-echo "==> [12/17] Creating required production secrets and optional placeholders..."
+echo "==> [12/17] Creating required production secrets and per-secret IAM bindings..."
 store_generated_secret_if_missing() {
   local secret_name="$1"
   local secret_value="$2"
@@ -191,9 +221,28 @@ RSA_PRIVATE_KEY_VALUE="$(openssl genrsa 2048 2>/dev/null)"
 store_generated_secret_if_missing grantex-rsa-private-key "${RSA_PRIVATE_KEY_VALUE}"
 unset RSA_PRIVATE_KEY_VALUE
 
+ED25519_PRIVATE_KEY_VALUE="$(openssl genpkey -algorithm ED25519 2>/dev/null)"
+store_generated_secret_if_missing grantex-ed25519-private-key "${ED25519_PRIVATE_KEY_VALUE}"
+unset ED25519_PRIVATE_KEY_VALUE
+
 store_generated_secret_if_missing grantex-admin-api-key "$(openssl rand -hex 32)"
 store_generated_secret_if_missing grantex-vault-encryption-key "$(openssl rand -hex 32)"
 store_generated_secret_if_missing grantex-metrics-api-key "$(openssl rand -hex 32)"
+
+for SECRET_NAME in \
+  grantex-db-password \
+  grantex-redis-url \
+  grantex-rsa-private-key \
+  grantex-ed25519-private-key \
+  grantex-admin-api-key \
+  grantex-vault-encryption-key \
+  grantex-metrics-api-key; do
+  gcloud secrets add-iam-policy-binding "${SECRET_NAME}" \
+    --member="serviceAccount:${SA_EMAIL}" \
+    --role="roles/secretmanager.secretAccessor" \
+    --project="${PROJECT_ID}" \
+    --quiet
+done
 
 # Create an optional Stripe placeholder, but do not attach it to Cloud Run until
 # the operator replaces it with a real key.
@@ -204,44 +253,40 @@ echo -n "REPLACE_ME" | gcloud secrets create grantex-stripe-secret-key \
   echo "    Secret grantex-stripe-secret-key already exists."
 
 echo ""
-echo "==> [13/17] Running DB migrations..."
-REDIS_HOST=$(gcloud redis instances describe "${REDIS_INSTANCE}" \
-  --region="${REGION}" \
-  --format='value(host)' \
-  --project="${PROJECT_ID}")
+echo "==> [13/17] Database migrations..."
 echo ""
-echo "    Run migrations manually via Cloud SQL proxy:"
-echo ""
-echo "    cloud-sql-proxy ${PROJECT_ID}:${REGION}:${SQL_INSTANCE} &"
-echo "    DATABASE_URL=postgresql://${SQL_USER}:<password>@127.0.0.1:5432/${SQL_DB} \\"
-echo "      npx -y node-pg-migrate -d DATABASE_URL up"
-echo ""
-echo "    Or connect interactively:"
-echo "    gcloud sql connect ${SQL_INSTANCE} --user=${SQL_USER} --project=${PROJECT_ID}"
-echo ""
-echo "    Press ENTER once migrations are complete (or skip for now)."
-read -r
+echo "    Grantex auth-service applies forward-only SQL migrations automatically"
+echo "    on startup via apps/auth-service/src/db/migrate.ts under a bounded"
+echo "    PostgreSQL advisory lock and checksum ledger (schema_migrations)."
+echo "    To inspect or run migrations manually over Cloud SQL proxy:"
+echo "      cloud-sql-proxy ${PROJECT_ID}:${REGION}:${SQL_INSTANCE} &"
+echo "      gcloud sql connect ${SQL_INSTANCE} --user=${SQL_USER} --project=${PROJECT_ID}"
 
 echo ""
-echo "==> [14/17] Deploying initial Cloud Run service (placeholder image)..."
-echo "    Note: First deploy uses :latest tag. GitHub Actions will update on push."
+echo "==> [14/17] Deploying initial Cloud Run service..."
+echo "    Note: First deploy uses :latest tag. GitHub Actions deploys immutable digests."
 
 # Cloud Run sets PORT automatically — do not include it in env vars.
 # Secrets use short name:version format (not full resource path).
+# --vpc-egress=private-ranges-only routes Cloud SQL & Memorystore through the VPC
+# connector while keeping public HTTPS egress (webhooks, OIDC, Stripe, JWKS)
+# working without requiring Cloud NAT.
+# --min-instances=1 and --no-cpu-throttling keep background workers responsive.
 gcloud run deploy "${CR_SERVICE}" \
   --image="${IMAGE}" \
   --region="${REGION}" \
   --port=3001 \
   --cpu=1 \
-  --memory=256Mi \
-  --min-instances=0 \
+  --memory=512Mi \
+  --min-instances=1 \
   --max-instances=5 \
+  --no-cpu-throttling \
   --concurrency=80 \
   --service-account="${SA_EMAIL}" \
   --vpc-connector="${CONNECTOR_NAME}" \
-  --vpc-egress=all-traffic \
-  --set-env-vars="HOST=0.0.0.0,JWT_ISSUER=https://grantex.dev,AUTO_GENERATE_KEYS=false,REDIS_URL=redis://${REDIS_HOST}:6379" \
-  --set-secrets="DATABASE_URL=grantex-db-password:latest,RSA_PRIVATE_KEY=grantex-rsa-private-key:latest,ADMIN_API_KEY=grantex-admin-api-key:latest,VAULT_ENCRYPTION_KEY=grantex-vault-encryption-key:latest,METRICS_API_KEY=grantex-metrics-api-key:latest" \
+  --vpc-egress=private-ranges-only \
+  --set-env-vars="^@^HOST=0.0.0.0@JWT_ISSUER=https://grantex.dev@PUBLIC_BASE_URL=https://grantex.dev@MCP_PUBLIC_BASE_URL=https://api.grantex.dev@AUTO_GENERATE_KEYS=false@TRUST_PROXY=1@ED25519_STABLE_KID=true@CORS_ALLOWED_ORIGINS=https://grantex.dev,https://portal.grantex.dev@SSO_HUMAN_ENFORCEMENT_ENABLED=true@EVENT_STREAM_READY_ENABLED=true" \
+  --set-secrets="DATABASE_URL=grantex-db-password:latest,REDIS_URL=grantex-redis-url:latest,RSA_PRIVATE_KEY=grantex-rsa-private-key:latest,ED25519_PRIVATE_KEY=grantex-ed25519-private-key:latest,ADMIN_API_KEY=grantex-admin-api-key:latest,VAULT_ENCRYPTION_KEY=grantex-vault-encryption-key:latest,METRICS_API_KEY=grantex-metrics-api-key:latest" \
   --allow-unauthenticated \
   --project="${PROJECT_ID}" || echo "Cloud Run deploy failed — image may not exist yet. Push a build via GitHub Actions first."
 
@@ -260,25 +305,21 @@ echo "┌───────────────────────�
 echo "│  POST-PROVISIONING CHECKLIST                                            │"
 echo "├─────────────────────────────────────────────────────────────────────────┤"
 echo "│                                                                         │"
-echo "│  1. Startup secrets were generated. To rotate the RSA private key:      │"
-echo "│     a) Generate and add a replacement RSA private key:                  │"
-echo "│        openssl genrsa -out rsa_private.pem 2048                        │"
-echo "│        gcloud secrets versions add grantex-rsa-private-key \\           │"
-echo "│          --data-file=rsa_private.pem --project=${PROJECT_ID}           │"
-echo "│        rm rsa_private.pem                                               │"
-echo "│     b) Stripe secret key (from dashboard.stripe.com):                  │"
+echo "│  1. Startup secrets were generated (RSA + Ed25519 + API/Vault keys).    │"
+echo "│     To attach Stripe billing once configured:                           │"
 echo "│        echo -n 'sk_live_...' | gcloud secrets versions add \\           │"
 echo "│          grantex-stripe-secret-key --data-file=- --project=${PROJECT_ID}│"
-echo "│        Then attach STRIPE_SECRET_KEY to the Cloud Run service.          │"
+echo "│        gcloud secrets add-iam-policy-binding grantex-stripe-secret-key \\│"
+echo "│          --member=serviceAccount:${SA_EMAIL} \\                         │"
+echo "│          --role=roles/secretmanager.secretAccessor                      │"
 echo "│                                                                         │"
-echo "│  2. Run DB migrations (see step 13 above).                              │"
-echo "│                                                                         │"
-echo "│  3. Set up Workload Identity Federation for GitHub Actions:             │"
+echo "│  2. Set up least-privilege Workload Identity Federation for CI:         │"
 echo "│        bash deploy/gcp/setup-wif.sh                                    │"
+echo "│     (Creates separate grantex-ci-deployer-sa pinned to refs/heads/main) │"
 echo "│                                                                         │"
-echo "│  4. Push a commit touching apps/auth-service/ to trigger CI/CD.        │"
+echo "│  3. Push a commit touching apps/auth-service/ to trigger CI/CD.        │"
 echo "│                                                                         │"
-echo "│  5. Configure Firebase Hosting + DNS:                                   │"
+echo "│  4. Configure Firebase Hosting + DNS:                                   │"
 echo "│        firebase deploy --only hosting                                   │"
 echo "│        bash deploy/gcp/dns.sh                                           │"
 echo "│                                                                         │"

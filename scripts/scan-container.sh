@@ -2,6 +2,7 @@
 # Container and filesystem vulnerability scanning, and SBOM generation, with Trivy.
 #
 #   scripts/scan-container.sh image <image-ref> [sbom-out.cdx.json]
+#   scripts/scan-container.sh archive <oci-tar-path> [sbom-out.cdx.json]
 #   scripts/scan-container.sh fs <directory> [sbom-out.cdx.json]
 #
 # Fails the scan on HIGH or CRITICAL vulnerabilities that have a fixed version.
@@ -30,21 +31,32 @@ mode="${1:-}"
 target="${2:-}"
 sbom="${3:-}"
 
+trivy_subcmd=""
+trivy_target_args=()
 case "$mode" in
   image)
     [[ -n "$target" ]] || die "usage: $0 image <image-ref> [sbom-out]"
     docker image inspect "$target" >/dev/null 2>&1 || die "image '${target}' not found locally"
+    trivy_subcmd="image"
+    trivy_target_args=("$target")
+    ;;
+  archive)
+    [[ -n "$target" && -f "$target" ]] || die "usage: $0 archive <oci-tar-path> [sbom-out]"
+    trivy_subcmd="image"
+    trivy_target_args=(--input "$target")
     ;;
   fs)
     [[ -n "$target" && -d "$target" ]] || die "usage: $0 fs <directory> [sbom-out]"
+    trivy_subcmd="fs"
+    trivy_target_args=("$target")
     ;;
   *)
-    die "unknown mode '${mode}' (expected image or fs)"
+    die "unknown mode '${mode}' (expected image, archive, or fs)"
     ;;
 esac
 
 set +e
-trivy "$mode" \
+trivy "$trivy_subcmd" \
   --quiet \
   --scanners vuln \
   --severity HIGH,CRITICAL \
@@ -52,12 +64,12 @@ trivy "$mode" \
   --ignorefile "$ignore_file" \
   --exit-code 1 \
   --format table \
-  "$target"
+  "${trivy_target_args[@]}"
 rc=$?
 set -e
 
 if [[ -n "$sbom" ]]; then
-  trivy "$mode" --quiet --format cyclonedx --output "$sbom" "$target" \
+  trivy "$trivy_subcmd" --quiet --format cyclonedx --output "$sbom" "${trivy_target_args[@]}" \
     || die "SBOM generation failed for '${target}'"
   echo "scan-container: wrote CycloneDX SBOM to ${sbom}"
 fi
