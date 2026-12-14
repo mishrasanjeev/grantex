@@ -381,9 +381,37 @@ function merchantOrderReference(paymentIntentId: string): string {
   return `cpi_${digest}`;
 }
 
+function extractPluralMoney(
+  data: Record<string, unknown>,
+): { amount_minor_units?: number; currency?: string } {
+  const out: { amount_minor_units?: number; currency?: string } = {};
+  const candidates = [data['order_amount'], data['payment_amount'], data['amount']];
+  for (const candidate of candidates) {
+    if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+      const obj = candidate as Record<string, unknown>;
+      const val = obj['value'];
+      if (typeof val === 'number' && Number.isSafeInteger(val) && val >= 0) {
+        out.amount_minor_units = val;
+      }
+      const cur = stringValue(obj['currency']);
+      if (cur) out.currency = cur.toUpperCase();
+      if (out.amount_minor_units !== undefined || out.currency !== undefined) break;
+    } else if (typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate >= 0) {
+      out.amount_minor_units = candidate;
+    }
+  }
+  if (out.currency === undefined) {
+    const topCurrency = stringValue(data['currency']);
+    if (topCurrency) out.currency = topCurrency.toUpperCase();
+  }
+  return out;
+}
+
 function mapPluralStatus(rawStatus: string): 'payment_pending' | 'paid' | 'failed' | 'expired' | 'cancelled' {
   const status = rawStatus.toUpperCase();
-  if (['PROCESSED', 'AUTHORIZED', 'CAPTURED', 'PAID', 'SUCCESS', 'SUCCEEDED'].includes(status)) return 'paid';
+  // AUTHORIZED is a pre-capture hold, not settled funds; keep payment_pending
+  // until Plural reports CAPTURED / PROCESSED / PAID / SUCCESS / SUCCEEDED.
+  if (['PROCESSED', 'CAPTURED', 'PAID', 'SUCCESS', 'SUCCEEDED'].includes(status)) return 'paid';
   if (['FAILED', 'DECLINED'].includes(status)) return 'failed';
   if (status === 'EXPIRED') return 'expired';
   if (status === 'CANCELLED' || status === 'CANCELED') return 'cancelled';
@@ -711,9 +739,12 @@ export class PluralPaymentProvider implements PaymentProvider {
     );
     const data = pluralStatusBody(response);
     const rawStatus = stringValue(data['status']) ?? 'UNKNOWN';
+    const money = extractPluralMoney(data);
     return {
       status: mapPluralStatus(rawStatus),
       raw_status: rawStatus,
+      ...(money.amount_minor_units !== undefined ? { amount_minor_units: money.amount_minor_units } : {}),
+      ...(money.currency !== undefined ? { currency: money.currency } : {}),
       provider_metadata: {
         provider_environment: config.provider_environment,
         integration_mode: 'hosted_checkout',
@@ -734,6 +765,8 @@ export class PluralPaymentProvider implements PaymentProvider {
     merchant_ref?: string;
     provider_payment_id?: string;
     status?: string;
+    amount_minor_units?: number;
+    currency?: string;
     signature_valid: boolean;
     replay: boolean;
     provider_metadata: Record<string, unknown>;
@@ -814,6 +847,7 @@ export class PluralPaymentProvider implements PaymentProvider {
       ?? stringValue(parsed['id'])
       ?? webhookId;
     const providerPaymentId = orderReference ?? orderId;
+    const money = extractPluralMoney(parsed);
 
     const out: {
       event_id: string;
@@ -821,6 +855,8 @@ export class PluralPaymentProvider implements PaymentProvider {
       merchant_ref?: string;
       provider_payment_id?: string;
       status?: string;
+      amount_minor_units?: number;
+      currency?: string;
       signature_valid: boolean;
       replay: boolean;
       provider_metadata: Record<string, unknown>;
@@ -838,6 +874,8 @@ export class PluralPaymentProvider implements PaymentProvider {
     };
     if (providerPaymentId !== undefined) out.provider_payment_id = providerPaymentId;
     if (rawStatus) out.status = rawStatus;
+    if (money.amount_minor_units !== undefined) out.amount_minor_units = money.amount_minor_units;
+    if (money.currency !== undefined) out.currency = money.currency;
     return out;
   }
 

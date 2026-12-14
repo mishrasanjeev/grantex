@@ -54,7 +54,7 @@ export type PaymentReconciliationResult =
       kind: 'transitioned';
       paymentIntent: PaymentIntentReconciliationRow;
       fromStatus: CommercePaymentStatus;
-      toStatus: 'paid' | 'failed' | 'expired';
+      toStatus: 'paid' | 'failed' | 'expired' | 'cancelled';
       providerStatus: string;
       auditEventId: string;
     }
@@ -116,9 +116,10 @@ function dateLikeToTime(v: Date | string): number {
   return new Date(v).getTime();
 }
 
-function paymentAuditEventForStatus(status: 'paid' | 'failed' | 'expired') {
+function paymentAuditEventForStatus(status: 'paid' | 'failed' | 'expired' | 'cancelled') {
   if (status === 'paid') return 'payment_intent.paid';
   if (status === 'failed') return 'payment_intent.failed';
+  if (status === 'cancelled') return 'payment_intent.cancelled';
   return 'payment_intent.expired';
 }
 
@@ -126,9 +127,10 @@ function terminalTargetForProviderStatus(
   providerStatus: string,
   expiresAt: Date | string,
   now: Date,
-): 'paid' | 'failed' | 'expired' | null {
+): 'paid' | 'failed' | 'expired' | 'cancelled' | null {
   if (providerStatus === 'paid') return 'paid';
   if (providerStatus === 'failed') return 'failed';
+  if (providerStatus === 'cancelled') return 'cancelled';
   if (providerStatus === 'expired') return 'expired';
   if (providerStatus === 'payment_pending' && dateLikeToTime(expiresAt) <= now.getTime()) return 'expired';
   return null;
@@ -161,7 +163,7 @@ async function markReconciliationAttempt(
            reconciled_at = CASE WHEN ${input.error ?? null}::text IS NULL THEN NOW() ELSE reconciled_at END,
            provider_raw_status = COALESCE(${input.providerRawStatus ?? null}, provider_raw_status),
            provider_metadata = COALESCE(provider_metadata, '{}'::jsonb)
-             || ${JSON.stringify(input.providerMetadata ?? {})}::jsonb,
+             || ${sql.json((input.providerMetadata ?? {}) as postgres.JSONValue)},
            last_reconciliation_error = ${input.error ?? null},
            last_reconciliation_retryable = ${input.retryable ?? null},
            updated_at = NOW()
@@ -180,6 +182,7 @@ async function appendInvalidTransitionAudit(
     source: 'manual' | 'batch';
     providerStatus: string;
     targetStatus: CommercePaymentStatus;
+    reason?: string;
   },
 ): Promise<string> {
   const audit = await appendCommerceAudit(sql, {
@@ -196,7 +199,7 @@ async function appendInvalidTransitionAudit(
     metadata: {
       action: 'payment_intent.reconcile',
       source: input.source,
-      reason: 'invalid_payment_status_transition',
+      reason: input.reason ?? 'invalid_payment_status_transition',
       provider_key: input.row.provider,
       provider_payment_id: input.row.provider_payment_id,
       provider_status: input.providerStatus,
@@ -233,6 +236,8 @@ export async function reconcilePaymentIntent(
   let providerResult: {
     status: 'payment_pending' | 'paid' | 'failed' | 'expired' | 'cancelled';
     raw_status: string;
+    amount_minor_units?: number;
+    currency?: string;
     provider_metadata?: Record<string, unknown>;
   };
   try {
@@ -278,6 +283,43 @@ export async function reconcilePaymentIntent(
     };
   }
 
+  // Verify settled amount and currency before irreversibly marking an intent paid.
+  if (targetStatus === 'paid') {
+    const expectedAmount = typeof row.amount === 'number' ? row.amount : Number.parseInt(String(row.amount), 10);
+    const amountMismatch = providerResult.amount_minor_units !== undefined
+      && providerResult.amount_minor_units !== expectedAmount;
+    const currencyMismatch = providerResult.currency !== undefined
+      && providerResult.currency.toUpperCase() !== row.currency.toUpperCase();
+    if (amountMismatch || currencyMismatch) {
+      const error = {
+        code: 'provider_validation_failed',
+        message: 'Provider settled amount or currency does not match payment intent',
+        retryable: false,
+        provider_key: row.provider,
+        provider_error_code: 'settlement_amount_mismatch',
+      } satisfies NormalizedProviderError;
+      await sql.begin(async (_tx) => {
+        const tx = _tx as unknown as TxSql;
+        await markReconciliationAttempt(tx as unknown as Sql, {
+          row,
+          providerRawStatus: providerResult.raw_status,
+          providerMetadata,
+          error: safeReconciliationError(error),
+          retryable: false,
+        });
+        await appendInvalidTransitionAudit(tx as unknown as Sql, {
+          row,
+          source,
+          providerStatus: providerResult.status,
+          targetStatus,
+          reason: 'settlement_amount_mismatch',
+          ...(options.requestId !== undefined ? { requestId: options.requestId } : {}),
+        });
+      });
+      return { kind: 'provider_error', paymentIntent: row, error };
+    }
+  }
+
   try {
     assertPaymentStatusTransition(row.status, targetStatus);
   } catch {
@@ -316,7 +358,7 @@ export async function reconcilePaymentIntent(
          SET status = ${targetStatus},
              provider_raw_status = ${providerResult.raw_status},
              provider_metadata = COALESCE(provider_metadata, '{}'::jsonb)
-               || ${JSON.stringify(providerMetadata)}::jsonb,
+               || ${tx.json(providerMetadata as postgres.JSONValue)},
              last_reconciliation_attempt_at = NOW(),
              last_reconciliation_error = NULL,
              last_reconciliation_retryable = NULL,

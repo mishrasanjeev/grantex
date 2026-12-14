@@ -170,9 +170,9 @@ function targetStatusForWebhook(eventType: string, providerStatus?: string): Com
   if (eventType === 'payment.expired') return 'expired';
   const status = providerStatus?.toLowerCase();
   if (status === 'paid' || status === 'succeeded' || status === 'success' || status === 'mock_paid') return 'paid';
-  if (status === 'processed' || status === 'authorized' || status === 'captured') return 'paid';
+  if (status === 'processed' || status === 'captured') return 'paid';
   if (status === 'failed' || status === 'declined' || status === 'mock_failed') return 'failed';
-  if (status === 'cancelled' || status === 'canceled') return 'failed';
+  if (status === 'cancelled' || status === 'canceled') return 'cancelled';
   if (status === 'expired' || status === 'mock_expired') return 'expired';
   return null;
 }
@@ -251,7 +251,7 @@ async function insertWebhookEvent(
       ${input.processingStatus},
       ${input.payloadHash},
       NULL,
-      ${JSON.stringify(input.providerMetadata ?? {})}::jsonb,
+      ${sql.json((input.providerMetadata ?? {}) as postgres.JSONValue)},
       ${input.errorCode ?? null},
       ${input.errorMessage ?? null},
       ${input.receivedAt}::timestamptz,
@@ -279,6 +279,7 @@ async function findExistingWebhookEvent(
      WHERE provider_key = ${input.providerKey}
        AND provider_event_id = ${input.eventId}
        AND tenant_id = ${input.paymentIntent.tenant_id}
+       AND signature_validation_status = 'valid'
        AND (
          payment_intent_id = ${input.paymentIntent.id}
          OR merchant_id = ${input.paymentIntent.merchant_id}
@@ -333,7 +334,7 @@ async function storeProviderWebhookReplayPayload(
     ) VALUES (
       ${input.tenantId}, ${input.webhookEventId}, ${input.providerKey},
       ${input.payloadHash}, ${encrypt(input.rawBody)},
-      ${JSON.stringify(input.safeHeaders)}::jsonb
+      ${sql.json(input.safeHeaders as postgres.JSONValue)}
     )
     ON CONFLICT (webhook_event_id) DO NOTHING
   `;
@@ -529,6 +530,8 @@ export async function commerceProviderWebhookRoutes(app: FastifyInstance): Promi
       let providerEvent: ParsedWebhookPayload & {
         signature_valid: boolean;
         replay: boolean;
+        amount_minor_units?: number;
+        currency?: string;
         provider_metadata?: Record<string, unknown>;
       };
 
@@ -548,6 +551,8 @@ export async function commerceProviderWebhookRoutes(app: FastifyInstance): Promi
         if (handled.merchant_ref !== undefined) providerEvent.merchant_ref = handled.merchant_ref;
         if (handled.provider_payment_id !== undefined) providerEvent.provider_payment_id = handled.provider_payment_id;
         if (handled.status !== undefined) providerEvent.status = handled.status;
+        if (handled.amount_minor_units !== undefined) providerEvent.amount_minor_units = handled.amount_minor_units;
+        if (handled.currency !== undefined) providerEvent.currency = handled.currency;
         if (handled.provider_metadata !== undefined) providerEvent.provider_metadata = handled.provider_metadata;
       } catch (err) {
         if (isPaymentProviderError(err)) {
@@ -589,7 +594,7 @@ export async function commerceProviderWebhookRoutes(app: FastifyInstance): Promi
               parsed: parsedFallback,
               payloadHash,
               receivedAt,
-              signatureStatus: 'valid',
+              signatureStatus: 'blocked',
               replayStatus: 'stale',
               errorCode: err.normalized.code,
               errorMessage: err.normalized.message,
@@ -778,6 +783,42 @@ export async function commerceProviderWebhookRoutes(app: FastifyInstance): Promi
           };
         }
 
+        if (targetStatus === 'paid') {
+          const expectedAmount = typeof paymentIntent.amount === 'number'
+            ? paymentIntent.amount
+            : Number.parseInt(String(paymentIntent.amount), 10);
+          const amountMismatch = providerEvent.amount_minor_units !== undefined
+            && providerEvent.amount_minor_units !== expectedAmount;
+          const currencyMismatch = providerEvent.currency !== undefined
+            && providerEvent.currency.toUpperCase() !== paymentIntent.currency.toUpperCase();
+          if (amountMismatch || currencyMismatch) {
+            await updateWebhookEventStatus(tx, {
+              id: webhookEventId,
+              processingStatus: 'failed',
+              errorCode: 'settlement_amount_mismatch',
+              errorMessage: 'Provider settled amount or currency does not match payment intent',
+            });
+            const deniedAuditId = await appendWebhookDeniedAudit(tx as unknown as Sql, request, {
+              paymentIntent,
+              webhookEventId,
+              parsed,
+              providerKey,
+              reason: 'settlement_amount_mismatch',
+              fromStatus: paymentIntent.status,
+              toStatus: targetStatus,
+            });
+            return {
+              error: {
+                statusCode: 409,
+                code: 'settlement_amount_mismatch',
+                message: 'Provider settled amount or currency does not match payment intent',
+                retryable: false,
+                auditEventId: deniedAuditId,
+              } satisfies ProviderWebhookRouteError,
+            };
+          }
+        }
+
         try {
           assertPaymentStatusTransition(paymentIntent.status, targetStatus);
         } catch {
@@ -812,12 +853,12 @@ export async function commerceProviderWebhookRoutes(app: FastifyInstance): Promi
              SET status = ${targetStatus},
                  provider_raw_status = ${parsed.status ?? parsed.event_type},
                  provider_metadata = COALESCE(provider_metadata, '{}'::jsonb)
-                   || ${JSON.stringify({
+                   || ${tx.json({
                      last_webhook_event_id: parsed.event_id,
                      last_webhook_event_type: parsed.event_type,
                      webhook_event_row_id: webhookEventId,
                      ...(providerEvent.provider_metadata ?? {}),
-                   })}::jsonb,
+                   } as postgres.JSONValue)},
                  updated_at = NOW()
            WHERE id = ${paymentIntent.id}
              AND tenant_id = ${paymentIntent.tenant_id}
@@ -858,6 +899,7 @@ export async function commerceProviderWebhookRoutes(app: FastifyInstance): Promi
         const eventType =
           targetStatus === 'paid' ? 'payment_intent.paid'
           : targetStatus === 'failed' ? 'payment_intent.failed'
+          : targetStatus === 'cancelled' ? 'payment_intent.cancelled'
           : 'payment_intent.expired';
         const paymentAudit = await appendCommerceAudit(tx as unknown as Sql, {
           tenantId: updated.tenant_id,

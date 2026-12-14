@@ -80,6 +80,11 @@ export async function commerceWellKnownRoutes(app: FastifyInstance): Promise<voi
       if (publicDiscoveryEnabled) {
         assertPublicDiscoveryLiveFlagsDisabled();
         merchantId = resolvePublicDiscoveryMerchantId(requestedMerchantId);
+      } else {
+        const allowlist = commercePublicDiscoveryMerchantAllowlist();
+        if (allowlist.length > 0) {
+          merchantId = resolvePublicDiscoveryMerchantId(requestedMerchantId);
+        }
       }
       const result = await readMerchantPublishingProfile(getSql(), { merchantId });
       if (result.kind === 'not_found') {

@@ -251,11 +251,15 @@ export async function readMerchantPublishingProfile(
            m.default_currency, m.country_code,
            cp.default_capabilities
       FROM commerce_merchants m
+      JOIN commerce_tenants t
+        ON t.id = m.tenant_id
       LEFT JOIN commerce_category_presets cp
         ON cp.preset_key = m.category_preset
      WHERE (${merchantId}::text IS NULL OR m.id = ${merchantId})
        AND (${tenantId}::text IS NULL OR m.tenant_id = ${tenantId})
        AND m.disabled_at IS NULL
+       AND m.agentic_commerce_enabled = TRUE
+       AND t.status = 'active'
      ORDER BY m.created_at ASC
      LIMIT ${merchantId ? 1 : 2}
   `;
