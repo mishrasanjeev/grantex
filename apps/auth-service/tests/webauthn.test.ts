@@ -342,14 +342,13 @@ describe('POST /v1/webauthn/assert/options', () => {
     expect(res.json().message).toContain('principalId is required');
   });
 
-  it('binds the first interactive principal selection before passkey lookup', async () => {
+  it('defers binding auth_requests.principal_id until assertion verification when PAR omitted login_hint', async () => {
     sqlMock.mockResolvedValueOnce([{
       principal_id: '',
       developer_id: 'dev_TEST',
       fido_required: true,
       mode: 'live',
     }]);
-    sqlMock.mockResolvedValueOnce([{ id: 'areq_test' }]);
     sqlMock.mockResolvedValueOnce([]);
 
     const res = await app.inject({
@@ -360,7 +359,29 @@ describe('POST /v1/webauthn/assert/options', () => {
 
     expect(res.statusCode).toBe(400);
     expect(res.json().message).toContain('No FIDO credentials');
-    expect(sqlMock.mock.calls.map((call) => String(call[0])).join('\n')).toContain('SET principal_id =');
+    expect(sqlMock.mock.calls.map((call) => String(call[0])).join('\n')).not.toContain('SET principal_id =');
+  });
+
+  it('rejects invalid action values and enforces action when WEBAUTHN_REQUIRE_ACTION_BINDING=true', async () => {
+    const invalid = await app.inject({
+      method: 'POST',
+      url: '/v1/webauthn/assert/options',
+      payload: { authRequestId: 'areq_test', action: 'invalid' },
+    });
+    expect(invalid.statusCode).toBe(400);
+
+    vi.stubEnv('WEBAUTHN_REQUIRE_ACTION_BINDING', 'true');
+    try {
+      const missing = await app.inject({
+        method: 'POST',
+        url: '/v1/webauthn/assert/options',
+        payload: { authRequestId: 'areq_test' },
+      });
+      expect(missing.statusCode).toBe(400);
+      expect(missing.json().message).toContain('action');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('returns assertion options when FIDO is required and credentials exist', async () => {
@@ -502,6 +523,128 @@ describe('POST /v1/webauthn/assert/verify', () => {
     expect(evidence['authRequestId']).toBe('areq_test');
     expect(evidence['credentialId']).toBe('bW9jay1jcmVk');
     expect(evidence['digest']).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it('binds a deny assertion to fido_verified_action = deny, binds late-bound principal_id, and returns a single-use consentProof', async () => {
+    sqlMock.mockResolvedValueOnce([{
+      challenge: 'mock-auth-challenge',
+      principal_id: 'user_123',
+      developer_id: 'dev_TEST',
+      auth_request_id: 'areq_test',
+      action: 'deny',
+      principal_late_bound: true,
+    }]);
+    sqlMock.mockResolvedValueOnce([{
+      id: 'cred_1',
+      credential_id: 'bW9jay1jcmVk',
+      public_key: 'AQIDBA',
+      counter: 5,
+      transports: ['internal'],
+    }]);
+    sqlMock.mockResolvedValueOnce([{ id: 'cred_1' }]);
+    sqlMock.mockResolvedValueOnce([{ id: 'areq_test' }]);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/webauthn/assert/verify',
+      payload: {
+        challengeId: 'wac_deny',
+        response: { id: 'bW9jay1jcmVk', rawId: 'bW9jay1jcmVk', type: 'public-key', response: { clientDataJSON: '', authenticatorData: '', signature: '' }, clientExtensionResults: {} },
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.verified).toBe(true);
+    expect(body.action).toBe('deny');
+    expect(typeof body.consentProof).toBe('string');
+    expect(body.consentProof.length).toBeGreaterThanOrEqual(32);
+
+    const updateSql = (sqlMock.mock.calls[3]?.[0] as TemplateStringsArray).join(' ');
+    expect(updateSql).toContain('fido_verified = TRUE');
+    expect(updateSql).toContain("principal_id = CASE WHEN principal_id = ''");
+    expect(updateSql).toContain("fido_verified_action = 'deny'");
+    expect(updateSql).toContain('fido_proof_hash =');
+    expect(updateSql).not.toContain('fido_evidence');
+  });
+
+  it('re-evaluates policies for late-bound PAR principals and denies when a principal policy rejects', async () => {
+    sqlMock.mockResolvedValueOnce([{
+      challenge: 'mock-auth-challenge',
+      principal_id: 'blocked_user',
+      developer_id: 'dev_TEST',
+      auth_request_id: 'areq_par',
+      action: 'approve',
+      principal_late_bound: true,
+    }]);
+    sqlMock.mockResolvedValueOnce([{
+      id: 'cred_1',
+      credential_id: 'bW9jay1jcmVk',
+      public_key: 'AQIDBA',
+      counter: 5,
+      transports: ['internal'],
+    }]);
+    sqlMock.mockResolvedValueOnce([{ id: 'cred_1' }]);
+    // Pending auth_request lookup for late-bound policy check
+    sqlMock.mockResolvedValueOnce([{ agent_id: 'ag_1', scopes: ['payments:write'] }]);
+    // Builtin policy backend queries policies for developer_id
+    sqlMock.mockResolvedValueOnce([{
+      id: 'pol_deny',
+      name: 'Deny blocked_user',
+      effect: 'deny',
+      priority: 100,
+      agent_id: null,
+      principal_id: 'blocked_user',
+      scopes: null,
+      time_of_day_start: null,
+      time_of_day_end: null,
+    }]);
+    // Mark auth_request denied
+    sqlMock.mockResolvedValueOnce([]);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/webauthn/assert/verify',
+      payload: {
+        challengeId: 'wac_late',
+        response: { id: 'bW9jay1jcmVk', rawId: 'bW9jay1jcmVk', type: 'public-key', response: { clientDataJSON: '', authenticatorData: '', signature: '' }, clientExtensionResults: {} },
+      },
+    });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe('POLICY_DENIED');
+    const allSql = sqlMock.mock.calls.map(([strings]) => (strings as TemplateStringsArray).join(' ')).join('\n');
+    expect(allSql).not.toContain('fido_verified = TRUE');
+  });
+
+  it('returns 400 instead of 500 when verifyAuthResponse throws on malformed input', async () => {
+    const webauthnMod = await import('../src/lib/webauthn.js');
+    vi.mocked(webauthnMod.verifyAuthResponse).mockRejectedValueOnce(new Error('Unexpected end of JSON input'));
+    sqlMock.mockResolvedValueOnce([{
+      challenge: 'mock-auth-challenge',
+      principal_id: 'user_123',
+      developer_id: 'dev_TEST',
+      auth_request_id: 'areq_test',
+    }]);
+    sqlMock.mockResolvedValueOnce([{
+      id: 'cred_1',
+      credential_id: 'bW9jay1jcmVk',
+      public_key: 'AQIDBA',
+      counter: 5,
+      transports: ['internal'],
+    }]);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/webauthn/assert/verify',
+      payload: {
+        challengeId: 'wac_malformed',
+        response: { id: 'bW9jay1jcmVk', rawId: 'bW9jay1jcmVk', type: 'public-key', response: { clientDataJSON: '!!!', authenticatorData: '!!!', signature: '!!!' }, clientExtensionResults: {} },
+      },
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe('BAD_REQUEST');
   });
 
   it('marks consent verified without exporting assertion data when the rollout flag is off', async () => {

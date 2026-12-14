@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { getSql } from '../db/client.js';
 import { describeScope } from '../lib/scopes.js';
@@ -13,6 +14,12 @@ function consentSsoTokenHash(request: FastifyRequest): string | null {
   const header = request.headers.authorization;
   const token = typeof header === 'string' ? /^Bearer[ \t]+([^\s]+)$/i.exec(header)?.[1] : undefined;
   return token ? hashSsoToken(token) : null;
+}
+
+function consentProofTokenHash(request: FastifyRequest): string | null {
+  const raw = request.headers['x-grantex-consent-proof'];
+  const token = typeof raw === 'string' ? raw.trim() : '';
+  return token.length > 0 ? createHash('sha256').update(token).digest('hex') : null;
 }
 
 /**
@@ -123,9 +130,16 @@ const CONSENT_HTML = `<!DOCTYPE html>
       '<p class="enroll-note"><a href="' + href + '">Continue with SSO</a></p>';
   }
 
-  function consentHeaders() {
+  function consentHeaders(consentProof) {
+    const headers = {};
     const token = sessionStorage.getItem('grantex_principal_sso_token') || sessionStorage.getItem('grantex_api_key');
-    return token && token.startsWith('gx_sso_') ? { Authorization: 'Bearer ' + token } : {};
+    if (token && token.startsWith('gx_sso_')) {
+      headers.Authorization = 'Bearer ' + token;
+    }
+    if (consentProof) {
+      headers['X-Grantex-Consent-Proof'] = consentProof;
+    }
+    return headers;
   }
 
   function showStatus(title, msg) {
@@ -208,12 +222,12 @@ const CONSENT_HTML = `<!DOCTYPE html>
     };
   }
 
-  async function verifyPrincipalPresence() {
+  async function verifyPrincipalPresence(action) {
     if (!window.PublicKeyCredential || !navigator.credentials || !navigator.credentials.get) {
-      throw new Error('This approval requires a passkey, but this browser does not support passkeys.');
+      throw new Error('This decision requires a passkey, but this browser does not support passkeys.');
     }
 
-    const optionsPayload = { authRequestId: reqId };
+    const optionsPayload = { authRequestId: reqId, action: action };
     if (data.principalSelectionRequired) {
       const principalInput = document.getElementById('principal-id');
       const principalId = principalInput ? principalInput.value.trim() : '';
@@ -241,10 +255,15 @@ const CONSENT_HTML = `<!DOCTYPE html>
     if (!verifyRes.ok) {
       throw new Error(await responseMessage(verifyRes, 'Passkey verification failed.'));
     }
+    const verifyBody = await verifyRes.json().catch(() => ({}));
+    return verifyBody.consentProof || null;
   }
 
-  async function approveRequest(allowVerificationRetry) {
-    const res = await fetch('/v1/consent/' + encodeURIComponent(reqId) + '/approve', { method: 'POST', headers: consentHeaders() });
+  async function approveRequest(allowVerificationRetry, consentProof) {
+    const res = await fetch('/v1/consent/' + encodeURIComponent(reqId) + '/approve', {
+      method: 'POST',
+      headers: consentHeaders(consentProof),
+    });
     let forbidden = null;
     if (res.status === 403) {
       forbidden = await res.json().catch(() => ({}));
@@ -255,8 +274,8 @@ const CONSENT_HTML = `<!DOCTYPE html>
     if (res.status === 403) {
       const body = forbidden || {};
       if (allowVerificationRetry && (body.code === 'FIDO_REQUIRED' || body.code === 'PRINCIPAL_VERIFICATION_REQUIRED')) {
-        await verifyPrincipalPresence();
-        return approveRequest(false);
+        const proof = await verifyPrincipalPresence('approve');
+        return approveRequest(false, proof);
       }
       showError(body.message || 'Approval requires additional verification.');
       return;
@@ -280,8 +299,11 @@ const CONSENT_HTML = `<!DOCTYPE html>
     }
   }
 
-  async function denyRequest(allowVerificationRetry) {
-    const res = await fetch('/v1/consent/' + encodeURIComponent(reqId) + '/deny', { method: 'POST', headers: consentHeaders() });
+  async function denyRequest(allowVerificationRetry, consentProof) {
+    const res = await fetch('/v1/consent/' + encodeURIComponent(reqId) + '/deny', {
+      method: 'POST',
+      headers: consentHeaders(consentProof),
+    });
     let forbidden = null;
     if (res.status === 403) {
       forbidden = await res.json().catch(() => ({}));
@@ -290,8 +312,8 @@ const CONSENT_HTML = `<!DOCTYPE html>
     if (res.status === 403) {
       const body = forbidden || {};
       if (allowVerificationRetry && (body.code === 'FIDO_REQUIRED' || body.code === 'PRINCIPAL_VERIFICATION_REQUIRED')) {
-        await verifyPrincipalPresence();
-        return denyRequest(false);
+        const proof = await verifyPrincipalPresence('deny');
+        return denyRequest(false, proof);
       }
       showError(body.message || 'Denial requires additional verification.');
       return;
@@ -412,7 +434,7 @@ const CONSENT_HTML = `<!DOCTYPE html>
     try {
       await denyRequest(true);
     } catch (e) {
-      showError('Network error. Please try again.');
+      showError(e && e.message ? e.message : 'Network error. Please try again.');
     }
   });
 })();
@@ -525,7 +547,8 @@ export async function consentRoutes(app: FastifyInstance): Promise<void> {
   );
 
   // POST /v1/consent/:id/approve — the request is public, but a live
-  // decision succeeds only after a WebAuthn assertion bound to this request.
+  // decision succeeds only after a WebAuthn assertion bound to this request
+  // and matching the 'approve' action plus browser-held consent proof token.
   app.post<{ Params: { id: string } }>(
     '/v1/consent/:id/approve',
     { config: { skipAuth: true } },
@@ -533,19 +556,25 @@ export async function consentRoutes(app: FastifyInstance): Promise<void> {
       const sql = getSql();
       const code = newAuthorizationCode();
       const ssoTokenHash = consentSsoTokenHash(request);
+      const proofHash = consentProofTokenHash(request);
 
       const rows = await sql<{ id: string; code: string; redirect_uri: string | null; state: string | null; protocol: string }[]>`
         UPDATE auth_requests
-        SET status = 'approved', code = ${code}
+        SET status = 'approved', code = ${code}, fido_proof_hash = NULL
         WHERE id = ${request.params.id}
           AND status = 'pending'
           AND expires_at > NOW()
+          AND principal_id <> ''
           AND EXISTS (
             SELECT 1 FROM developers d
             WHERE d.id = auth_requests.developer_id
               AND (
                 (d.mode = 'sandbox' AND COALESCE(d.fido_required, FALSE) = FALSE)
-                OR auth_requests.fido_verified = TRUE
+                OR (
+                  auth_requests.fido_verified = TRUE
+                  AND (auth_requests.fido_verified_action IS NULL OR auth_requests.fido_verified_action = 'approve')
+                  AND (auth_requests.fido_proof_hash IS NULL OR auth_requests.fido_proof_hash = ${proofHash})
+                )
               )
           )
           AND (
@@ -573,7 +602,9 @@ export async function consentRoutes(app: FastifyInstance): Promise<void> {
       const row = rows[0];
       if (!row) {
         const fidoCheck = await sql`
-          SELECT d.fido_required, d.mode, d.sso_enforced, ar.fido_verified, ar.status, ar.expires_at,
+          SELECT d.fido_required, d.mode, d.sso_enforced,
+                 ar.fido_verified, ar.fido_verified_action, ar.fido_proof_hash,
+                 ar.principal_id, ar.status, ar.expires_at,
                  EXISTS (
                    SELECT 1 FROM sso_sessions ss
                    JOIN sso_connections sc ON sc.id = ss.connection_id
@@ -594,7 +625,10 @@ export async function consentRoutes(app: FastifyInstance): Promise<void> {
           if (config.ssoHumanEnforcementEnabled && fc['sso_enforced'] === true && fc['sso_valid'] !== true) {
             return reply.status(403).send({ message: 'A matching, active SSO session is required', code: 'SSO_REQUIRED', requestId: request.id });
           }
-          if ((fc['mode'] === 'live' || fc['fido_required']) && !fc['fido_verified']) {
+          const requiresFido = fc['mode'] === 'live' || Boolean(fc['fido_required']);
+          const actionMismatch = fc['fido_verified_action'] != null && fc['fido_verified_action'] !== 'approve';
+          const proofMismatch = fc['fido_proof_hash'] != null && fc['fido_proof_hash'] !== proofHash;
+          if (requiresFido && (!fc['fido_verified'] || actionMismatch || proofMismatch || fc['principal_id'] === '')) {
             return reply.status(403).send({
               message: 'Principal passkey verification is required before approval',
               code: fc['mode'] === 'live' ? 'PRINCIPAL_VERIFICATION_REQUIRED' : 'FIDO_REQUIRED',
@@ -614,25 +648,32 @@ export async function consentRoutes(app: FastifyInstance): Promise<void> {
   );
 
   // POST /v1/consent/:id/deny — live denial also requires proof of the
-  // Principal so an attacker cannot invalidate a captured consent URL.
+  // Principal bound to the 'deny' action so an attacker cannot invalidate a
+  // captured consent URL or race a Deny assertion into Approve.
   app.post<{ Params: { id: string } }>(
     '/v1/consent/:id/deny',
     { config: { skipAuth: true } },
     async (request, reply) => {
       const sql = getSql();
       const ssoTokenHash = consentSsoTokenHash(request);
+      const proofHash = consentProofTokenHash(request);
 
       const rows = await sql<{ id: string; redirect_uri: string | null; state: string | null; protocol: string }[]>`
         UPDATE auth_requests
-        SET status = 'denied'
+        SET status = 'denied', fido_proof_hash = NULL
         WHERE id = ${request.params.id}
           AND status = 'pending'
+          AND expires_at > NOW()
           AND EXISTS (
             SELECT 1 FROM developers d
             WHERE d.id = auth_requests.developer_id
               AND (
                 (d.mode = 'sandbox' AND COALESCE(d.fido_required, FALSE) = FALSE)
-                OR auth_requests.fido_verified = TRUE
+                OR (
+                  (auth_requests.fido_verified = TRUE OR auth_requests.fido_verified_action = 'deny')
+                  AND (auth_requests.fido_verified_action IS NULL OR auth_requests.fido_verified_action = 'deny')
+                  AND (auth_requests.fido_proof_hash IS NULL OR auth_requests.fido_proof_hash = ${proofHash})
+                )
               )
           )
           AND (
@@ -660,7 +701,9 @@ export async function consentRoutes(app: FastifyInstance): Promise<void> {
       const row = rows[0];
       if (!row) {
         const proofCheck = await sql`
-          SELECT d.fido_required, d.mode, d.sso_enforced, ar.fido_verified, ar.status, ar.expires_at,
+          SELECT d.fido_required, d.mode, d.sso_enforced,
+                 ar.fido_verified, ar.fido_verified_action, ar.fido_proof_hash,
+                 ar.status, ar.expires_at,
                  EXISTS (
                    SELECT 1 FROM sso_sessions ss
                    JOIN sso_connections sc ON sc.id = ss.connection_id
@@ -681,14 +724,17 @@ export async function consentRoutes(app: FastifyInstance): Promise<void> {
           if (config.ssoHumanEnforcementEnabled && pc['sso_enforced'] === true && pc['sso_valid'] !== true) {
             return reply.status(403).send({ message: 'A matching, active SSO session is required', code: 'SSO_REQUIRED', requestId: request.id });
           }
-        }
-        if (pc && pc['status'] === 'pending' && new Date(pc['expires_at'] as string) > new Date()
-            && (pc['mode'] === 'live' || pc['fido_required']) && !pc['fido_verified']) {
-          return reply.status(403).send({
-            message: 'Principal passkey verification is required before denial',
-            code: pc['mode'] === 'live' ? 'PRINCIPAL_VERIFICATION_REQUIRED' : 'FIDO_REQUIRED',
-            requestId: request.id,
-          });
+          const requiresFido = pc['mode'] === 'live' || Boolean(pc['fido_required']);
+          const hasDenyVerification = pc['fido_verified'] === true || pc['fido_verified_action'] === 'deny';
+          const actionMismatch = pc['fido_verified_action'] != null && pc['fido_verified_action'] !== 'deny';
+          const proofMismatch = pc['fido_proof_hash'] != null && pc['fido_proof_hash'] !== proofHash;
+          if (requiresFido && (!hasDenyVerification || actionMismatch || proofMismatch)) {
+            return reply.status(403).send({
+              message: 'Principal passkey verification is required before denial',
+              code: pc['mode'] === 'live' ? 'PRINCIPAL_VERIFICATION_REQUIRED' : 'FIDO_REQUIRED',
+              requestId: request.id,
+            });
+          }
         }
         return reply.status(404).send({ message: 'Auth request not found or already processed', code: 'NOT_FOUND', requestId: request.id });
       }

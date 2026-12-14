@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Security - WebAuthn action binding, consent verification, principal UI, and JWT typ enforcement
+- Bind WebAuthn consent assertions to the requested action (`approve` or `deny`)
+  and a single-use browser-held `consentProof` token (`X-Grantex-Consent-Proof`),
+  never setting `fido_verified = TRUE` on a `deny` assertion, and add migration
+  `143_webauthn_action_binding.sql` plus `WEBAUTHN_REQUIRE_ACTION_BINDING`
+  (default `false`) to optionally require action-bound proof headers on all
+  passkey-gated consents.
+- Defer late-bound `auth_requests.principal_id` writes until cryptographic
+  WebAuthn verification succeeds in `/v1/webauthn/assert/verify`, re-evaluate
+  tenant policies against the verified principal (`403 POLICY_DENIED`), enforce
+  expiration and non-empty `principal_id` on `/consent/:reqId/deny`, scope
+  WebAuthn `userID` to `(developerId, principalId)`, align registration and
+  assertion `userVerification`, return `400` on malformed WebAuthn payloads, and
+  rate-limit public `/v1/webauthn/assert/*` endpoints (`30/min`).
+- Remove `?session=` query-string token acceptance from principal pages, strip
+  `#session=` from the browser URL via `history.replaceState`, and replace
+  inline `onclick` string-interpolated handlers across `/principal` and
+  `/dashboard` with HTML-escaped `data-*` attributes and delegated click
+  listeners.
+- Tag principal session JWTs with `typ: 'grantex-principal-session+jwt'` and
+  `jti`, reject mismatched `typ` headers in `verifyPrincipalSessionToken()`, and
+  enforce allowed grant token `typ` values (`at+jwt`, `JWT`, `application/at+jwt`,
+  or omitted) in `verifyGrantToken()`.
+
 ### Security - SCIM SSO revocation and audit hash-chain integrity
 - Atomically delete active `sso_sessions` on SCIM user deactivation (`PUT`/`PATCH`
   `active: false`) and deletion (`DELETE /scim/v2/Users/:id`), add optional

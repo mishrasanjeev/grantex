@@ -340,12 +340,34 @@ function permissionsPageHtml(): string {
     if (hash.startsWith('#')) {
       var hashParams = new URLSearchParams(hash.slice(1));
       var hashToken = hashParams.get('session');
-      if (hashToken) return hashToken;
+      if (hashToken) {
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState(null, '', window.location.pathname);
+        }
+        return hashToken;
+      }
     }
-    return new URLSearchParams(window.location.search).get('session');
+    return null;
   }
 
   var sessionToken = getSessionToken();
+
+  document.getElementById('main').addEventListener('click', function(event) {
+    var target = event.target;
+    var btn = target && target.closest ? target.closest('button[data-action]') : null;
+    if (!btn) return;
+    var action = btn.getAttribute('data-action');
+    var id = btn.getAttribute('data-id') || '';
+    var value = btn.getAttribute('data-value') || '';
+    if (action === 'revoke-grant') revokeGrant(id);
+    else if (action === 'set-wallet') setWallet(id, value);
+    else if (action === 'set-assignment') setAssignment(id, value);
+    else if (action === 'set-agent-block') setAgentBlock(id, value === 'true');
+    else if (action === 'decide-reload') decideReload(id, value);
+    else if (action === 'fund-reload') fundReload(id);
+    else if (action === 'decide-payment') decidePayment(id, value);
+    else if (action === 'set-policy-status') setPolicyStatus(id, value);
+  });
 
   if (!sessionToken) {
     document.getElementById('loading').style.display = 'none';
@@ -412,29 +434,29 @@ function permissionsPageHtml(): string {
         var action = item.status === 'active' ? 'Block assignment' : 'Unblock assignment';
         var assignmentControl = item.status === 'revoked'
           ? '<span class="badge b-blocked">revoked</span>'
-          : '<button class="btn-control ' + (item.status === 'active' ? 'btn-stop' : '') + '" onclick="setAssignment(' + jsString(item.assignmentId) + ',' + jsString(next) + ')">' + action + '</button>';
+          : '<button type="button" class="btn-control ' + (item.status === 'active' ? 'btn-stop' : '') + '" data-action="set-assignment" data-id="' + esc(item.assignmentId) + '" data-value="' + esc(next) + '">' + esc(action) + '</button>';
         return '<div class="wallet-policy">'
           + '<div class="wallet-policy-row"><span>Agent</span><span class="mono">' + esc(item.agentId) + '</span></div>'
           + '<div class="wallet-policy-row"><span>Transaction cap</span><span class="mono">' + esc(item.perTransactionLimit) + '</span></div>'
           + '<div class="wallet-policy-row"><span>Rolling cap</span><span class="mono">' + esc(item.cumulativeLimit) + ' / ' + esc(item.cumulativePeriodSeconds) + 's</span></div>'
           + '<div class="wallet-actions">'
           + assignmentControl
-          + '<button class="btn-control btn-stop" onclick="setAgentBlock(' + jsString(item.agentId) + ',true)">Stop all agent wallets</button>'
-          + '<button class="btn-control" onclick="setAgentBlock(' + jsString(item.agentId) + ',false)">Allow agent wallets</button>'
+          + '<button type="button" class="btn-control btn-stop" data-action="set-agent-block" data-id="' + esc(item.agentId) + '" data-value="true">Stop all agent wallets</button>'
+          + '<button type="button" class="btn-control" data-action="set-agent-block" data-id="' + esc(item.agentId) + '" data-value="false">Allow agent wallets</button>'
           + '</div></div>';
       }).join('');
       var reloadHtml = reloads.map(function(item) {
         var actions = item.status === 'pending'
-          ? '<button class="btn-control btn-approve" onclick="decideReload(' + jsString(item.reloadRequestId) + ',\'approved\')">Approve</button>'
-            + '<button class="btn-control btn-stop" onclick="decideReload(' + jsString(item.reloadRequestId) + ',\'rejected\')">Reject</button>'
-          : '<button class="btn-control btn-approve" onclick="fundReload(' + jsString(item.reloadRequestId) + ')">Fund approved reload</button>';
+          ? '<button type="button" class="btn-control btn-approve" data-action="decide-reload" data-id="' + esc(item.reloadRequestId) + '" data-value="approved">Approve</button>'
+            + '<button type="button" class="btn-control btn-stop" data-action="decide-reload" data-id="' + esc(item.reloadRequestId) + '" data-value="rejected">Reject</button>'
+          : '<button type="button" class="btn-control btn-approve" data-action="fund-reload" data-id="' + esc(item.reloadRequestId) + '">Fund approved reload</button>';
         return '<div class="reload-row"><strong>Reload ' + esc(item.amount) + '</strong> &middot; ' + esc(item.status)
           + '<div class="wallet-actions">' + actions + '</div></div>';
       }).join('');
       var nextWalletStatus = wallet.status === 'active' ? 'blocked' : 'active';
       var walletControl = wallet.status === 'closed'
         ? '<span class="badge b-blocked">closed</span>'
-        : '<button class="btn-control ' + (wallet.status === 'active' ? 'btn-stop' : '') + '" onclick="setWallet(' + jsString(wallet.walletId) + ',' + jsString(nextWalletStatus) + ')">'
+        : '<button type="button" class="btn-control ' + (wallet.status === 'active' ? 'btn-stop' : '') + '" data-action="set-wallet" data-id="' + esc(wallet.walletId) + '" data-value="' + esc(nextWalletStatus) + '">'
           + (wallet.status === 'active' ? 'Block wallet' : 'Unblock wallet') + '</button>';
       return '<div class="wallet-card"><div class="wallet-head">'
         + '<div><div class="wallet-name">' + esc(wallet.name) + '</div><div class="wallet-unit">' + esc(wallet.asset) + ' on ' + esc(wallet.network) + '</div></div>'
@@ -458,8 +480,8 @@ function permissionsPageHtml(): string {
     el.innerHTML = actionable.map(function(item) {
       var actions = item.status === 'pending'
         ? '<div class="wallet-actions">'
-          + '<button class="btn-control btn-approve" onclick="decidePayment(' + jsString(item.approvalRequestId) + ',\'approved\')">Approve exact payment</button>'
-          + '<button class="btn-control btn-stop" onclick="decidePayment(' + jsString(item.approvalRequestId) + ',\'rejected\')">Reject</button></div>'
+          + '<button type="button" class="btn-control btn-approve" data-action="decide-payment" data-id="' + esc(item.approvalRequestId) + '" data-value="approved">Approve exact payment</button>'
+          + '<button type="button" class="btn-control btn-stop" data-action="decide-payment" data-id="' + esc(item.approvalRequestId) + '" data-value="rejected">Reject</button></div>'
         : '';
       var context = [item.merchantId, item.purpose, item.projectId, item.costCenter]
         .filter(Boolean).map(esc).join(' &middot; ') || 'none supplied';
@@ -487,11 +509,12 @@ function permissionsPageHtml(): string {
     el.innerHTML = policies.map(function(item) {
       var limit = item.maxAmount !== null ? item.maxAmount : 'unbounded amount';
       if (item.maxCount !== null) limit += ' / ' + item.maxCount + ' authorizations';
+      var nextPolicyStatus = item.status === 'active' ? 'disabled' : 'active';
       var statusAction = item.status === 'revoked'
         ? ''
-        : '<div class="wallet-actions"><button class="btn-control ' + (item.status === 'active' ? 'btn-stop' : '')
-          + '" onclick="setPolicyStatus(' + jsString(item.policyId) + ','
-          + jsString(item.status === 'active' ? 'disabled' : 'active') + ')">'
+        : '<div class="wallet-actions"><button type="button" class="btn-control ' + (item.status === 'active' ? 'btn-stop' : '')
+          + '" data-action="set-policy-status" data-id="' + esc(item.policyId) + '" data-value="'
+          + esc(nextPolicyStatus) + '">'
           + (item.status === 'active' ? 'Disable policy' : 'Enable policy') + '</button></div>';
       return '<div class="control-card"><div class="control-title"><span>' + esc(item.name) + '</span>'
         + '<span class="badge b-' + (item.status === 'active' ? 'active' : 'blocked') + '">' + esc(item.status) + '</span></div>'
@@ -516,7 +539,7 @@ function permissionsPageHtml(): string {
       var desc = g.agentDescription ? '<div class="grant-desc">' + esc(g.agentDescription) + '</div>' : '';
       var did = g.agentDid ? '<div class="grant-did">' + esc(g.agentDid) + '</div>' : '';
       var depthBadge = g.delegationDepth > 0
-        ? '<span class="depth-badge">sub-agent depth ' + g.delegationDepth + '</span>'
+        ? '<span class="depth-badge">sub-agent depth ' + esc(g.delegationDepth) + '</span>'
         : '';
       var scopes = (g.scopes || []).map(function(s) {
         return '<span class="scope">' + esc(s) + '</span>';
@@ -535,7 +558,7 @@ function permissionsPageHtml(): string {
         + '<div class="grant-actions">'
         + '<span class="badge b-active">active</span>'
         + depthBadge
-        + '<button class="btn-revoke" onclick="revokeGrant(' + jsString(g.grantId) + ')">Revoke access</button>'
+        + '<button type="button" class="btn-revoke" data-action="revoke-grant" data-id="' + esc(g.grantId) + '">Revoke access</button>'
         + '</div>'
         + '</div>';
     }).join('');
@@ -648,11 +671,7 @@ function permissionsPageHtml(): string {
   }
 
   function esc(str) {
-    return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-  }
-
-  function jsString(str) {
-    return JSON.stringify(String(str || '')).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+    return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
   }
 </script>
 </body>

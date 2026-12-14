@@ -323,6 +323,19 @@ describe('signPrincipalSessionToken / verifyPrincipalSessionToken', () => {
 
     await expect(verifyPrincipalSessionToken(token)).rejects.toThrow();
   });
+
+  it('throws for session token with mismatched typ header', async () => {
+    const { SignJWT } = await import('jose');
+    const { privateKey, kid } = getKeyPair();
+    const confused = await new SignJWT({ dev: 'dev_p', purpose: 'principal_dashboard' })
+      .setProtectedHeader({ alg: 'RS256', kid, typ: 'at+jwt' })
+      .setIssuer('https://grantex.dev')
+      .setSubject('user_p')
+      .setExpirationTime(Math.floor(Date.now() / 1000) + 3600)
+      .sign(privateKey);
+
+    await expect(verifyPrincipalSessionToken(confused)).rejects.toThrow('Invalid token type');
+  });
 });
 
 describe('verifyGrantToken — missing claims', () => {

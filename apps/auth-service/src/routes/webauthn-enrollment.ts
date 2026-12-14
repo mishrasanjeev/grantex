@@ -118,7 +118,7 @@ export async function webauthnEnrollmentRoutes(app: FastifyInstance): Promise<vo
           publicKey: row['public_key'] as string,
           counter: Number(row['counter']),
           transports: (row['transports'] as string[]) ?? [],
-        })), true);
+        })), true, developerId);
       const challengeId = newWebAuthnChallengeId();
       const expiresAt = new Date(Math.min(Date.now() + CHALLENGE_LIFETIME_MS,
         new Date(ticket['expires_at'] as string).getTime()));

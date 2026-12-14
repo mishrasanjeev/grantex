@@ -205,6 +205,11 @@ export const config = {
   fidoRpName: optional('FIDO_RP_NAME', 'Grantex'),
   fidoOrigin: optional('FIDO_ORIGIN', 'https://grantex.dev'),
   get passkeyEnrollmentEnabled() { return process.env['PASSKEY_ENROLLMENT_ENABLED'] === 'true'; },
+  // Require /v1/webauthn/assert/options callers to bind assertions to an
+  // explicit action ('approve' or 'deny') and enforce the single-use consent
+  // proof token. Off by default so legacy custom consent UIs can migrate; the
+  // hosted /consent page always supplies action and proof regardless.
+  get webauthnRequireActionBinding() { return process.env['WEBAUTHN_REQUIRE_ACTION_BINDING'] === 'true'; },
   get ssoHumanEnforcementEnabled() { return process.env['SSO_HUMAN_ENFORCEMENT_ENABLED'] === 'true'; },
   get portableWebAuthnEvidenceEnabled() { return process.env['PORTABLE_WEBAUTHN_EVIDENCE_ENABLED'] === 'true'; },
   get portableWebAuthnEvidenceStatusCheckEnabled() { return process.env['PORTABLE_WEBAUTHN_EVIDENCE_STATUS_CHECK_ENABLED'] === 'true'; },

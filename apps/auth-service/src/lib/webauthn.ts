@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   generateRegistrationOptions,
   verifyRegistrationResponse,
@@ -27,12 +28,20 @@ export async function generateRegOptions(
   rpName: string,
   existingCredentials: StoredCredential[],
   requireUserVerification = false,
+  developerId?: string,
 ): Promise<GeneratedWebAuthnOptions> {
+  // WebAuthn Level 2 §5.4.3 caps user.id at 64 bytes and binds discoverable
+  // credentials to (rpId, user.id). Hashing (developerId, principalId) yields
+  // a fixed 32-byte tenant-scoped handle so tenants sharing rpId never
+  // overwrite each other's resident passkeys.
+  const userID = developerId
+    ? new Uint8Array(createHash('sha256').update(`${developerId}\0${principalId}`).digest())
+    : new TextEncoder().encode(principalId);
   return await generateRegistrationOptions({
     rpName,
     rpID: config.fidoRpId,
     userName: principalId,
-    userID: new TextEncoder().encode(principalId),
+    userID,
     attestationType: 'direct',
     authenticatorSelection: {
       residentKey: 'preferred',
@@ -83,7 +92,7 @@ export async function verifyAuthResponse(
     expectedChallenge,
     expectedOrigin: config.fidoOrigin,
     expectedRPID: config.fidoRpId,
-    requireUserVerification: config.passkeyEnrollmentEnabled,
+    requireUserVerification: Boolean(config.passkeyEnrollmentEnabled),
     credential: {
       id: credential.credentialId,
       publicKey: uint8Key,

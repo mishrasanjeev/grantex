@@ -80,6 +80,20 @@ describe('generateRegOptions', () => {
     expect(new Uint8Array(args.userID)).toEqual(expected);
   });
 
+  it('derives distinct 32-byte tenant-scoped userIDs when developerId is provided', async () => {
+    mockGenerateRegistrationOptions.mockResolvedValueOnce({});
+    mockGenerateRegistrationOptions.mockResolvedValueOnce({});
+
+    await generateRegOptions('alice', 'App A', [], false, 'dev_A');
+    await generateRegOptions('alice', 'App B', [], false, 'dev_B');
+
+    const userA = new Uint8Array(mockGenerateRegistrationOptions.mock.calls[0]![0].userID);
+    const userB = new Uint8Array(mockGenerateRegistrationOptions.mock.calls[1]![0].userID);
+    expect(userA.byteLength).toBe(32);
+    expect(userB.byteLength).toBe(32);
+    expect(Buffer.from(userA).equals(Buffer.from(userB))).toBe(false);
+  });
+
   it('maps existingCredentials to excludeCredentials', async () => {
     mockGenerateRegistrationOptions.mockResolvedValueOnce({});
 
