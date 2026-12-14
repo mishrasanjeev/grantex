@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed - Budget validation, JSONB metadata and Stripe billing webhooks
+- Enforce finite, positive, 4-decimal-scale numeric amounts and 3-letter ISO
+  4217 currency validation in `/v1/budget/allocate` and `/v1/budget/debit`
+  (rejecting `"NaN"`, `"Infinity"`, sub-unit rounding-to-zero amounts, and null
+  bodies), paired with forward-only `CHECK` constraints in migration `140`.
+- Store `budget_transactions.metadata` as native JSONB via `tx.json(...)` with
+  backward-compatible decoding on read, and emit `budget.threshold` events only
+  when a debit crosses the 50% or 80% boundary.
+- Update Stripe webhook handling for `2026-06-24.dahlia` payloads (reading
+  item-level `current_period_end` and `invoice.parent.subscription_details`),
+  require `payment_status` to be `paid` or `no_payment_required` before
+  activating on `checkout.session.completed`, support
+  `checkout.session.async_payment_succeeded`, deduplicate Stripe events in
+  `stripe_webhook_events` with monotonic `last_stripe_event_created` guards in
+  one transaction, prevent duplicate active paid subscriptions (`409
+  ALREADY_SUBSCRIBED`), and reuse existing `stripe_customer_id` on re-checkout.
+- Add `BILLING_ENFORCE_ACTIVE_STATUS` (default `false`) to require
+  `subscriptions.status IN ('active', 'trialing')` across plan quota checks
+  when enabled.
+
 ### Security - Outbound HTTP stability and SSRF hardening
 - Handle null-body HTTP statuses (`204`, `205`, `304`) and reject invalid status
   codes cleanly inside `safeFetch`, preventing unhandled `Response` constructor
@@ -13,8 +33,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Disable keep-alive socket reuse (`agent: false`) in `safeFetch` so pinned DNS
   resolution runs on every request, enforce a 30 s total wall-clock timeout,
   normalize IPv6 literals for 128-bit range checks (blocking NAT64, IPv4-translated,
-  6to4, Teredo, multicast, special-use IPv4, zone IDs and cloud metadata hosts),
-  and fix public IPv6 literal resolution.
+  6to4, Teredo, discard/benchmarking, special-use IPv4, zone IDs and cloud
+  metadata hosts), and fix public IPv6 literal resolution.
 - Route Resend email delivery and Plural provider requests through `safeFetch`
   with explicit timeouts and URL validation, and bound custom-domain DNS TXT
   verification with a 5 s timeout.

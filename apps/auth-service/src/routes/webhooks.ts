@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { getSql, type TxSql } from '../db/client.js';
 import { newWebhookId } from '../lib/ids.js';
-import { isPlanName, PLAN_LIMITS } from '../lib/plans.js';
+import { PLAN_LIMITS, resolveEffectivePlan } from '../lib/plans.js';
 import { config } from '../config.js';
 import { validateOutboundUrl } from '../lib/url-security.js';
 import { EVENT_TYPES } from '../lib/events.js';
@@ -77,11 +77,10 @@ export async function webhooksRoutes(app: FastifyInstance): Promise<void> {
       const tx = _tx as unknown as TxSql;
       await tx`SELECT pg_advisory_xact_lock(hashtextextended(${developerId}, 1))`;
 
-      const subRows = await tx<{ plan: string }[]>`
-        SELECT plan FROM subscriptions WHERE developer_id = ${developerId}
+      const subRows = await tx<{ plan: string; status?: string }[]>`
+        SELECT plan, status FROM subscriptions WHERE developer_id = ${developerId}
       `;
-      const planName = subRows[0]?.plan ?? 'free';
-      const plan = isPlanName(planName) ? planName : 'free';
+      const plan = resolveEffectivePlan(subRows[0]);
       const webhookLimit = PLAN_LIMITS[plan].webhooks;
 
       const countRows = await tx<{ count: string }[]>`

@@ -5,7 +5,7 @@ import { assertIssuanceOpen, issuanceRefusal } from '../lib/revocation/issuance-
 import { config } from '../config.js';
 import { ulid } from 'ulid';
 import { getPolicyBackend } from '../lib/policy-backend.js';
-import { isPlanName, PLAN_LIMITS } from '../lib/plans.js';
+import { PLAN_LIMITS, resolveEffectivePlan } from '../lib/plans.js';
 import { authorizeTotal, authorizeDuration } from '../lib/metrics.js';
 import { incrementUsage } from '../lib/usage.js';
 import { parseExpiresIn } from '../lib/crypto.js';
@@ -230,11 +230,10 @@ export async function authorizeRoutes(app: FastifyInstance): Promise<void> {
     }
 
     // Enforce plan grant limit
-    const subRows = await sql<{ plan: string }[]>`
-      SELECT plan FROM subscriptions WHERE developer_id = ${developerId}
+    const subRows = await sql<{ plan: string; status?: string }[]>`
+      SELECT plan, status FROM subscriptions WHERE developer_id = ${developerId}
     `;
-    const planName = subRows[0]?.plan ?? 'free';
-    const plan = isPlanName(planName) ? planName : 'free';
+    const plan = resolveEffectivePlan(subRows[0]);
     const grantLimit = PLAN_LIMITS[plan].grants;
 
     const countRows = await sql<{ count: string }[]>`

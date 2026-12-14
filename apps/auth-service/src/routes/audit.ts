@@ -5,7 +5,7 @@ import { toAuditEntryResponse } from '../lib/audit-entry.js';
 import { reservedAuditError } from '../lib/audit-reserved.js';
 import { newAuditEntryId } from '../lib/ids.js';
 import { computeAuditHash } from '../lib/hash.js';
-import { isPlanName, PLAN_LIMITS } from '../lib/plans.js';
+import { PLAN_LIMITS, resolveEffectivePlan } from '../lib/plans.js';
 import { signAuditCheckpoint } from '../lib/crypto.js';
 import { ulid } from 'ulid';
 
@@ -55,11 +55,10 @@ export async function auditRoutes(app: FastifyInstance): Promise<void> {
     const developerId = request.developer.id;
 
     // Enforce plan audit entry limit
-    const subRows = await sql<{ plan: string }[]>`
-      SELECT plan FROM subscriptions WHERE developer_id = ${developerId}
+    const subRows = await sql<{ plan: string; status?: string }[]>`
+      SELECT plan, status FROM subscriptions WHERE developer_id = ${developerId}
     `;
-    const planName = subRows[0]?.plan ?? 'free';
-    const plan = isPlanName(planName) ? planName : 'free';
+    const plan = resolveEffectivePlan(subRows[0]);
     const auditLimit = PLAN_LIMITS[plan].auditEntries;
 
     let limitExceeded = false;

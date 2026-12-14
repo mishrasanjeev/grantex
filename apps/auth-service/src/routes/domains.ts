@@ -4,6 +4,7 @@ import { domainToASCII } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { getSql } from '../db/client.js';
 import { verifyDomainDns } from '../lib/domains.js';
+import { resolveEffectivePlan } from '../lib/plans.js';
 
 export async function domainsRoutes(app: FastifyInstance): Promise<void> {
   // POST /v1/domains — register a custom domain
@@ -26,10 +27,10 @@ export async function domainsRoutes(app: FastifyInstance): Promise<void> {
 
     // Only enterprise plan can use custom domains
     const sql = getSql();
-    const subRows = await sql<{ plan: string }[]>`
-      SELECT plan FROM subscriptions WHERE developer_id = ${developerId}
+    const subRows = await sql<{ plan: string; status?: string }[]>`
+      SELECT plan, status FROM subscriptions WHERE developer_id = ${developerId}
     `;
-    const planName = subRows[0]?.plan ?? 'free';
+    const planName = resolveEffectivePlan(subRows[0]);
     if (planName !== 'enterprise') {
       return reply.status(402).send({
         message: 'Custom domains require Enterprise plan',
