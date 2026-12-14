@@ -271,6 +271,12 @@ export const config = {
    * `out_of_stock` rejection (default false for rollout compatibility).
    */
   get commerceEnforceInventoryAndStaleness() { return process.env['COMMERCE_ENFORCE_INVENTORY_AND_STALENESS'] === 'true'; },
+  /**
+   * When enabled, ACP delegate-payment allowances cap `allowance.max_amount`
+   * to the caller's requested `amount` when smaller than the passport cap
+   * (default false; cumulative per-passport cap enforcement always applies).
+   */
+  get acpAllowanceBindRequestedAmount() { return process.env['ACP_ALLOWANCE_BIND_REQUESTED_AMOUNT'] === 'true'; },
   get agentConsentRetentionGuardEnabled() { return process.env['AGENT_CONSENT_RETENTION_GUARD_ENABLED'] === 'true'; },
   /**
    * Read `delivery: 'reference'` on POST /v1/vault/credentials/exchange and hand out a

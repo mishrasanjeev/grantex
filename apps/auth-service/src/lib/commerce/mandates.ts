@@ -99,7 +99,8 @@ export type OacpMandateIssueRefusalCode =
   | 'checkout_invalid'
   | 'card_data_refused'
   | 'payment_rail_unsupported'
-  | 'token_binding_invalid';
+  | 'token_binding_invalid'
+  | 'payment_mandate_already_issued';
 
 /** A refused issuance: HTTP status, code, and the refusal record id once written. */
 export class OacpMandateRefusal extends Error {
@@ -385,6 +386,11 @@ interface PasskeyProof {
   ref: OacpCartWebAuthnRef;
 }
 
+function isCanonicalBase64Url(value: string): boolean {
+  if (!/^[A-Za-z0-9_-]{1,16384}$/.test(value)) return false;
+  return Buffer.from(value, 'base64url').toString('base64url') === value;
+}
+
 /**
  * G45: verify a WebAuthn assertion whose challenge must be `checkoutHash`,
  * made by a passkey the buyer (passport subject) registered with a developer
@@ -405,7 +411,7 @@ async function verifyCartPasskey(
   const response = isRecord(a) && isRecord(a['response']) ? a['response'] : null;
   const strings = response ? ['clientDataJSON', 'authenticatorData', 'signature'].map((k) => response[k]) : [];
   if (!isRecord(a) || a['type'] !== 'public-key' || typeof a['id'] !== 'string' || !/^[A-Za-z0-9_-]{16,1024}$/.test(a['id'])
-    || !response || !strings.every((v) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,16384}$/.test(v))) {
+    || !response || !strings.every((v): v is string => typeof v === 'string' && isCanonicalBase64Url(v))) {
     refuse('passkey_evidence_invalid', 'webauthn_assertion must be a WebAuthn AuthenticationResponseJSON');
   }
   const [clientDataJSON, authenticatorData, signature] = strings as [string, string, string];
@@ -421,7 +427,15 @@ async function verifyCartPasskey(
   `;
   const credential = credentials[0];
   if (!credential) refuse('passkey_evidence_invalid', 'The assertion is not from a passkey the buyer registered', 403);
-  const assertionHash = createHash('sha256').update(`${credential.credential_id}.${signature}`).digest('hex');
+  // Hash the canonical signed assertion inputs (credential_id, authenticatorData,
+  // clientDataJSON) rather than the ECDSA signature bytes, so synced passkeys
+  // (signCount = 0) cannot be replayed via low-S / high-S signature malleability
+  // or trailing base64url bits.
+  const authData = Buffer.from(authenticatorData, 'base64url');
+  const clientData = Buffer.from(clientDataJSON, 'base64url');
+  const assertionHash = createHash('sha256')
+    .update(`${credential.credential_id}.${sha256b64url(authData)}.${sha256b64url(clientData)}`)
+    .digest('hex');
   const used = await sql`SELECT 1 FROM oacp_mandates WHERE webauthn_assertion_hash = ${assertionHash} LIMIT 1`;
   if (used[0]) refuse('passkey_evidence_replayed', 'This WebAuthn assertion already backs a mandate', 403);
   const previousCounter = Number(credential.counter);
@@ -445,7 +459,6 @@ async function verifyCartPasskey(
   if (!await verifyPortableWebAuthnEvidence(evidence, { rpId: config.fidoRpId, origin: config.fidoOrigin })) {
     refuse('passkey_evidence_invalid', 'The WebAuthn assertion does not verify over this cart\'s checkout_hash', 403);
   }
-  const authData = Buffer.from(authenticatorData, 'base64url');
   const newCounter = authData.length >= 37 ? authData.readUInt32BE(33) : 0;
   return {
     evidence,
@@ -488,6 +501,62 @@ async function signAndPersist(sql: Sql, p: Persist): Promise<OacpMandateIssued> 
   const iat = Math.floor(Date.now() / 1000);
   return await sql.begin(async (handle) => {
     const tx = handle as unknown as TxSql;
+    if (p.parentJti !== null) {
+      // Lock the parent mandate inside the issuing transaction so a concurrent
+      // revoke/suspend cannot finish while a child mandate commits (H-08), and
+      // serialize cumulative cap / single-payment enforcement under the parent (C-17).
+      const parentRows = await tx<Array<{
+        jti: string;
+        status: string;
+        suspended_at: Date | string | null;
+        expires_at: Date | string | null;
+        amount: string | number | null;
+      }>>`
+        SELECT jti, status, suspended_at, expires_at, amount
+          FROM oacp_mandates
+         WHERE jti = ${p.parentJti} AND tenant_id = ${p.passport.tenantId}
+         FOR UPDATE
+      `;
+      const parentRow = parentRows[0];
+      if (!parentRow || parentRow.status !== 'issued') {
+        refuse('parent_mandate_revoked', 'The parent mandate is not live at this issuer', 403);
+      }
+      if (parentRow.suspended_at !== null && parentRow.suspended_at !== undefined) {
+        refuse('parent_mandate_suspended', 'The parent mandate is suspended', 403);
+      }
+      if (parentRow.expires_at !== null && parentRow.expires_at !== undefined
+        && new Date(parentRow.expires_at).getTime() <= Date.now()) {
+        refuse('parent_mandate_expired', 'The parent mandate has expired');
+      }
+      if (p.type === 'cart' && p.amount !== null && parentRow.amount !== null) {
+        const spentRows = await tx<Array<{ spent: string | number }>>`
+          SELECT COALESCE(SUM(amount), 0) AS spent
+            FROM oacp_mandates
+           WHERE tenant_id = ${p.passport.tenantId}
+             AND parent_jti = ${p.parentJti}
+             AND mandate_type = 'cart'
+             AND status = 'issued'
+             AND expires_at > NOW()
+        `;
+        const alreadyCommitted = BigInt(String(spentRows[0]?.spent ?? 0));
+        if (alreadyCommitted + BigInt(p.amount) > BigInt(String(parentRow.amount))) {
+          refuse('intent_cap_exceeded', 'cumulative cart mandates exceed the intent mandate cap');
+        }
+      }
+      if (p.type === 'payment') {
+        const existingPayments = await tx`
+          SELECT 1 FROM oacp_mandates
+           WHERE tenant_id = ${p.passport.tenantId}
+             AND parent_jti = ${p.parentJti}
+             AND mandate_type = 'payment'
+             AND status = 'issued'
+           LIMIT 1
+        `;
+        if (existingPayments[0]) {
+          refuse('payment_mandate_already_issued', 'This cart mandate already backs an active payment mandate', 403);
+        }
+      }
+    }
     const status = await allocateOacpStatusEntry(tx, jti);
     const claims = p.claims(common(p.passport, p.presence, p.amr, jti, iat, p.exp, status));
     const mandate = signOacpMandate(p.type, claims, signer);
@@ -522,8 +591,15 @@ async function signAndPersist(sql: Sql, p: Persist): Promise<OacpMandateIssued> 
         )
       `;
     } catch (err) {
-      if ((err as { code?: string }).code === '23505' && String((err as { constraint_name?: string }).constraint_name ?? '').includes('webauthn_assertion_hash')) {
-        refuse('passkey_evidence_replayed', 'This WebAuthn assertion already backs a mandate', 403);
+      const pgErr = err as { code?: string; constraint_name?: string };
+      if (pgErr.code === '23505') {
+        const constraint = String(pgErr.constraint_name ?? '');
+        if (constraint.includes('webauthn_assertion_hash')) {
+          refuse('passkey_evidence_replayed', 'This WebAuthn assertion already backs a mandate', 403);
+        }
+        if (constraint.includes('uq_oacp_mandates_active_payment_per_cart')) {
+          refuse('payment_mandate_already_issued', 'This cart mandate already backs an active payment mandate', 403);
+        }
       }
       throw err;
     }

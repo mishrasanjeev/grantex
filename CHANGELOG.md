@@ -6,6 +6,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Security - OACP mandates, ACP allowances, arbiter isolation, UCP suspension, and prepaid wallets
+- Add migration `145_oacp_mandate_arbiter_integrity.sql` switching
+  `commerce_arbiter_decisions` primary key to `(tenant_id, decision_id)`,
+  adding partial unique index `uq_oacp_mandates_active_payment_per_cart`, and
+  creating `commerce_acp_allowances` to track cumulative issued ACP allowance
+  spend per passport.
+- Enforce canonical base64url encoding and non-malleable
+  `sha256(credential_id, sha256(authData), sha256(clientDataJSON))` replay
+  hashing on buyer WebAuthn assertions, lock and re-verify parent mandate
+  status (`FOR UPDATE`) inside `signAndPersist`, enforce cumulative Cart sum
+  against the Intent cap, and permit only one active PaymentMandate per
+  CartMandate (`lib/commerce/mandates.ts`).
+- Track cumulative ACP delegate-payment allowances in
+  `commerce_acp_allowances` under row lock so a single passport cannot bypass
+  its spend cap across repeated calls, and add
+  `ACP_ALLOWANCE_BIND_REQUESTED_AMOUNT` (default `false`) to optionally bind
+  `allowance.max_amount` to a smaller requested amount.
+- Exclude suspended OACP artifacts (`suspended_at IS NULL`) from UCP profile
+  rendering and settlement evidence binding, include
+  `public_discovery_state.expires_at` in profile `valid_until`, scope arbiter
+  decision reads and upserts to `(tenant_id, decision_id)`, and normalize
+  service-tenant UUIDs case-insensitively with best-effort Redis cache
+  invalidation.
+- Canonicalize mixed-case EVM addresses across all `eip155:*` networks in
+  prepaid wallet spend policies and SQL lookups, isolate principal-owned spend
+  policy usage queries by `principal_id`, expire stale approvals before insert
+  and throw post-commit in `decideWalletPaymentApproval`, and enforce a
+  consistent `prepaid_wallets` → `agent_wallet_assignments` lock ordering with
+  post-release balance refresh.
+
 ### Security - Commerce idempotency, cart concurrency, webhook deduplication, and temporal bounds
 - Add migration `144_commerce_integrity_indexes.sql` introducing partial unique
   indexes for active cart payment intents (`uq_commerce_payment_intents_active_cart`)

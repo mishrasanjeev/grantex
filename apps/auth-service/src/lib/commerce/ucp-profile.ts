@@ -75,6 +75,7 @@ export interface UcpBackingArtifact {
   family: string;
   status: string;
   expires_at: string | null;
+  suspended_at?: string | null;
   payload?: Record<string, unknown>;
 }
 
@@ -193,11 +194,11 @@ function assertRestEndpoint(endpoint: string): void {
   }
 }
 
-/** The usable artifact per family: issued, unexpired, latest expiry wins. */
+/** The usable artifact per family: issued, unsuspended, unexpired, latest expiry wins. */
 function liveArtifactsByFamily(artifacts: readonly UcpBackingArtifact[], nowMs: number): Map<string, UcpBackingArtifact> {
   const byFamily = new Map<string, UcpBackingArtifact>();
   for (const artifact of artifacts) {
-    if (artifact.status !== 'issued' || artifact.expires_at === null) continue;
+    if (artifact.status !== 'issued' || artifact.expires_at === null || (artifact.suspended_at !== null && artifact.suspended_at !== undefined)) continue;
     const expires = Date.parse(artifact.expires_at);
     if (!Number.isFinite(expires) || expires <= nowMs) continue;
     const current = byFamily.get(artifact.family);
@@ -302,13 +303,18 @@ export function renderUcpBusinessProfile(input: UcpProfileRenderInput): UcpProfi
     .sort((a, b) => a.family.localeCompare(b.family))
     .map((artifact) => ({ artifact_id: artifact.artifact_id, family: artifact.family, expires_at: artifact.expires_at }));
   const expiries = sources.map((source) => Date.parse(source.expires_at as string));
-  const discovery = live.get('public_discovery_state')?.payload;
+  const discoveryArtifact = live.get('public_discovery_state');
+  const discovery = discoveryArtifact?.payload;
   const servingHost = discovery?.['serving_host'];
   const attestationRef = discovery?.['namespace_attestation_ref'];
   const discoveryEnabled = discovery?.['public_discovery_state'] === 'enabled'
     && discovery['public_discovery_publication_allowed'] === true
     && typeof servingHost === 'string' && servingHost.length > 0
     && typeof attestationRef === 'string' && attestationRef.length > 0;
+  if (discoveryEnabled && discoveryArtifact?.expires_at) {
+    const discoveryExpiry = Date.parse(discoveryArtifact.expires_at);
+    if (Number.isFinite(discoveryExpiry)) expiries.push(discoveryExpiry);
+  }
   const hostMatches = input.rest_endpoint === undefined || new URL(input.rest_endpoint).hostname === servingHost;
   const synthetic = [...live.values()].some((artifact) => artifact.payload?.['synthetic_data'] === true);
 
