@@ -32,7 +32,9 @@ import {
 import { verifyCommercePassport, type VerifyPassportError } from '../lib/commerce/passport.js';
 import { appendCommerceAudit } from '../lib/commerce/audit.js';
 import { CommerceHttpError } from '../lib/commerce/errors.js';
-import { getSql } from '../db/client.js';
+import { ulid } from 'ulid';
+import { config } from '../config.js';
+import { getSql, type TxSql } from '../db/client.js';
 import { getRedis } from '../redis/client.js';
 import { unverifiedMerchantClaim } from '../lib/commerce/oacp-service-tenants.js';
 import { requireCallerForTenant, requireKind, serviceTenantVerdict } from './commerce-oacp-runtime.js';
@@ -107,9 +109,13 @@ export async function commerceOacpAcpRoutes(app: FastifyInstance) {
       expectedTenantId: body.tenant_id,
       ...(typeof body.merchant_id === 'string' ? { expectedMerchantId: body.merchant_id } : {}),
     });
-    const audit = (eventType: 'acp.delegate_payment_allowance.issued' | 'acp.delegate_payment_allowance.refused',
-      metadata: Record<string, unknown>, passport?: { jti: string; merchantId: string; agentId: string; subject: string; policyVersion: string | null }) =>
-      appendCommerceAudit(sql, {
+    const audit = (
+      db: ReturnType<typeof getSql>,
+      eventType: 'acp.delegate_payment_allowance.issued' | 'acp.delegate_payment_allowance.refused',
+      metadata: Record<string, unknown>,
+      passport?: { jti: string; merchantId: string; agentId: string; subject: string; policyVersion: string | null },
+    ) =>
+      appendCommerceAudit(db, {
         tenantId: body.tenant_id as string,
         merchantId: passport?.merchantId ?? null,
         agentId: passport?.agentId ?? null,
@@ -123,29 +129,91 @@ export async function commerceOacpAcpRoutes(app: FastifyInstance) {
         metadata,
       });
     if (!verified.ok) {
-      await audit('acp.delegate_payment_allowance.refused', { refusal: `passport_${verified.error.kind}` }).catch(() => undefined);
+      await audit(sql, 'acp.delegate_payment_allowance.refused', { refusal: `passport_${verified.error.kind}` }).catch(() => undefined);
       throw passportFailure(verified.error);
     }
-    let envelope;
+
+    const passport = verified.passport;
+    const checkoutSessionId = body.checkout_session_id;
+    let envelope: ReturnType<typeof deriveAcpDelegatePaymentEnvelope>;
+    let recorded: { id: string };
     try {
-      envelope = deriveAcpDelegatePaymentEnvelope(verified.passport, {
-        checkout_session_id: body.checkout_session_id,
-        amount: body.amount as number | undefined,
-        currency: body.currency as string | undefined,
+      const outcome = await sql.begin(async (_tx) => {
+        const tx = _tx as unknown as TxSql;
+        await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`acp-allowance:${passport.tenantId}:${passport.jti}`}, 29))`;
+        const existingRows = await tx<Array<{
+          checkout_session_id: string;
+          amount_minor_units: string | number;
+          currency: string;
+        }>>`
+          SELECT checkout_session_id, amount_minor_units, currency
+            FROM commerce_acp_allowances
+           WHERE tenant_id = ${passport.tenantId}
+             AND passport_jti = ${passport.jti}
+        `;
+        const existingForSession = existingRows.find((r) => r.checkout_session_id === checkoutSessionId);
+        const allocatedOther = existingRows
+          .filter((r) => r.checkout_session_id !== checkoutSessionId)
+          .reduce((sum, r) => sum + Number(r.amount_minor_units), 0);
+        const passportCap = passport.maxAmount ?? 0;
+        const remainingCap = Math.max(0, passportCap - allocatedOther);
+
+        const derived = deriveAcpDelegatePaymentEnvelope(passport, {
+          checkout_session_id: checkoutSessionId,
+          amount: body.amount as number | undefined,
+          currency: body.currency as string | undefined,
+          remainingCap,
+          bindRequestedAmount: config.acpAllowanceBindRequestedAmount,
+        });
+
+        if (existingForSession) {
+          const existingAmount = Number(existingForSession.amount_minor_units);
+          if (existingForSession.currency.toLowerCase() !== derived.allowance.currency.toLowerCase()
+            || (typeof body.amount === 'number' && body.amount > existingAmount)) {
+            throw new CommerceHttpError(409, 'allowance_conflict',
+              'An allowance was already issued for this checkout session with different terms',
+              { retryable: false });
+          }
+          derived.allowance.max_amount = existingAmount;
+        } else {
+          if (allocatedOther > 0 && remainingCap <= 0 && derived.allowance.max_amount >= 0) {
+            throw new AcpAllowanceError('allowance_exceeds_passport_cap', 422,
+              'This checkout passport has already exhausted its allowance cap across prior checkout sessions');
+          }
+          if (allocatedOther + derived.allowance.max_amount > passportCap) {
+            throw new AcpAllowanceError('allowance_exceeds_passport_cap', 422,
+              'Cumulative allowances exceed the passport amount cap');
+          }
+          const allowanceId = `cacpa_${ulid()}`;
+          await tx`
+            INSERT INTO commerce_acp_allowances (
+              id, tenant_id, merchant_id, passport_jti, checkout_session_id,
+              amount_minor_units, currency, expires_at
+            ) VALUES (
+              ${allowanceId}, ${passport.tenantId}, ${passport.merchantId}, ${passport.jti},
+              ${checkoutSessionId}, ${derived.allowance.max_amount}, ${derived.allowance.currency},
+              ${derived.allowance.expires_at}::timestamptz
+            )
+          `;
+        }
+
+        // The allowance is recorded before it is returned: no record, no allowance.
+        const auditRow = await audit(tx as unknown as ReturnType<typeof getSql>, 'acp.delegate_payment_allowance.issued', {
+          allowance: derived.allowance,
+          risk_signal_count: derived.risk_signals.length,
+          checks: derived.authority.checks,
+        }, passport);
+        return { envelope: derived, recorded: auditRow };
       });
+      envelope = outcome.envelope;
+      recorded = outcome.recorded;
     } catch (err) {
       if (err instanceof AcpAllowanceError) {
-        await audit('acp.delegate_payment_allowance.refused', { refusal: err.code }, verified.passport).catch(() => undefined);
+        await audit(sql, 'acp.delegate_payment_allowance.refused', { refusal: err.code }, passport).catch(() => undefined);
         throw new CommerceHttpError(err.status, err.code, err.message, { retryable: false });
       }
       throw err;
     }
-    // The allowance is recorded before it is returned: no record, no allowance.
-    const recorded = await audit('acp.delegate_payment_allowance.issued', {
-      allowance: envelope.allowance,
-      risk_signal_count: envelope.risk_signals.length,
-      checks: envelope.authority.checks,
-    }, verified.passport);
     reply.header('cache-control', 'no-store');
     return reply.status(200).send({ ...envelope, audit_event_id: recorded.id });
   });

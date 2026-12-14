@@ -441,7 +441,7 @@ export async function listLiveOacpArtifactsForScope(
   const rows = await sql.unsafe(
     `SELECT ${COLUMNS} FROM oacp_artifacts
       WHERE tenant_id = $1 AND merchant_id = $2 AND seller_agent_id = $3
-        AND status = 'issued' AND expires_at > $4::text::timestamptz
+        AND status = 'issued' AND suspended_at IS NULL AND expires_at > $4::text::timestamptz
       ORDER BY created_at DESC, artifact_id DESC
       LIMIT 200`,
     [scope.tenant_id, scope.merchant_id, scope.seller_agent_id, nowIso],

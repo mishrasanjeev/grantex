@@ -17,6 +17,7 @@
 import type postgres from 'postgres';
 import { ulid } from 'ulid';
 import type { TxSql } from '../../db/client.js';
+import { getRedis } from '../../redis/client.js';
 
 type Sql = ReturnType<typeof postgres>;
 
@@ -32,6 +33,7 @@ const MAX_MERCHANTS = 1000;
 
 /** How long an enrolment lookup is reused in process. */
 export const SERVICE_TENANT_ACCESS_TTL_MS = 15_000;
+const REDIS_INVALIDATION_PREFIX = 'oacp:service_tenant:inv:';
 
 export interface OacpServiceTenantEnrolment {
   tenant_id: string;
@@ -61,13 +63,18 @@ export type ServiceTenantDecision =
   | 'tenant_revoked'
   | 'merchant_not_enrolled';
 
+function normalizeTenantKey(value: string): string {
+  return TENANT_UUID_RE.test(value) ? value.toLowerCase() : value;
+}
+
 /** The bootstrap allowlist, read on every call so a changed environment takes effect at once. */
 export function envServiceTenants(): Set<string> {
   return new Set(
     (process.env['COMMERCE_C6Z_AUTHORITY_SERVICE_TENANTS'] ?? '')
       .split(',')
       .map((item) => item.trim())
-      .filter(Boolean),
+      .filter(Boolean)
+      .map(normalizeTenantKey),
   );
 }
 
@@ -75,12 +82,34 @@ export function isTenantUuid(value: unknown): value is string {
   return typeof value === 'string' && TENANT_UUID_RE.test(value);
 }
 
-const cache = new Map<string, { enrolment: OacpServiceTenantEnrolment | null; expires: number }>();
+const cache = new Map<string, { enrolment: OacpServiceTenantEnrolment | null; fetchedAt: number; expires: number }>();
 
 /** Drop one tenant's cached enrolment, or all of them. */
 export function invalidateServiceTenantAccess(tenantId?: string): void {
   if (tenantId === undefined) cache.clear();
   else cache.delete(tenantId.toLowerCase());
+}
+
+async function publishServiceTenantInvalidation(tenantId: string): Promise<void> {
+  const key = `${REDIS_INVALIDATION_PREFIX}${tenantId.toLowerCase()}`;
+  try {
+    const redis = getRedis();
+    await redis.set(key, String(Date.now()), 'EX', Math.ceil(SERVICE_TENANT_ACCESS_TTL_MS / 1000) + 5);
+  } catch {
+    // Best-effort cross-replica invalidation; local process cache is already cleared.
+  }
+}
+
+async function remoteInvalidationTimestamp(tenantKey: string): Promise<number | null> {
+  try {
+    const redis = getRedis();
+    const raw = await redis.get(`${REDIS_INVALIDATION_PREFIX}${tenantKey}`);
+    if (typeof raw !== 'string') return null;
+    const ts = Number(raw);
+    return Number.isFinite(ts) ? ts : null;
+  } catch {
+    return null;
+  }
 }
 
 interface EnrolmentRow {
@@ -129,21 +158,23 @@ export async function getServiceTenantEnrolment(sql: Sql | TxSql, tenantId: stri
  */
 export async function serviceTenantAccess(sql: Sql, tenantId: string | null | undefined): Promise<ServiceTenantAccess> {
   const id = typeof tenantId === 'string' ? tenantId : '';
-  if (id.length > 0 && envServiceTenants().has(id)) {
-    return { tenant_id: id, env_listed: true, enrolment: null, allowed: true };
+  const normalizedId = normalizeTenantKey(id);
+  if (id.length > 0 && envServiceTenants().has(normalizedId)) {
+    return { tenant_id: normalizedId, env_listed: true, enrolment: null, allowed: true };
   }
   if (!isTenantUuid(id)) return { tenant_id: id, env_listed: false, enrolment: null, allowed: false };
   const key = id.toLowerCase();
   const now = Date.now();
   const hit = cache.get(key);
   let enrolment: OacpServiceTenantEnrolment | null;
-  if (hit && hit.expires > now) {
+  const invalidatedAt = hit && hit.expires > now ? await remoteInvalidationTimestamp(key) : null;
+  if (hit && hit.expires > now && (invalidatedAt === null || invalidatedAt < hit.fetchedAt)) {
     enrolment = hit.enrolment;
   } else {
     enrolment = await getServiceTenantEnrolment(sql, key);
-    cache.set(key, { enrolment, expires: now + SERVICE_TENANT_ACCESS_TTL_MS });
+    cache.set(key, { enrolment, fetchedAt: now, expires: now + SERVICE_TENANT_ACCESS_TTL_MS });
   }
-  return { tenant_id: id, env_listed: false, enrolment, allowed: enrolment?.status === 'active' };
+  return { tenant_id: key, env_listed: false, enrolment, allowed: enrolment?.status === 'active' };
 }
 
 /**
@@ -344,6 +375,7 @@ export async function enrolServiceTenant(
     return { refused: false as const, enrolment, changed: true, audit_event_id };
   });
   invalidateServiceTenantAccess(input.tenant_id);
+  await publishServiceTenantInvalidation(input.tenant_id);
   if (outcome.refused) {
     throw new ServiceTenantEnrolmentError(403, 'service_tenant_revoked',
       'This tenant\'s OACP service enrolment is revoked; only the platform admin can re-enrol it');
@@ -358,17 +390,18 @@ export async function revokeServiceTenant(
   reason: string | null,
   actor: { id: string; requestId: string | null },
 ): Promise<{ enrolment: OacpServiceTenantEnrolment; already_revoked: boolean; audit_event_id: string }> {
+  const normalizedTenantId = tenantId.toLowerCase();
   const outcome = await sql.begin(async (handle) => {
     const tx = handle as unknown as TxSql;
     const rows = await tx.unsafe(
       `SELECT ${COLUMNS} FROM oacp_service_tenant_enrolments WHERE tenant_id = $1 FOR UPDATE`,
-      [tenantId],
+      [normalizedTenantId],
     );
     const existing = (rows as unknown as EnrolmentRow[])[0];
     if (!existing) return null;
     const current = toEnrolment(existing);
     if (current.status === 'revoked') {
-      const audit_event_id = await appendServiceTenantEvent(tx, { tenant_id: tenantId, event_type: 'oacp.service_tenant.revoked',
+      const audit_event_id = await appendServiceTenantEvent(tx, { tenant_id: normalizedTenantId, event_type: 'oacp.service_tenant.revoked',
         actor: actor.id, request_id: actor.requestId, metadata: { already_revoked: true, reason_code: reason } });
       return { enrolment: current, already_revoked: true, audit_event_id };
     }
@@ -377,15 +410,16 @@ export async function revokeServiceTenant(
           SET status = 'revoked', revoked_at = NOW(), revoked_reason = $2, updated_at = NOW()
         WHERE tenant_id = $1
         RETURNING ${COLUMNS}`,
-      [tenantId, reason ?? 'revoked_by_platform_admin'],
+      [normalizedTenantId, reason ?? 'revoked_by_platform_admin'],
     );
     const enrolment = toEnrolment((updated as unknown as EnrolmentRow[])[0]!);
-    const audit_event_id = await appendServiceTenantEvent(tx, { tenant_id: tenantId, event_type: 'oacp.service_tenant.revoked',
+    const audit_event_id = await appendServiceTenantEvent(tx, { tenant_id: normalizedTenantId, event_type: 'oacp.service_tenant.revoked',
       actor: actor.id, request_id: actor.requestId,
       metadata: { already_revoked: false, reason_code: enrolment.revoked_reason, merchant_ids: enrolment.merchant_ids } });
     return { enrolment, already_revoked: false, audit_event_id };
   });
-  invalidateServiceTenantAccess(tenantId);
+  invalidateServiceTenantAccess(normalizedTenantId);
+  await publishServiceTenantInvalidation(normalizedTenantId);
   if (!outcome) throw new ServiceTenantEnrolmentError(404, 'service_tenant_not_found', 'No OACP service enrolment for this tenant');
   return outcome;
 }

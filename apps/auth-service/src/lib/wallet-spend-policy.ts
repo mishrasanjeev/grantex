@@ -381,11 +381,13 @@ async function merchantIsVerified(tx: TxSql, merchantId: string | null, resource
 async function usageForPolicy(tx: TxSql, row: Record<string, unknown>, context: WalletPaymentPolicyContext, start: Date | null) {
   const scopeType = row['scope_type'] as WalletPolicyScope;
   const scopeId = row['scope_id'] as string | null;
+  const policyPrincipalId = (row['principal_id'] as string | null | undefined) ?? null;
   const rows = await tx`
     SELECT COALESCE(SUM(r.amount), 0) AS amount, COUNT(*) AS count
     FROM wallet_payment_reservations r
     JOIN agent_wallet_assignments a ON a.id = r.assignment_id
     WHERE r.developer_id = ${context.developerId}
+      AND (${policyPrincipalId}::text IS NULL OR r.principal_id = ${policyPrincipalId})
       AND r.status IN ('reserved','settled')
       AND (r.status = 'reserved' OR ${start}::timestamptz IS NULL OR r.created_at >= ${start})
       AND (${scopeType} <> 'assignment' OR r.assignment_id = ${scopeId})
@@ -394,7 +396,9 @@ async function usageForPolicy(tx: TxSql, row: Record<string, unknown>, context: 
       AND (${scopeType} <> 'group' OR a.budget_group = ${scopeId})
       AND (${scopeType} <> 'principal' OR r.principal_id = ${scopeId})
       AND (${scopeType} <> 'developer' OR r.developer_id = ${context.developerId})
-      AND (cardinality(${row['recipients'] as string[]}::text[]) = 0 OR r.recipient = ANY(${(row['recipients'] as string[]).map(canonicalAddress)}::text[]))
+      AND (cardinality(${row['recipients'] as string[]}::text[]) = 0
+        OR CASE WHEN r.recipient ~ '^0x[0-9a-fA-F]{40}$' THEN lower(r.recipient) ELSE r.recipient END
+          = ANY(${(row['recipients'] as string[]).map(canonicalAddress)}::text[]))
       AND (cardinality(${row['resource_origins'] as string[]}::text[]) = 0
         OR COALESCE(r.resource_origin, CASE
           WHEN lower(r.resource) LIKE 'https://%'
@@ -405,7 +409,9 @@ async function usageForPolicy(tx: TxSql, row: Record<string, unknown>, context: 
         END)
           = ANY(${row['resource_origins'] as string[]}::text[]))
       AND (cardinality(${row['action_scopes'] as string[]}::text[]) = 0 OR r.scope = ANY(${row['action_scopes'] as string[]}::text[]))
-      AND (cardinality(${row['assets'] as string[]}::text[]) = 0 OR r.asset = ANY(${(row['assets'] as string[]).map(canonicalAddress)}::text[]))
+      AND (cardinality(${row['assets'] as string[]}::text[]) = 0
+        OR CASE WHEN r.asset ~ '^0x[0-9a-fA-F]{40}$' THEN lower(r.asset) ELSE r.asset END
+          = ANY(${(row['assets'] as string[]).map(canonicalAddress)}::text[]))
       AND (cardinality(${row['networks'] as string[]}::text[]) = 0 OR r.network = ANY(${row['networks'] as string[]}::text[]))
       AND (cardinality(${row['merchant_ids'] as string[]}::text[]) = 0 OR r.merchant_id = ANY(${row['merchant_ids'] as string[]}::text[]))
       AND (cardinality(${row['purposes'] as string[]}::text[]) = 0 OR r.purpose = ANY(${row['purposes'] as string[]}::text[]))
@@ -540,6 +546,15 @@ export async function createWalletPaymentApproval(
   return sql.begin(async (_tx) => {
     const tx = _tx as unknown as TxSql;
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${context.developerId}:${context.principalId}:${context.agentId}:${effectiveHash}`}, 19))`;
+    // Expire any stale pending/approved request for this hash before inserting so
+    // the partial unique index on status IN ('pending','approved') cannot deadlock (M-07).
+    await tx`
+      UPDATE wallet_payment_approval_requests
+      SET status = 'expired', updated_at = NOW()
+      WHERE developer_id = ${context.developerId} AND principal_id = ${context.principalId}
+        AND agent_id = ${context.agentId} AND request_hash = ${context.requestHash}
+        AND status IN ('pending','approved') AND expires_at <= NOW()
+    `;
     const existing = await tx`
       SELECT * FROM wallet_payment_approval_requests
       WHERE developer_id = ${context.developerId} AND principal_id = ${context.principalId}
@@ -616,7 +631,7 @@ export async function decideWalletPaymentApproval(
   decision: 'approved' | 'rejected',
   reason?: string,
 ) {
-  return sql.begin(async (_tx) => {
+  const outcome = await sql.begin(async (_tx) => {
     const tx = _tx as unknown as TxSql;
     const rows = await tx`
       SELECT * FROM wallet_payment_approval_requests
@@ -628,9 +643,9 @@ export async function decideWalletPaymentApproval(
     if (!row) throw new WalletSpendPolicyError(404, 'PAYMENT_APPROVAL_NOT_FOUND', 'Payment approval request was not found');
     if (new Date(row['expires_at'] as string) <= new Date()) {
       await tx`UPDATE wallet_payment_approval_requests SET status = 'expired', updated_at = NOW() WHERE id = ${approvalRequestId}`;
-      throw new WalletSpendPolicyError(409, 'PAYMENT_APPROVAL_EXPIRED', 'Payment approval request has expired');
+      return { expired: true as const };
     }
-    if (row['status'] === decision) return mapWalletPaymentApproval(row);
+    if (row['status'] === decision) return { expired: false as const, approval: mapWalletPaymentApproval(row) };
     if (row['status'] !== 'pending') {
       throw new WalletSpendPolicyError(409, 'PAYMENT_APPROVAL_DECISION_CONFLICT', 'Payment approval request already has a terminal or different decision');
     }
@@ -639,8 +654,12 @@ export async function decideWalletPaymentApproval(
         status = ${decision}, reason = ${reason ?? null}, decided_at = NOW(), updated_at = NOW()
       WHERE id = ${approvalRequestId} RETURNING *
     `;
-    return mapWalletPaymentApproval(updated[0] as Record<string, unknown>);
+    return { expired: false as const, approval: mapWalletPaymentApproval(updated[0] as Record<string, unknown>) };
   });
+  if (outcome.expired) {
+    throw new WalletSpendPolicyError(409, 'PAYMENT_APPROVAL_EXPIRED', 'Payment approval request has expired');
+  }
+  return outcome.approval;
 }
 
 export async function approvedPolicyIdsForPayment(

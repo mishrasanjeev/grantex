@@ -230,10 +230,11 @@ function conflict(decisionId: string): CommerceHttpError {
     });
 }
 
-async function storedDecision(sql: Sql, decisionId: string): Promise<StoredDecisionRow | undefined> {
+async function storedDecision(sql: Sql, tenantId: string, decisionId: string): Promise<StoredDecisionRow | undefined> {
   const rows = await sql<StoredDecisionRow[]>`
     SELECT decision_id, outcome, request_hash, grant_jti, grant_claims
-      FROM commerce_arbiter_decisions WHERE decision_id = ${decisionId}
+      FROM commerce_arbiter_decisions
+     WHERE tenant_id = ${tenantId} AND decision_id = ${decisionId}
   `;
   return rows[0];
 }
@@ -251,7 +252,7 @@ export async function recordArbiterDecision(
   const decision = parseArbiterDecision(raw);
   const requestHash = arbiterDecisionFingerprint(decision);
 
-  const existing = await storedDecision(sql, decision.decision_id);
+  const existing = await storedDecision(sql, decision.tenant_id, decision.decision_id);
   if (existing) {
     if (existing.request_hash !== requestHash) throw conflict(decision.decision_id);
     return answerFor(existing, 200);
@@ -311,12 +312,12 @@ export async function recordArbiterDecision(
       ${claims?.jti ?? null}, ${claims === null ? null : sql.json(claims as unknown as postgres.JSONValue)},
       ${claims === null ? null : new Date(claims.exp * 1000)}, ${serviceId}
     )
-    ON CONFLICT (decision_id) DO NOTHING
+    ON CONFLICT (tenant_id, decision_id) DO NOTHING
     RETURNING decision_id, outcome, request_hash, grant_jti, grant_claims
   `;
   if (inserted[0]) return answerFor(inserted[0], 201);
-  // A concurrent post of the same decision_id won the insert: answer as it did.
-  const raced = await storedDecision(sql, decision.decision_id);
+  // A concurrent post of the same (tenant_id, decision_id) won the insert: answer as it did.
+  const raced = await storedDecision(sql, decision.tenant_id, decision.decision_id);
   if (!raced) throw new Error('arbiter decision insert conflicted but no row exists');
   if (raced.request_hash !== requestHash) throw conflict(decision.decision_id);
   return answerFor(raced, 200);

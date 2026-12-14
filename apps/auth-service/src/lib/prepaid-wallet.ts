@@ -989,7 +989,7 @@ export async function reserveWalletPayment(
     throw new PrepaidWalletError(403, 'INSUFFICIENT_SCOPE', 'wallet:spend scope is required');
   }
   const input = validatedReserveInput(raw);
-  if (input.network === BASE_NETWORK) {
+  if (input.network.startsWith('eip155:') || input.network === BASE_NETWORK) {
     if (/^0x[0-9a-fA-F]{40}$/.test(input.asset)) input.asset = canonicalEvmAddress(input.asset);
     if (/^0x[0-9a-fA-F]{40}$/.test(input.recipient)) input.recipient = canonicalEvmAddress(input.recipient);
   }
@@ -1048,7 +1048,7 @@ export async function reserveWalletPayment(
       throw new PrepaidWalletError(409, 'IDEMPOTENCY_CONFLICT', 'idempotencyKey is already bound to another wallet');
     }
     const candidates = await tx`
-      SELECT a.id
+      SELECT a.id, a.wallet_id
       FROM agent_wallet_assignments a
       JOIN prepaid_wallets w ON w.id = a.wallet_id
       WHERE a.developer_id = ${identity.developerId}
@@ -1067,13 +1067,18 @@ export async function reserveWalletPayment(
     let lastPolicyError: PrepaidWalletError | WalletPolicyDecisionError | BaseUsdcError | undefined;
     for (const candidate of candidates) {
       const assignmentId = candidate['id'] as string;
-      const lockedAssignments = await tx`
-        SELECT id
-        FROM agent_wallet_assignments
-        WHERE id = ${assignmentId}
-        FOR UPDATE
-      `;
-      if (!lockedAssignments[0]) continue;
+      const candidateWalletId = candidate['wallet_id'] as string | undefined;
+      // Lock prepaid_wallets BEFORE agent_wallet_assignments to match assignWallet
+      // and prevent AB-BA deadlocks under concurrent assignment updates (M-08).
+      if (candidateWalletId) {
+        const lockedWallets = await tx`
+          SELECT id
+          FROM prepaid_wallets
+          WHERE id = ${candidateWalletId}
+          FOR UPDATE
+        `;
+        if (!lockedWallets[0]) continue;
+      }
       const rows = await tx`
         SELECT a.*, w.status AS wallet_status, w.custody_mode, w.network AS wallet_network,
                w.asset AS wallet_asset, w.available_amount, w.reserved_amount,
@@ -1086,7 +1091,7 @@ export async function reserveWalletPayment(
          AND c.principal_id = a.principal_id
          AND c.agent_id = a.agent_id
         WHERE a.id = ${assignmentId}
-        FOR UPDATE OF w
+        FOR UPDATE OF w, a
       `;
       const row = rows[0] as Record<string, unknown> | undefined;
       if (!row) continue;
@@ -1109,12 +1114,15 @@ export async function reserveWalletPayment(
             || (row['valid_until'] && new Date(row['valid_until'] as string) <= new Date())) {
           throw new PrepaidWalletError(403, 'ASSIGNMENT_NOT_CURRENT', 'The wallet assignment is outside its validity interval');
         }
-        if (row['wallet_network'] !== input.network || row['wallet_asset'] !== input.asset) {
+        const walletAsset = /^0x[0-9a-fA-F]{40}$/.test(String(row['wallet_asset']))
+          ? canonicalEvmAddress(String(row['wallet_asset']))
+          : String(row['wallet_asset']);
+        if (row['wallet_network'] !== input.network || walletAsset !== input.asset) {
           throw new PrepaidWalletError(403, 'ASSET_OR_NETWORK_NOT_ALLOWED', 'Payment asset or network does not match the wallet');
         }
         const allowedRecipients = row['allowed_recipients'] as string[];
-        if (row['allow_any_recipient'] !== true && !allowedRecipients.some(value =>
-          input.network === BASE_NETWORK ? value.toLowerCase() === input.recipient : value === input.recipient)) {
+        if (row['allow_any_recipient'] !== true && !allowedRecipients.some((value) =>
+          /^0x[0-9a-fA-F]{40}$/.test(value) ? value.toLowerCase() === input.recipient.toLowerCase() : value === input.recipient)) {
           throw new PrepaidWalletError(403, 'RECIPIENT_NOT_ALLOWED', 'Payment recipient is not allowed by wallet policy');
         }
         const allowedScopes = row['allowed_scopes'] as string[];
@@ -1129,7 +1137,24 @@ export async function reserveWalletPayment(
           throw new PrepaidWalletError(402, 'PER_TRANSACTION_LIMIT_EXCEEDED', 'Payment exceeds the per-transaction wallet limit');
         }
 
-        await releaseReservations(tx, { walletId: row['wallet_id'] as string, expiredOnly: true }, 'authorization_expired');
+        const releasedExpired = await releaseReservations(
+          tx,
+          { walletId: row['wallet_id'] as string, expiredOnly: true },
+          'authorization_expired',
+        );
+        if (releasedExpired > 0) {
+          // Reload wallet balances after releasing expired holds so the
+          // availability check and external signing use fresh amounts (M-08).
+          const refreshedWalletRows = await tx`
+            SELECT available_amount, reserved_amount
+            FROM prepaid_wallets
+            WHERE id = ${row['wallet_id'] as string}
+          `;
+          if (refreshedWalletRows[0]) {
+            row['available_amount'] = refreshedWalletRows[0]['available_amount'];
+            row['reserved_amount'] = refreshedWalletRows[0]['reserved_amount'];
+          }
+        }
 
         const duplicate = await tx`
           SELECT * FROM wallet_payment_reservations

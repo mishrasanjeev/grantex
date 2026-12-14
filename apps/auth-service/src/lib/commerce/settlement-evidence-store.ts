@@ -134,10 +134,11 @@ export async function issueSettlementCommitmentEvidence(
     const refs = await tx`
       SELECT artifact_id FROM oacp_artifacts
       WHERE artifact_id = ANY(${request.artifact_refs_used}) AND status = 'issued'
+        AND suspended_at IS NULL AND expires_at > NOW() AND family <> 'revocation'
         AND tenant_id = ${request.tenant_id} AND merchant_id = ${request.merchant_id}`;
     if (refs.length !== request.artifact_refs_used.length) {
       throw new SettlementEvidenceError(422, 'artifact_ref_unknown',
-        'artifact_refs_used must name issued, unrevoked artifacts of this tenant and merchant');
+        'artifact_refs_used must name issued, live, unrevoked artifacts of this tenant and merchant');
     }
 
     const artifactId = newOacpArtifactId();

@@ -95,6 +95,10 @@ export interface AllowanceRequest {
   amount?: number | undefined;
   /** Optional currency of `amount` (ISO 4217, any case): must equal the passport currency. */
   currency?: string | undefined;
+  /** Optional remaining passport cap after previously issued allowances. */
+  remainingCap?: number | undefined;
+  /** When true and `amount` is specified, bind `allowance.max_amount` to `amount`. */
+  bindRequestedAmount?: boolean | undefined;
 }
 
 /**
@@ -116,6 +120,9 @@ export function deriveAcpDelegatePaymentEnvelope(passport: VerifiedPassport, req
     || passport.currency === null || !/^[A-Za-z]{3}$/.test(passport.currency)) {
     throw new AcpAllowanceError('passport_cap_missing', 422, 'The passport carries no amount cap and currency');
   }
+  const availableCap = request.remainingCap !== undefined
+    ? Math.min(passport.maxAmount, Math.max(0, request.remainingCap))
+    : passport.maxAmount;
   const currency = passport.currency.toLowerCase();
   if (request.currency !== undefined && (typeof request.currency !== 'string' || request.currency.toLowerCase() !== currency)) {
     throw new AcpAllowanceError('currency_mismatch', 422, 'currency must equal the passport currency');
@@ -124,15 +131,18 @@ export function deriveAcpDelegatePaymentEnvelope(passport: VerifiedPassport, req
     if (!Number.isSafeInteger(request.amount) || request.amount < 0) {
       throw new AcpAllowanceError('invalid_amount', 422, 'amount must be a non-negative integer in minor units');
     }
-    if (request.amount > passport.maxAmount) {
+    if (request.amount > availableCap) {
       throw new AcpAllowanceError('allowance_exceeds_passport_cap', 422, 'amount exceeds the passport amount cap');
     }
   }
+  const allowanceMaxAmount = request.bindRequestedAmount && request.amount !== undefined
+    ? request.amount
+    : availableCap;
   return {
     api_version: ACP_DELEGATE_PAYMENT_API_VERSION,
     allowance: {
       reason: 'one_time',
-      max_amount: passport.maxAmount,
+      max_amount: allowanceMaxAmount,
       currency,
       checkout_session_id: request.checkout_session_id,
       merchant_id: passport.merchantId,
