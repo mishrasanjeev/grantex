@@ -533,6 +533,7 @@ async function callRestTool(
     method: input.method,
     url: input.url,
     headers: bearerHeaders(request, input.idempotencyKey),
+    remoteAddress: request.ip,
   };
   if (input.payload !== undefined) injectOptions.payload = input.payload as NonNullable<InjectOptions['payload']>;
   const res = await app.inject(injectOptions) as InjectResponse;

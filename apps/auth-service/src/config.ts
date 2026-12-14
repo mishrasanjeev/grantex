@@ -265,6 +265,12 @@ export const config = {
    * grant limit before creating a delegated child grant.
    */
   get delegateEnforceGrantQuota() { return process.env['DELEGATE_ENFORCE_GRANT_QUOTA'] === 'true'; },
+  /**
+   * When enabled, commerce cart and payment intent creation enforce policy
+   * `stale_price_max_age_seconds`, `allow_unknown_inventory_checkout`, and
+   * `out_of_stock` rejection (default false for rollout compatibility).
+   */
+  get commerceEnforceInventoryAndStaleness() { return process.env['COMMERCE_ENFORCE_INVENTORY_AND_STALENESS'] === 'true'; },
   get agentConsentRetentionGuardEnabled() { return process.env['AGENT_CONSENT_RETENTION_GUARD_ENABLED'] === 'true'; },
   /**
    * Read `delivery: 'reference'` on POST /v1/vault/credentials/exchange and hand out a

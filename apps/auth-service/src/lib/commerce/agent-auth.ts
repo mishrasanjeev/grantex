@@ -251,6 +251,19 @@ export async function verifyAgentAssertion(
   if (lifetime > ASSERTION_MAX_LIFETIME_SECONDS) {
     return { ok: false, failure: { kind: 'assertion_too_long_lived', lifetimeSeconds: lifetime } };
   }
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (iatRaw > nowSec + ASSERTION_CLOCK_SKEW_SECONDS) {
+    return {
+      ok: false,
+      failure: { kind: 'assertion_temporal_claim_invalid', reason: 'iat is too far in the future' },
+    };
+  }
+  if (expRaw > nowSec + ASSERTION_MAX_LIFETIME_SECONDS + ASSERTION_CLOCK_SKEW_SECONDS) {
+    return {
+      ok: false,
+      failure: { kind: 'assertion_too_long_lived', lifetimeSeconds: expRaw - nowSec },
+    };
+  }
 
   const jti = String(payload.jti);
 
@@ -264,7 +277,9 @@ export async function verifyAgentAssertion(
   if (redis) {
     try {
       const setKey = `${REDIS_REPLAY_KEY_PREFIX}${agent.tenant_id}:${agent.id}:${jti}`;
-      const ttl = Math.max(1, ASSERTION_MAX_LIFETIME_SECONDS);
+      // Cover the entire remaining acceptance window (exp + clock skew + buffer)
+      // so a valid assertion can never be replayed before jwtVerify rejects it.
+      const ttl = Math.max(1, Math.ceil(expRaw - nowSec) + ASSERTION_CLOCK_SKEW_SECONDS + 5);
       // ioredis SET with options: ['EX', ttl, 'NX']
       const result = await redis.set(setKey, '1', 'EX', ttl, 'NX');
       if (result !== 'OK') {

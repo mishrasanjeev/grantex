@@ -495,9 +495,18 @@ export async function commercePassportRoutes(app: FastifyInstance): Promise<void
     try { redis = getRedis(); } catch { redis = null; }
 
     const expectedTenantId = request.commerceTenantId || undefined;
-    const expectedMerchantId = isString(body.expected_merchant_id)
-      ? (body.expected_merchant_id as string)
-      : (request.commerceCaller.kind === 'merchant' ? request.commerceCaller.merchantId : undefined);
+    let expectedMerchantId: string | undefined;
+    if (request.commerceCaller.kind === 'merchant') {
+      if (isString(body.expected_merchant_id) && body.expected_merchant_id !== request.commerceCaller.merchantId) {
+        throw new CommerceHttpError(403, 'merchant_mismatch',
+          'Merchant callers cannot verify passports for another merchant', { retryable: false });
+      }
+      expectedMerchantId = request.commerceCaller.merchantId;
+    } else {
+      expectedMerchantId = isString(body.expected_merchant_id)
+        ? (body.expected_merchant_id as string)
+        : undefined;
+    }
 
     const result = await verifyCommercePassport(sql, redis, body.passport_jwt as string, {
       mode,

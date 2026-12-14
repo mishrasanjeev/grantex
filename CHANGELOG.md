@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Security - Commerce idempotency, cart concurrency, webhook deduplication, and temporal bounds
+- Add migration `144_commerce_integrity_indexes.sql` introducing partial unique
+  indexes for active cart payment intents (`uq_commerce_payment_intents_active_cart`)
+  and valid-only provider and merchant webhook event deduplication so
+  unauthenticated forged webhooks cannot poison settlement or catalog updates.
+- Make commerce idempotency atomic via `INSERT ... ON CONFLICT DO NOTHING`
+  in-flight reservation (`lib/commerce/idempotency.ts`), scope checkout-link
+  idempotency keys to the target `paymentIntent.id`, refresh `request_body_hash`
+  and `expires_at` on reuse after expiry, and write canonical JSONB payloads
+  without double-encoding.
+- Enforce atomic active-cart transitions and cart/payment-intent expiry checks
+  in `routes/commerce-cart-payment.ts`, lock `expected_merchant_id` to the
+  authenticated merchant in `routes/commerce-passport.ts`, check merchant and
+  tenant active status on checkout-link and merchant webhook ingestion, and
+  enforce `stale_price_max_age_seconds`, `allow_unknown_inventory_checkout`, and
+  `out_of_stock` rules behind `COMMERCE_ENFORCE_INVENTORY_AND_STALENESS`
+  (default `false`).
+- Verify settled amount and currency on provider webhooks and reconciliation,
+  map `AUTHORIZED` non-terminally and handle `'cancelled'` transitions cleanly,
+  enforce upper `iat`/`exp` bounds and dynamic `jti` TTL in
+  `lib/commerce/agent-auth.ts`, restrict unauthenticated
+  `/.well-known/grantex-commerce?merchant_id=` discovery to enabled public
+  merchants, propagate caller IPs across Commerce MCP `app.inject` calls, and
+  reject mixed-currency or unsafe-integer line totals in
+  `lib/commerce/order-foundation.ts`.
+
 ### Security - VC/SD-JWT revocation, consent bundles, delegation, passports, decisions, and DPoP
 - Enforce `typ`, `iss`, and `vc.type` checks plus fail-closed StatusList2021
   revocation lookup in `verifyVC()` and `verifySDJWT()`, fix the `ERR_JWT_EXPIRED`

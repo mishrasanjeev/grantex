@@ -116,6 +116,8 @@ export interface PaymentProvider {
   }): Promise<{
     status: 'payment_pending' | 'paid' | 'failed' | 'expired' | 'cancelled';
     raw_status: string;
+    amount_minor_units?: number;
+    currency?: string;
     provider_metadata?: Record<string, unknown>;
   }>;
 
@@ -130,6 +132,8 @@ export interface PaymentProvider {
     merchant_ref?: string;
     provider_payment_id?: string;
     status?: string;
+    amount_minor_units?: number;
+    currency?: string;
     signature_valid: boolean;
     replay: boolean;
     provider_metadata?: Record<string, unknown>;

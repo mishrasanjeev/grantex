@@ -228,6 +228,15 @@ export function buildCommerceOrderLineItemSnapshot(
   if (!Number.isSafeInteger(input.quantity) || input.quantity <= 0) {
     throw validationError('quantity', 'must be a positive integer');
   }
+  for (const [field, value] of [
+    ['unit_price_minor_units', input.unit_price_minor_units],
+    ['tax_amount_minor_units', input.tax_amount_minor_units],
+    ['final_price_minor_units', input.final_price_minor_units],
+  ] as const) {
+    if (value !== undefined && value !== null && (!Number.isSafeInteger(value) || value < 0)) {
+      throw validationError(field, 'must be a non-negative safe integer');
+    }
+  }
 
   const unknownMarkers = new Set<CommerceOrderUnknownMarker>(input.unknown_markers ?? []);
   if (input.unit_price_minor_units === undefined || input.unit_price_minor_units === null || !input.currency) {
@@ -288,7 +297,12 @@ export function buildCommerceOrderFoundationDraft(
   let final = 0;
   for (const item of lineItems) {
     for (const marker of item.unknown_markers) totalMarkers.add(marker);
-    if (item.currency) currency = currency ?? item.currency;
+    if (item.currency) {
+      if (currency !== null && currency !== item.currency) {
+        throw validationError('currency', `mixed currencies are not allowed (${currency} vs ${item.currency})`);
+      }
+      currency = item.currency;
+    }
     if (item.unit_price_minor_units === null) {
       totalMarkers.add('price_unknown');
     } else {
@@ -304,6 +318,9 @@ export function buildCommerceOrderFoundationDraft(
     } else {
       final += item.final_price_minor_units * item.quantity;
     }
+  }
+  if (!Number.isSafeInteger(subtotal) || !Number.isSafeInteger(tax) || !Number.isSafeInteger(final)) {
+    throw validationError('line_items', 'order totals exceed safe integer range');
   }
 
   const draft: CommerceOrderFoundationDraft = {

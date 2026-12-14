@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type postgres from 'postgres';
+import { config } from '../config.js';
 import { getSql, type TxSql } from '../db/client.js';
 import { getRedis } from '../redis/client.js';
 import { CommerceHttpError } from '../lib/commerce/errors.js';
@@ -10,7 +11,12 @@ import {
   newCommercePolicyDecisionId,
 } from '../lib/commerce/ids.js';
 import type { CommerceCaller } from '../lib/commerce/caller.js';
-import { stableJson, beginCommerceIdempotency, commitCommerceIdempotencyResult } from '../lib/commerce/idempotency.js';
+import {
+  stableJson,
+  beginCommerceIdempotency,
+  commitCommerceIdempotencyResult,
+  releaseCommerceIdempotencyClaim,
+} from '../lib/commerce/idempotency.js';
 import { sha256hex } from '../lib/hash.js';
 import {
   evaluateCommercePolicyRules,
@@ -204,6 +210,9 @@ interface PaymentIntentRow {
   last_reconciliation_retryable?: boolean | null;
   created_at: Date | string;
   updated_at: Date | string;
+  merchant_disabled_at?: Date | string | null;
+  agentic_commerce_enabled?: boolean;
+  tenant_status?: 'active' | 'disabled';
 }
 
 function isString(v: unknown): v is string {
@@ -718,6 +727,11 @@ export async function commerceCartPaymentRoutes(app: FastifyInstance): Promise<v
     if (idempotency.kind === 'replay') {
       return reply.status(idempotency.statusCode).send(idempotency.responseBody);
     }
+    if (idempotency.kind === 'in_progress') {
+      throw new CommerceHttpError(409, 'idempotency_in_progress',
+        'A request with this Idempotency-Key is currently in progress',
+        { retryable: true });
+    }
     if (idempotency.kind === 'conflict') {
       const keyHash = sha256hex(idempotencyKey);
       const auditEventId = await appendIdempotencyConflictAudit(sql, request, {
@@ -733,6 +747,8 @@ export async function commerceCartPaymentRoutes(app: FastifyInstance): Promise<v
         { retryable: false, auditEventId });
     }
 
+    let responseBody: unknown;
+    try {
     const variantIds = lineItems.map((item) => item.variant_id);
     const variantRows = await sql<VariantRow[]>`
       SELECT v.id, v.product_id, p.product_id AS product_ref, p.title,
@@ -762,6 +778,10 @@ export async function commerceCartPaymentRoutes(app: FastifyInstance): Promise<v
         throw new CommerceHttpError(422, 'validation_failed', 'Request validation failed',
           { details: { fields: { currency: `variant ${variant.id} currency is ${variant.currency}` } }, retryable: false });
       }
+      if (config.commerceEnforceInventoryAndStaleness && variant.availability_status === 'out_of_stock') {
+        throw new CommerceHttpError(409, 'item_out_of_stock',
+          `Variant ${variant.id} is currently out of stock`, { retryable: false });
+      }
       const unitAmount = rowAmount(variant.price_amount);
       return {
         variant_id: variant.id,
@@ -786,10 +806,21 @@ export async function commerceCartPaymentRoutes(app: FastifyInstance): Promise<v
       };
     });
     const subtotal = snapshot.reduce((sum, item) => sum + item.line_total_amount, 0);
-    const taxAmount = 0;
+    const taxAmount = snapshot.reduce((sum, item) => {
+      if (item.tax_inclusive) return sum;
+      const rate = typeof item.tax_rate === 'number'
+        ? item.tax_rate
+        : typeof item.tax_rate === 'string' && item.tax_rate.length > 0
+          ? Number(item.tax_rate)
+          : 0;
+      if (!Number.isFinite(rate) || rate <= 0) return sum;
+      return sum + Math.round((item.line_total_amount * rate) / 100);
+    }, 0);
     const total = subtotal + taxAmount;
     if (!snapshot.every((item) => Number.isSafeInteger(item.line_total_amount))
-        || !Number.isSafeInteger(subtotal) || !Number.isSafeInteger(total)) {
+        || !Number.isSafeInteger(subtotal)
+        || !Number.isSafeInteger(taxAmount)
+        || !Number.isSafeInteger(total)) {
       throw new CommerceHttpError(422, 'validation_failed', 'Request validation failed', {
         details: { fields: { line_items: 'cart total exceeds the supported amount range' } },
         retryable: false,
@@ -798,7 +829,7 @@ export async function commerceCartPaymentRoutes(app: FastifyInstance): Promise<v
     const cartId = newCommerceCartId();
     const snapshotHash = sha256hex(stableJson(snapshot));
 
-    const responseBody = await sql.begin(async (_tx) => {
+    responseBody = await sql.begin(async (_tx) => {
       const tx = _tx as unknown as TxSql;
       const rows = await tx<CartRow[]>`
         INSERT INTO commerce_carts (
@@ -850,6 +881,12 @@ export async function commerceCartPaymentRoutes(app: FastifyInstance): Promise<v
       });
       return response;
     });
+    } catch (err) {
+      if (idempotency.claimed) {
+        await releaseCommerceIdempotencyClaim(sql, idempotency.recordId).catch(() => {});
+      }
+      throw err;
+    }
 
     commerceCriticalFlowTotal.labels('cart.create', 'success', '').inc();
     request.log.info({ flow: 'cart.create', status: 'draft' }, 'commerce.cart.created');
@@ -928,6 +965,11 @@ export async function commerceCartPaymentRoutes(app: FastifyInstance): Promise<v
     if (idempotency.kind === 'replay') {
       return reply.status(idempotency.statusCode).send(idempotency.responseBody);
     }
+    if (idempotency.kind === 'in_progress') {
+      throw new CommerceHttpError(409, 'idempotency_in_progress',
+        'A request with this Idempotency-Key is currently in progress',
+        { retryable: true });
+    }
     if (idempotency.kind === 'conflict') {
       const keyHash = sha256hex(idempotencyKey);
       const auditEventId = await appendIdempotencyConflictAudit(sql, request, {
@@ -943,6 +985,8 @@ export async function commerceCartPaymentRoutes(app: FastifyInstance): Promise<v
         { retryable: false, auditEventId });
     }
 
+    let responseBody: unknown;
+    try {
     const cart = await loadCartForPayment(sql, tenantId, merchantId, cartId);
     if (!cart) throw new CommerceHttpError(404, 'cart_not_found', 'Cart not found in this tenant');
     if (cart.agent_id !== caller.agentId) {
@@ -952,6 +996,11 @@ export async function commerceCartPaymentRoutes(app: FastifyInstance): Promise<v
     if (cart.status !== 'draft') {
       throw new CommerceHttpError(409, 'cart_not_payable',
         'Only draft carts can create payment intents', { retryable: false });
+    }
+    const cartExpiresMs = new Date(cart.expires_at).getTime();
+    if (!Number.isFinite(cartExpiresMs) || cartExpiresMs <= Date.now()) {
+      throw new CommerceHttpError(409, 'cart_expired',
+        'Cannot create a payment intent for an expired cart', { retryable: false });
     }
     if (rowAmount(cart.total_amount) !== amountMinorUnits || cart.currency !== currency) {
       throw new CommerceHttpError(409, 'cart_amount_mismatch',
@@ -976,6 +1025,36 @@ export async function commerceCartPaymentRoutes(app: FastifyInstance): Promise<v
         tenantId, merchantId, agentId: caller.agentId, policy, decisionId,
         reason: 'emergency_disabled', resourceType: 'commerce_cart', resourceId: cart.id,
       });
+    }
+    if (config.commerceEnforceInventoryAndStaleness && Array.isArray(cart.line_items_snapshot)) {
+      const nowMs = Date.now();
+      for (const rawItem of cart.line_items_snapshot) {
+        if (!rawItem || typeof rawItem !== 'object') continue;
+        const item = rawItem as Record<string, unknown>;
+        const avail = typeof item['availability_status'] === 'string' ? item['availability_status'] : 'unknown';
+        if (avail === 'out_of_stock') {
+          await throwPolicyDeny(sql, request, {
+            tenantId, merchantId, agentId: caller.agentId, policy, decisionId,
+            reason: 'item_out_of_stock', resourceType: 'commerce_cart', resourceId: cart.id,
+          });
+        }
+        if (avail === 'unknown' && !rules.allow_unknown_inventory_checkout) {
+          await throwPolicyDeny(sql, request, {
+            tenantId, merchantId, agentId: caller.agentId, policy, decisionId,
+            reason: 'inventory_unknown', resourceType: 'commerce_cart', resourceId: cart.id,
+          });
+        }
+        if (rules.stale_price_max_age_seconds > 0) {
+          const syncedAt = item['price_last_synced_at'];
+          const syncedMs = syncedAt ? new Date(String(syncedAt)).getTime() : Number.NaN;
+          if (!Number.isFinite(syncedMs) || nowMs - syncedMs > rules.stale_price_max_age_seconds * 1000) {
+            await throwPolicyDeny(sql, request, {
+              tenantId, merchantId, agentId: caller.agentId, policy, decisionId,
+              reason: 'price_stale', resourceType: 'commerce_cart', resourceId: cart.id,
+            });
+          }
+        }
+      }
     }
 
     const agent = await loadAgentContext(sql, tenantId, caller.agentId);
@@ -1111,105 +1190,120 @@ export async function commerceCartPaymentRoutes(app: FastifyInstance): Promise<v
       throw err;
     }
 
-    const responseBody = await sql.begin(async (_tx) => {
-      const tx = _tx as unknown as TxSql;
-      const rows = await tx<PaymentIntentRow[]>`
-        INSERT INTO commerce_payment_intents (
-          id, tenant_id, merchant_id, agent_id, cart_id, passport_jti,
-          amount, currency, provider, provider_environment,
-          provider_payment_id, provider_order_id, checkout_url, status,
-          line_items_snapshot, idempotency_key_hash, provider_metadata,
-          provider_raw_status, policy_version, decision_id, expires_at
-        ) VALUES (
-          ${paymentIntentId}, ${tenantId}, ${merchantId}, ${caller.agentId}, ${cart.id}, ${passport.jti},
-          ${amountMinorUnits}, ${currency}, ${providerKey}, ${merchant.environment},
-          ${providerResult.provider_payment_id},
-          ${providerResult.provider_order_id ?? null},
-          NULL,
-          ${providerResult.status},
-          ${tx.json(asJson(cart.line_items_snapshot))},
-          ${idempotency.keyHash},
-          ${tx.json(asJson(providerResult.provider_metadata ?? {}))},
-          ${providerResult.raw_status},
-          ${policy.version},
-          ${decisionId},
-          NOW() + INTERVAL '15 minutes'
-        )
-        RETURNING id, tenant_id, merchant_id, agent_id, cart_id, passport_jti,
-                  amount, currency, provider, provider_environment,
-                  provider_payment_id, provider_order_id, checkout_url, checkout_expires_at, status,
-                  line_items_snapshot, idempotency_key_hash, provider_metadata,
-                  provider_raw_status, policy_version, decision_id,
-                  expires_at, reconciled_at, last_reconciliation_attempt_at,
-                  last_reconciliation_error, last_reconciliation_retryable,
-                  created_at, updated_at
-      `;
-      const paymentIntent = rows[0];
-      if (!paymentIntent) throw new Error('commerce payment intent insert returned no row');
-      await tx`
-        UPDATE commerce_carts
-           SET status = 'payment_intent_created',
-               passport_jti = ${passport.jti},
-               updated_at = NOW()
-         WHERE id = ${cart.id}
-           AND tenant_id = ${tenantId}
-           AND status = 'draft'
-      `;
-      const audit = await appendCommerceAudit(tx as unknown as Sql, {
-        tenantId,
-        merchantId,
-        agentId: caller.agentId,
-        eventType: 'payment_intent.created',
-        resourceType: 'commerce_payment_intent',
-        resourceId: paymentIntent.id,
-        passportJti: passport.jti,
-        policyVersion: policy.version,
-        decisionId,
-        idempotencyKeyHash: idempotency.keyHash,
-        requestId: request.id,
-        metadata: {
-          cart_id: cart.id,
-          provider_key: providerKey,
-          provider_environment: merchant.environment,
-          provider_payment_id: providerResult.provider_payment_id,
-          amount: paymentIntent.amount,
-          currency: paymentIntent.currency,
-        },
+    try {
+      responseBody = await sql.begin(async (_tx) => {
+        const tx = _tx as unknown as TxSql;
+        const rows = await tx<PaymentIntentRow[]>`
+          INSERT INTO commerce_payment_intents (
+            id, tenant_id, merchant_id, agent_id, cart_id, passport_jti,
+            amount, currency, provider, provider_environment,
+            provider_payment_id, provider_order_id, checkout_url, status,
+            line_items_snapshot, idempotency_key_hash, provider_metadata,
+            provider_raw_status, policy_version, decision_id, expires_at
+          ) VALUES (
+            ${paymentIntentId}, ${tenantId}, ${merchantId}, ${caller.agentId}, ${cart.id}, ${passport.jti},
+            ${amountMinorUnits}, ${currency}, ${providerKey}, ${merchant.environment},
+            ${providerResult.provider_payment_id},
+            ${providerResult.provider_order_id ?? null},
+            NULL,
+            ${providerResult.status},
+            ${tx.json(asJson(cart.line_items_snapshot))},
+            ${idempotency.keyHash},
+            ${tx.json(asJson(providerResult.provider_metadata ?? {}))},
+            ${providerResult.raw_status},
+            ${policy.version},
+            ${decisionId},
+            NOW() + INTERVAL '15 minutes'
+          )
+          RETURNING id, tenant_id, merchant_id, agent_id, cart_id, passport_jti,
+                    amount, currency, provider, provider_environment,
+                    provider_payment_id, provider_order_id, checkout_url, checkout_expires_at, status,
+                    line_items_snapshot, idempotency_key_hash, provider_metadata,
+                    provider_raw_status, policy_version, decision_id,
+                    expires_at, reconciled_at, last_reconciliation_attempt_at,
+                    last_reconciliation_error, last_reconciliation_retryable,
+                    created_at, updated_at
+        `;
+        const paymentIntent = rows[0];
+        if (!paymentIntent) throw new Error('commerce payment intent insert returned no row');
+        await tx`
+          UPDATE commerce_carts
+             SET status = 'payment_intent_created',
+                 passport_jti = ${passport.jti},
+                 updated_at = NOW()
+           WHERE id = ${cart.id}
+             AND tenant_id = ${tenantId}
+             AND status = 'draft'
+             AND expires_at > NOW()
+        `;
+        const audit = await appendCommerceAudit(tx as unknown as Sql, {
+          tenantId,
+          merchantId,
+          agentId: caller.agentId,
+          eventType: 'payment_intent.created',
+          resourceType: 'commerce_payment_intent',
+          resourceId: paymentIntent.id,
+          passportJti: passport.jti,
+          policyVersion: policy.version,
+          decisionId,
+          idempotencyKeyHash: idempotency.keyHash,
+          requestId: request.id,
+          metadata: {
+            cart_id: cart.id,
+            provider_key: providerKey,
+            provider_environment: merchant.environment,
+            provider_payment_id: providerResult.provider_payment_id,
+            amount: paymentIntent.amount,
+            currency: paymentIntent.currency,
+          },
+        });
+        const meter = await appendCommerceAudit(tx as unknown as Sql, {
+          tenantId,
+          merchantId,
+          agentId: caller.agentId,
+          eventType: 'meter.payment_intent_created',
+          resourceType: 'commerce_payment_intent',
+          resourceId: paymentIntent.id,
+          passportJti: passport.jti,
+          policyVersion: policy.version,
+          decisionId,
+          idempotencyKeyHash: idempotency.keyHash,
+          requestId: request.id,
+          metadata: {
+            amount: paymentIntent.amount,
+            currency: paymentIntent.currency,
+            provider_key: providerKey,
+          },
+        });
+        const response = {
+          data: normalizePaymentIntent(paymentIntent),
+          decision_id: decisionId,
+          audit_event_id: audit.id,
+          meter_event_id: meter.id,
+        };
+        await commitCommerceIdempotencyResult(tx as unknown as Sql, {
+          recordId: idempotency.recordId,
+          scope: idempotencyScope,
+          keyHash: idempotency.keyHash,
+          requestBodyHash: idempotency.requestBodyHash,
+          statusCode: 201,
+          responseBody: response,
+        });
+        return response;
       });
-      const meter = await appendCommerceAudit(tx as unknown as Sql, {
-        tenantId,
-        merchantId,
-        agentId: caller.agentId,
-        eventType: 'meter.payment_intent_created',
-        resourceType: 'commerce_payment_intent',
-        resourceId: paymentIntent.id,
-        passportJti: passport.jti,
-        policyVersion: policy.version,
-        decisionId,
-        idempotencyKeyHash: idempotency.keyHash,
-        requestId: request.id,
-        metadata: {
-          amount: paymentIntent.amount,
-          currency: paymentIntent.currency,
-          provider_key: providerKey,
-        },
-      });
-      const response = {
-        data: normalizePaymentIntent(paymentIntent),
-        decision_id: decisionId,
-        audit_event_id: audit.id,
-        meter_event_id: meter.id,
-      };
-      await commitCommerceIdempotencyResult(tx as unknown as Sql, {
-        recordId: idempotency.recordId,
-        scope: idempotencyScope,
-        keyHash: idempotency.keyHash,
-        requestBodyHash: idempotency.requestBodyHash,
-        statusCode: 201,
-        responseBody: response,
-      });
-      return response;
-    });
+    } catch (err) {
+      if ((err as { code?: string } | null)?.code === '23505') {
+        throw new CommerceHttpError(409, 'cart_not_payable',
+          'An active payment intent already exists for this cart', { retryable: false });
+      }
+      throw err;
+    }
+    } catch (err) {
+      if (idempotency.claimed) {
+        await releaseCommerceIdempotencyClaim(sql, idempotency.recordId).catch(() => {});
+      }
+      throw err;
+    }
 
     commerceCriticalFlowTotal.labels('payment_intent.create', 'success', '').inc();
     request.log.info({ flow: 'payment_intent.create', status: 'created' },
@@ -1243,21 +1337,28 @@ export async function commerceCartPaymentRoutes(app: FastifyInstance): Promise<v
       const scope = cartReadScope(request);
       const sql = getSql();
       const rows = await sql<PaymentIntentRow[]>`
-        SELECT id, tenant_id, merchant_id, agent_id, cart_id, passport_jti,
-               amount, currency, provider, provider_environment,
-               provider_payment_id, provider_order_id, checkout_url, checkout_expires_at, status,
-               line_items_snapshot, idempotency_key_hash, provider_metadata,
-               provider_raw_status, policy_version, decision_id,
-               expires_at, reconciled_at, last_reconciliation_attempt_at,
-               last_reconciliation_error, last_reconciliation_retryable,
-               created_at, updated_at
-          FROM commerce_payment_intents
-         WHERE id = ${request.params.id}
-           AND tenant_id = ${tenantId}
+        SELECT pi.id, pi.tenant_id, pi.merchant_id, pi.agent_id, pi.cart_id, pi.passport_jti,
+               pi.amount, pi.currency, pi.provider, pi.provider_environment,
+               pi.provider_payment_id, pi.provider_order_id, pi.checkout_url, pi.checkout_expires_at, pi.status,
+               pi.line_items_snapshot, pi.idempotency_key_hash, pi.provider_metadata,
+               pi.provider_raw_status, pi.policy_version, pi.decision_id,
+               pi.expires_at, pi.reconciled_at, pi.last_reconciliation_attempt_at,
+               pi.last_reconciliation_error, pi.last_reconciliation_retryable,
+               pi.created_at, pi.updated_at,
+               m.disabled_at AS merchant_disabled_at,
+               m.agentic_commerce_enabled,
+               t.status AS tenant_status
+          FROM commerce_payment_intents pi
+          LEFT JOIN commerce_merchants m
+            ON m.id = pi.merchant_id AND m.tenant_id = pi.tenant_id
+          LEFT JOIN commerce_tenants t
+            ON t.id = pi.tenant_id
+         WHERE pi.id = ${request.params.id}
+           AND pi.tenant_id = ${tenantId}
            AND (
              ${scope.allTenant}::boolean
-             OR (${scope.merchantId}::text IS NOT NULL AND merchant_id = ${scope.merchantId})
-             OR (${scope.agentId}::text IS NOT NULL AND agent_id = ${scope.agentId})
+             OR (${scope.merchantId}::text IS NOT NULL AND pi.merchant_id = ${scope.merchantId})
+             OR (${scope.agentId}::text IS NOT NULL AND pi.agent_id = ${scope.agentId})
            )
          LIMIT 1
       `;
@@ -1265,6 +1366,22 @@ export async function commerceCartPaymentRoutes(app: FastifyInstance): Promise<v
       if (!paymentIntent) {
         throw new CommerceHttpError(404, 'payment_intent_not_found',
           'Payment intent not found in this tenant');
+      }
+      if (paymentIntent.tenant_status && paymentIntent.tenant_status !== 'active') {
+        throw new CommerceHttpError(403, 'tenant_disabled',
+          'Commerce tenant is disabled', { retryable: false });
+      }
+      if (paymentIntent.merchant_disabled_at !== null && paymentIntent.merchant_disabled_at !== undefined) {
+        throw new CommerceHttpError(403, 'emergency_disabled',
+          'Merchant is disabled for agentic commerce', { retryable: false });
+      }
+      if (paymentIntent.agentic_commerce_enabled === false) {
+        throw new CommerceHttpError(403, 'emergency_disabled',
+          'Merchant is disabled for agentic commerce', { retryable: false });
+      }
+      if (new Date(paymentIntent.expires_at).getTime() <= Date.now()) {
+        throw new CommerceHttpError(409, 'payment_intent_expired',
+          'Payment intent has expired', { retryable: false });
       }
       if (!paymentIntent.provider_payment_id) {
         throw new CommerceHttpError(409, 'provider_payment_missing',
@@ -1387,7 +1504,7 @@ export async function commerceCartPaymentRoutes(app: FastifyInstance): Promise<v
       const idempotencyScope = {
         tenantId,
         merchantId: paymentIntent.merchant_id,
-        endpoint: 'POST /v1/commerce/payments/intents/{id}/checkout-link',
+        endpoint: `POST /v1/commerce/payments/intents/${paymentIntent.id}/checkout-link`,
         environment: paymentIntent.provider_environment,
         idempotencyKey,
         requestBody: body,
@@ -1395,6 +1512,11 @@ export async function commerceCartPaymentRoutes(app: FastifyInstance): Promise<v
       const idempotency = await beginCommerceIdempotency(sql, idempotencyScope);
       if (idempotency.kind === 'replay') {
         return reply.status(idempotency.statusCode).send(idempotency.responseBody);
+      }
+      if (idempotency.kind === 'in_progress') {
+        throw new CommerceHttpError(409, 'idempotency_in_progress',
+          'A request with this Idempotency-Key is already in progress',
+          { retryable: true });
       }
       if (idempotency.kind === 'conflict') {
         const keyHash = sha256hex(idempotencyKey);
@@ -1412,151 +1534,159 @@ export async function commerceCartPaymentRoutes(app: FastifyInstance): Promise<v
       }
 
       const provider = getPaymentProvider(paymentIntent.provider);
-      let providerResult: {
-        checkout_url: string;
-        expires_at: string;
-        raw_status: string;
-        provider_order_id?: string;
-        provider_metadata?: Record<string, unknown>;
-      };
+      let responseBody: { data: Record<string, unknown>; audit_event_id: string };
       try {
-        providerResult = await provider.createCheckoutLink({
-          tenant_id: tenantId,
-          merchant_id: paymentIntent.merchant_id,
-          payment_intent_id: paymentIntent.id,
-          provider_payment_id: paymentIntent.provider_payment_id,
-          provider_order_id: paymentIntent.provider_order_id,
-          provider_metadata: paymentIntent.provider_metadata
-            && typeof paymentIntent.provider_metadata === 'object'
-            && !Array.isArray(paymentIntent.provider_metadata)
-            ? paymentIntent.provider_metadata as Record<string, unknown>
-            : {},
-          amount: {
-            amount_minor_units: rowAmount(paymentIntent.amount),
-            currency: paymentIntent.currency,
-          },
-          environment: paymentIntent.provider_environment,
-          success_url: successUrl as string,
-          cancel_url: cancelUrl as string,
-          expires_at: dateLikeToIso(paymentIntent.expires_at),
-          idempotency_key: idempotencyKey,
-        });
-      } catch (err) {
-        if (isPaymentProviderError(err)) {
-          commerceCriticalFlowTotal.labels(
-            'checkout_link.create',
-            'provider_error',
-            err.normalized.code,
-          ).inc();
-          request.log.warn(commerceLogContext({
-            requestId: request.id,
+        let providerResult: {
+          checkout_url: string;
+          expires_at: string;
+          raw_status: string;
+          provider_order_id?: string;
+          provider_metadata?: Record<string, unknown>;
+        };
+        try {
+          providerResult = await provider.createCheckoutLink({
+            tenant_id: tenantId,
+            merchant_id: paymentIntent.merchant_id,
+            payment_intent_id: paymentIntent.id,
+            provider_payment_id: paymentIntent.provider_payment_id,
+            provider_order_id: paymentIntent.provider_order_id,
+            provider_metadata: paymentIntent.provider_metadata
+              && typeof paymentIntent.provider_metadata === 'object'
+              && !Array.isArray(paymentIntent.provider_metadata)
+              ? paymentIntent.provider_metadata as Record<string, unknown>
+              : {},
+            amount: {
+              amount_minor_units: rowAmount(paymentIntent.amount),
+              currency: paymentIntent.currency,
+            },
+            environment: paymentIntent.provider_environment,
+            success_url: successUrl as string,
+            cancel_url: cancelUrl as string,
+            expires_at: dateLikeToIso(paymentIntent.expires_at),
+            idempotency_key: idempotencyKey,
+          });
+        } catch (err) {
+          if (isPaymentProviderError(err)) {
+            commerceCriticalFlowTotal.labels(
+              'checkout_link.create',
+              'provider_error',
+              err.normalized.code,
+            ).inc();
+            request.log.warn(commerceLogContext({
+              requestId: request.id,
+              tenantId,
+              merchantId: paymentIntent.merchant_id,
+              agentId: paymentIntent.agent_id,
+              paymentIntentId: paymentIntent.id,
+              providerKey: paymentIntent.provider,
+              providerPaymentIdRef: hashedReference(paymentIntent.provider_payment_id, 'provider_payment'),
+              errorCode: err.normalized.code,
+              idempotencyKeyHash: idempotency.keyHash,
+            }), 'commerce.checkout_link.provider_error');
+            throw new CommerceHttpError(503, err.normalized.code, err.normalized.message, {
+              retryable: err.normalized.retryable,
+              details: {
+                provider_key: err.normalized.provider_key,
+                provider_error_code: err.normalized.provider_error_code,
+                safe_metadata: err.normalized.safe_metadata,
+              },
+            });
+          }
+          throw err;
+        }
+
+        responseBody = await sql.begin(async (_tx) => {
+          const tx = _tx as unknown as TxSql;
+          const checkoutRows = await tx<PaymentIntentRow[]>`
+            UPDATE commerce_payment_intents
+               SET checkout_url = ${providerResult.checkout_url},
+                   checkout_expires_at = ${providerResult.expires_at}::timestamptz,
+                   provider_order_id = COALESCE(${providerResult.provider_order_id ?? null}, provider_order_id),
+                   status = ${'checkout_created'},
+                   provider_raw_status = ${providerResult.raw_status},
+                   provider_metadata = COALESCE(provider_metadata, '{}'::jsonb)
+                     || ${tx.json(asJson(providerResult.provider_metadata ?? {}))},
+                   updated_at = NOW()
+             WHERE id = ${paymentIntent.id}
+               AND tenant_id = ${tenantId}
+               AND status = ${paymentIntent.status}
+            RETURNING id, tenant_id, merchant_id, agent_id, cart_id, passport_jti,
+                      amount, currency, provider, provider_environment,
+                      provider_payment_id, provider_order_id, checkout_url, checkout_expires_at, status,
+                      line_items_snapshot, idempotency_key_hash, provider_metadata,
+                      provider_raw_status, policy_version, decision_id,
+                      expires_at, reconciled_at, last_reconciliation_attempt_at,
+                      last_reconciliation_error, last_reconciliation_retryable,
+                      created_at, updated_at
+          `;
+          const checkoutCreated = checkoutRows[0];
+          if (!checkoutCreated) {
+            throw new CommerceHttpError(409, 'payment_status_changed',
+              'Payment intent status changed before checkout link creation completed', { retryable: true });
+          }
+          const pendingRows = await tx<PaymentIntentRow[]>`
+            UPDATE commerce_payment_intents
+               SET status = ${'payment_pending'},
+                   provider_metadata = COALESCE(provider_metadata, '{}'::jsonb)
+                     || ${tx.json(asJson({ checkout_link_state: 'payment_pending' }))},
+                   updated_at = NOW()
+             WHERE id = ${checkoutCreated.id}
+               AND tenant_id = ${tenantId}
+               AND status = ${'checkout_created'}
+            RETURNING id, tenant_id, merchant_id, agent_id, cart_id, passport_jti,
+                      amount, currency, provider, provider_environment,
+                      provider_payment_id, provider_order_id, checkout_url, checkout_expires_at, status,
+                      line_items_snapshot, idempotency_key_hash, provider_metadata,
+                      provider_raw_status, policy_version, decision_id,
+                      expires_at, reconciled_at, last_reconciliation_attempt_at,
+                      last_reconciliation_error, last_reconciliation_retryable,
+                      created_at, updated_at
+          `;
+          const updated = pendingRows[0];
+          if (!updated) {
+            throw new CommerceHttpError(409, 'payment_status_changed',
+              'Payment intent status changed before entering payment pending state', { retryable: true });
+          }
+          const audit = await appendCommerceAudit(tx as unknown as Sql, {
             tenantId,
-            merchantId: paymentIntent.merchant_id,
-            agentId: paymentIntent.agent_id,
-            paymentIntentId: paymentIntent.id,
-            providerKey: paymentIntent.provider,
-            providerPaymentIdRef: hashedReference(paymentIntent.provider_payment_id, 'provider_payment'),
-            errorCode: err.normalized.code,
+            merchantId: updated.merchant_id,
+            agentId: updated.agent_id,
+            eventType: 'checkout_link.created',
+            resourceType: 'commerce_payment_intent',
+            resourceId: updated.id,
+            passportJti: checkoutPassportJti,
+            policyVersion: checkoutPolicyVersion,
+            decisionId: checkoutDecisionId,
             idempotencyKeyHash: idempotency.keyHash,
-          }), 'commerce.checkout_link.provider_error');
-          throw new CommerceHttpError(503, err.normalized.code, err.normalized.message, {
-            retryable: err.normalized.retryable,
-            details: {
-              provider_key: err.normalized.provider_key,
-              provider_error_code: err.normalized.provider_error_code,
-              safe_metadata: err.normalized.safe_metadata,
+            requestId: request.id,
+            metadata: {
+              provider_key: updated.provider,
+              provider_payment_id: updated.provider_payment_id,
+              checkout_expires_at: updated.checkout_expires_at ?? null,
+              status: updated.status,
+              state_transitions: ['authorized->checkout_created', 'checkout_created->payment_pending'],
             },
           });
+          const response = {
+            data: normalizePaymentIntent(updated),
+            audit_event_id: audit.id,
+          };
+          await commitCommerceIdempotencyResult(tx as unknown as Sql, {
+            recordId: idempotency.recordId,
+            scope: idempotencyScope,
+            keyHash: idempotency.keyHash,
+            requestBodyHash: idempotency.requestBodyHash,
+            statusCode: 201,
+            responseBody: response,
+          });
+          return response;
+        });
+      } catch (err) {
+        if (idempotency.claimed) {
+          await releaseCommerceIdempotencyClaim(sql, idempotency.recordId).catch(() => {});
         }
         throw err;
       }
-
-      const responseBody = await sql.begin(async (_tx) => {
-        const tx = _tx as unknown as TxSql;
-        const checkoutRows = await tx<PaymentIntentRow[]>`
-          UPDATE commerce_payment_intents
-             SET checkout_url = ${providerResult.checkout_url},
-                 checkout_expires_at = ${providerResult.expires_at}::timestamptz,
-                 provider_order_id = COALESCE(${providerResult.provider_order_id ?? null}, provider_order_id),
-                 status = ${'checkout_created'},
-                 provider_raw_status = ${providerResult.raw_status},
-                 provider_metadata = COALESCE(provider_metadata, '{}'::jsonb)
-                   || ${tx.json(asJson(providerResult.provider_metadata ?? {}))},
-                 updated_at = NOW()
-           WHERE id = ${paymentIntent.id}
-             AND tenant_id = ${tenantId}
-             AND status = ${paymentIntent.status}
-          RETURNING id, tenant_id, merchant_id, agent_id, cart_id, passport_jti,
-                    amount, currency, provider, provider_environment,
-                    provider_payment_id, provider_order_id, checkout_url, checkout_expires_at, status,
-                    line_items_snapshot, idempotency_key_hash, provider_metadata,
-                    provider_raw_status, policy_version, decision_id,
-                    expires_at, reconciled_at, last_reconciliation_attempt_at,
-                    last_reconciliation_error, last_reconciliation_retryable,
-                    created_at, updated_at
-        `;
-        const checkoutCreated = checkoutRows[0];
-        if (!checkoutCreated) {
-          throw new CommerceHttpError(409, 'payment_status_changed',
-            'Payment intent status changed before checkout link creation completed', { retryable: true });
-        }
-        const pendingRows = await tx<PaymentIntentRow[]>`
-          UPDATE commerce_payment_intents
-             SET status = ${'payment_pending'},
-                 provider_metadata = COALESCE(provider_metadata, '{}'::jsonb)
-                   || ${tx.json(asJson({ checkout_link_state: 'payment_pending' }))},
-                 updated_at = NOW()
-           WHERE id = ${checkoutCreated.id}
-             AND tenant_id = ${tenantId}
-             AND status = ${'checkout_created'}
-          RETURNING id, tenant_id, merchant_id, agent_id, cart_id, passport_jti,
-                    amount, currency, provider, provider_environment,
-                    provider_payment_id, provider_order_id, checkout_url, checkout_expires_at, status,
-                    line_items_snapshot, idempotency_key_hash, provider_metadata,
-                    provider_raw_status, policy_version, decision_id,
-                    expires_at, reconciled_at, last_reconciliation_attempt_at,
-                    last_reconciliation_error, last_reconciliation_retryable,
-                    created_at, updated_at
-        `;
-        const updated = pendingRows[0];
-        if (!updated) {
-          throw new CommerceHttpError(409, 'payment_status_changed',
-            'Payment intent status changed before entering payment pending state', { retryable: true });
-        }
-        const audit = await appendCommerceAudit(tx as unknown as Sql, {
-          tenantId,
-          merchantId: updated.merchant_id,
-          agentId: updated.agent_id,
-          eventType: 'checkout_link.created',
-          resourceType: 'commerce_payment_intent',
-          resourceId: updated.id,
-          passportJti: checkoutPassportJti,
-          policyVersion: checkoutPolicyVersion,
-          decisionId: checkoutDecisionId,
-          idempotencyKeyHash: idempotency.keyHash,
-          requestId: request.id,
-          metadata: {
-            provider_key: updated.provider,
-            provider_payment_id: updated.provider_payment_id,
-            checkout_expires_at: updated.checkout_expires_at ?? null,
-            status: updated.status,
-            state_transitions: ['authorized->checkout_created', 'checkout_created->payment_pending'],
-          },
-        });
-        const response = {
-          data: normalizePaymentIntent(updated),
-          audit_event_id: audit.id,
-        };
-        await commitCommerceIdempotencyResult(tx as unknown as Sql, {
-          recordId: idempotency.recordId,
-          scope: idempotencyScope,
-          keyHash: idempotency.keyHash,
-          requestBodyHash: idempotency.requestBodyHash,
-          statusCode: 201,
-          responseBody: response,
-        });
-        return response;
-      });
 
       commerceCriticalFlowTotal.labels('checkout_link.create', 'success', '').inc();
       request.log.info(commerceLogContext({

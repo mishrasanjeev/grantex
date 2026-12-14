@@ -23,6 +23,10 @@ interface MerchantWebhookSourceRow {
   status: 'active' | 'disabled';
   secret_hash: string;
   encrypted_secret: string;
+  merchant_disabled_at?: Date | string | null;
+  agentic_commerce_enabled?: boolean;
+  default_currency?: string | null;
+  tenant_status?: 'active' | 'disabled';
 }
 
 interface MerchantWebhookEventRow {
@@ -321,10 +325,18 @@ async function loadWebhookSource(
   sourceKey: string,
 ): Promise<MerchantWebhookSourceRow | null> {
   const rows = await sql<MerchantWebhookSourceRow[]>`
-    SELECT tenant_id, merchant_id, source_key, status, secret_hash, encrypted_secret
-      FROM commerce_webhook_sources
-     WHERE merchant_id = ${merchantId}
-       AND source_key = ${sourceKey}
+    SELECT s.tenant_id, s.merchant_id, s.source_key, s.status, s.secret_hash, s.encrypted_secret,
+           m.disabled_at AS merchant_disabled_at,
+           m.agentic_commerce_enabled,
+           m.default_currency,
+           t.status AS tenant_status
+      FROM commerce_webhook_sources s
+      JOIN commerce_merchants m
+        ON m.tenant_id = s.tenant_id AND m.id = s.merchant_id
+      JOIN commerce_tenants t
+        ON t.id = s.tenant_id
+     WHERE s.merchant_id = ${merchantId}
+       AND s.source_key = ${sourceKey}
      LIMIT 1
   `;
   return rows[0] ?? null;
@@ -342,7 +354,7 @@ async function insertMerchantWebhookEvent(
     processingStatus: 'received' | 'processed' | 'ignored' | 'failed';
     processingError?: string;
   },
-): Promise<string> {
+): Promise<string | null> {
   const id = newCommerceWebhookEventId();
   const rows = await tx<Array<{ id: string }>>`
     INSERT INTO commerce_merchant_webhook_events (
@@ -358,10 +370,12 @@ async function insertMerchantWebhookEvent(
       ${input.parsed.occurred_at}, ${input.receivedAt},
       ${input.processingStatus === 'received' ? null : input.receivedAt}
     )
-    ON CONFLICT (tenant_id, merchant_id, source_key, provider_event_id) DO NOTHING
+    ON CONFLICT (tenant_id, merchant_id, source_key, provider_event_id)
+      WHERE signature_validation_status = 'valid'
+    DO NOTHING
     RETURNING id
   `;
-  return rows[0]?.id ?? id;
+  return rows[0]?.id ?? null;
 }
 
 async function recordRejectedMerchantWebhook(
@@ -396,7 +410,7 @@ async function recordRejectedMerchantWebhook(
       merchantId: input.source.merchant_id,
       eventType: input.auditEventType,
       resourceType: 'commerce_merchant_webhook_event',
-      resourceId: eventId,
+      resourceId: eventId ?? '(rejected)',
       requestId: request.id,
       metadata: {
         source_key: input.source.source_key,
@@ -415,11 +429,15 @@ async function upsertCatalogProductFromWebhook(
   input: {
     tenantId: string;
     merchantId: string;
+    defaultCurrency?: string | null;
     occurredAt: string;
     product: ProductInput;
   },
 ): Promise<{ productInternalId: string; productRef: string; variantCount: number }> {
   const product = input.product;
+  const fallbackCurrency = input.defaultCurrency && input.defaultCurrency.length > 0
+    ? input.defaultCurrency
+    : 'INR';
   const productRows = await tx<Array<{ id: string }>>`
     INSERT INTO commerce_products (
       id, tenant_id, merchant_id, product_id, title, brand, description,
@@ -467,9 +485,9 @@ async function upsertCatalogProductFromWebhook(
         ${isString(rawVariant.parent_sku) ? rawVariant.parent_sku as string : null},
         ${isString(rawVariant.model) ? rawVariant.model as string : null},
         ${isString(rawVariant.variant_title) ? rawVariant.variant_title as string : null},
-        ${JSON.stringify(isPlainObject(rawVariant.attributes) ? rawVariant.attributes : {})}::jsonb,
+        ${tx.json((isPlainObject(rawVariant.attributes) ? rawVariant.attributes : {}) as postgres.JSONValue)},
         ${asInt(rawVariant.price_amount) as number},
-        ${isString(rawVariant.currency) ? rawVariant.currency as string : 'INR'},
+        ${isString(rawVariant.currency) ? rawVariant.currency as string : fallbackCurrency},
         ${typeof rawVariant.tax_inclusive === 'boolean' ? rawVariant.tax_inclusive : true},
         ${isString(rawVariant.gst_slab) ? rawVariant.gst_slab as string : null},
         ${typeof rawVariant.tax_rate === 'number' ? rawVariant.tax_rate : null},
@@ -565,7 +583,15 @@ export async function commerceMerchantWebhookRoutes(app: FastifyInstance): Promi
           'Webhook source not found for this merchant');
       }
 
-      if (source.status !== 'active') {
+      if (source.status !== 'active'
+        || (source.tenant_status !== undefined && source.tenant_status !== 'active')
+        || (source.merchant_disabled_at !== undefined && source.merchant_disabled_at !== null)
+        || source.agentic_commerce_enabled === false) {
+        const disabledCode = source.status !== 'active'
+          ? 'webhook_source_disabled'
+          : source.tenant_status !== undefined && source.tenant_status !== 'active'
+            ? 'tenant_disabled'
+            : 'merchant_disabled';
         const auditEventId = await recordRejectedMerchantWebhook(sql, request, {
           source,
           parsed,
@@ -574,11 +600,14 @@ export async function commerceMerchantWebhookRoutes(app: FastifyInstance): Promi
           signatureStatus: 'blocked',
           replayStatus: 'fresh',
           processingStatus: 'ignored',
-          errorCode: 'webhook_source_disabled',
+          errorCode: disabledCode,
           auditEventType: 'protected_action.denied',
         });
-        throw new CommerceHttpError(403, 'webhook_source_disabled',
-          'Webhook source is disabled', { auditEventId, retryable: false });
+        throw new CommerceHttpError(403, disabledCode,
+          disabledCode === 'webhook_source_disabled'
+            ? 'Webhook source is disabled'
+            : 'Merchant or tenant is disabled for commerce webhooks',
+          { auditEventId, retryable: false });
       }
 
       const timestampHeader = headerValue(request, TIMESTAMP_HEADER);
@@ -642,6 +671,7 @@ export async function commerceMerchantWebhookRoutes(app: FastifyInstance): Promi
            AND merchant_id = ${source.merchant_id}
            AND source_key = ${source.source_key}
            AND provider_event_id = ${parsed.event_id}
+           AND signature_validation_status = 'valid'
          LIMIT 1
       `;
       if (duplicate[0]) {
@@ -703,6 +733,9 @@ export async function commerceMerchantWebhookRoutes(app: FastifyInstance): Promi
           replayStatus: 'fresh',
           processingStatus: 'received',
         });
+        if (!webhookEventId) {
+          return { duplicate: true as const };
+        }
         const receivedAudit = await appendCommerceAudit(tx as unknown as Sql, {
           tenantId: source.tenant_id,
           merchantId: source.merchant_id,
@@ -720,6 +753,7 @@ export async function commerceMerchantWebhookRoutes(app: FastifyInstance): Promi
         const catalog = await upsertCatalogProductFromWebhook(tx, {
           tenantId: source.tenant_id,
           merchantId: source.merchant_id,
+          defaultCurrency: source.default_currency ?? null,
           occurredAt: validated.value.occurredAt,
           product: validated.value.product,
         });
@@ -747,12 +781,24 @@ export async function commerceMerchantWebhookRoutes(app: FastifyInstance): Promi
           },
         });
         return {
+          duplicate: false as const,
           webhookEventId,
           receivedAuditEventId: receivedAudit.id,
           catalogAuditEventId: catalogAudit.id,
           catalog,
         };
       });
+
+      if (result.duplicate) {
+        return reply.status(200).send({
+          data: {
+            status: 'duplicate',
+            event_id: validated.value.eventId,
+            processing_status: 'processed',
+          },
+          audit_event_id: null,
+        });
+      }
 
       return reply.status(200).send({
         data: {
