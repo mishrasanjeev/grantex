@@ -69,7 +69,10 @@ async function art12RecordKeeping(sql: Sql, developerId: string, from: Date, to:
     ORDER BY timestamp ASC, id ASC
     LIMIT ${EVIDENCE_CHAIN_VERIFY_LIMIT}
   `;
-  const integrity: ChainIntegrity = verifyChain(chainRows as unknown as Row[]);
+  const oldestRaw = oldest?.['oldest'];
+  const oldestMs = oldestRaw ? new Date(oldestRaw as string | Date).getTime() : null;
+  const includesGenesis = oldestMs === null || Number.isNaN(oldestMs) || oldestMs >= from.getTime();
+  const integrity: ChainIntegrity = verifyChain(chainRows as unknown as Row[], { requireGenesis: includesGenesis });
   const chainComplete = chainRows.length === eventCount;
   const actions = await sql`
     SELECT action, COUNT(*)::int AS n FROM audit_entries

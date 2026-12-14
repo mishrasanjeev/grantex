@@ -468,4 +468,36 @@ describe('computeAuditHash', () => {
     expect(matchStoredAuditHash(fields, '0'.repeat(64))).toBeNull();
     expect(auditMetadataForResponse(fields.metadata)).toBe(fields.metadata);
   });
+
+  it('keeps POST /v1/audit/log (timestamp, id) monotonic when head is ahead of local clock (C-18)', async () => {
+    const futureTs = new Date(Date.now() + 60_000).toISOString();
+    const headId = 'alog_01ZZZZZZZZZZZZZZZZZZZZZZZA';
+    sqlMock.mockClear();
+    seedAuth();
+    sqlMock.mockResolvedValueOnce([]); // subscription
+    sqlMock.mockResolvedValueOnce([]); // advisory lock 0
+    sqlMock.mockResolvedValueOnce([{ count: '1' }]);
+    sqlMock.mockResolvedValueOnce([{ id: headId, hash: 'h_head', timestamp: futureTs }]);
+    sqlMock.mockResolvedValueOnce([{ ...auditEntry, id: 'alog_01ZZZZZZZZZZZZZZZZZZZZZZZB', timestamp: futureTs, previous_hash: 'h_head' }]);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/audit/log',
+      headers: authHeader(),
+      payload: {
+        agentId: TEST_AGENT.id,
+        agentDid: TEST_AGENT.did,
+        grantId: TEST_GRANT.id,
+        principalId: 'user_123',
+        action: 'invoke',
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const insertCall = sqlMock.mock.calls.find((c) => Array.isArray(c[0]) && c[0].join(' ').includes('INSERT INTO audit_entries'));
+    expect(insertCall).toBeDefined();
+    const insertedId = insertCall![1] as string;
+    const insertedTs = insertCall![11] as string;
+    expect(insertedTs).toBe(futureTs);
+    expect(insertedId > headId).toBe(true);
+  });
 });

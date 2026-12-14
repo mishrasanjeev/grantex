@@ -226,7 +226,10 @@ describePostgres('the eu-ai-act-evidence export', () => {
     const grantId = await newGrant(tenant, tenant.agents[0]!);
     const entryId = await auditEntry(tenant, grantId, tenant.agents[0]!);
     await auditEntry(tenant, grantId, tenant.agents[0]!);
-    await sql`UPDATE audit_entries SET metadata = '{"order":"ord_forged"}'::jsonb WHERE id = ${entryId}`;
+    await sql.begin(async (tx) => {
+      await tx`SELECT set_config('grantex.allow_audit_mutation', 'true', true)`;
+      await tx`UPDATE audit_entries SET metadata = '{"order":"ord_forged"}'::jsonb WHERE id = ${entryId}`;
+    });
 
     const body = await exportOf(tenant, { type: 'eu-ai-act-evidence' });
 

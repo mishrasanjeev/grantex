@@ -16,7 +16,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type postgres from 'postgres';
 import { ulid } from 'ulid';
 import { computeAuditHash } from '../hash.js';
-import { newAuditEntryId } from '../ids.js';
+import { nextStamp } from '../evidence-service/service.js';
 import { decrypt, encrypt } from '../vault-crypto.js';
 import { computeActionHash, type DecisionAction } from './action.js';
 import { canonicalize } from './canonical.js';
@@ -164,15 +164,27 @@ export interface DecisionAuditEntry {
  */
 export async function appendDecisionAudit(sql: Sql, entry: DecisionAuditEntry): Promise<string> {
   await sql`SELECT pg_advisory_xact_lock(hashtextextended(${entry.developerId}, 0))`;
-  const last = await sql<{ hash: string }[]>`
-    SELECT hash FROM audit_entries
+  const last = await sql<{ id: string; hash: string; timestamp: Date | string }[]>`
+    SELECT id, hash, timestamp FROM audit_entries
     WHERE developer_id = ${entry.developerId}
     ORDER BY timestamp DESC, id DESC
     LIMIT 1
   `;
-  const prevHash = last[0]?.hash ?? null;
-  const id = newAuditEntryId();
-  const timestamp = new Date().toISOString();
+  const head = last[0];
+  const prevHash = head?.hash ?? null;
+  const headTs = head?.timestamp !== undefined && head?.timestamp !== null
+    ? new Date(head.timestamp).getTime()
+    : 0;
+  const stamp = nextStamp(
+    {
+      hash: prevHash,
+      timestampMs: Number.isFinite(headTs) ? headTs : 0,
+      id: typeof head?.id === 'string' ? head.id : null,
+    },
+    new Date(),
+  );
+  const id = stamp.id;
+  const timestamp = stamp.timestamp;
   const fields = {
     id,
     agentId: entry.agentId ?? '',

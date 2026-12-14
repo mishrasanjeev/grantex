@@ -394,4 +394,33 @@ describe('DELETE /scim/v2/Users/:id', () => {
 
     expect(res.statusCode).toBe(404);
   });
+
+  it('revokes active sso_sessions atomically when deactivating via PATCH/PUT or deleting a user (C-09)', async () => {
+    sqlMock.mockClear();
+    seedScimToken();
+    sqlMock.mockResolvedValueOnce([{ ...SCIM_USER_ROW, active: false }]);
+    sqlMock.mockResolvedValueOnce([]); // DELETE FROM sso_sessions
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: '/scim/v2/Users/scimuser_01',
+      headers: { authorization: 'Bearer scim-test-token', 'content-type': 'application/json' },
+      payload: { Operations: [{ op: 'replace', path: 'active', value: false }] },
+    });
+    expect(patchRes.statusCode).toBe(200);
+    const patchSql = sqlMock.mock.calls.map((c) => Array.isArray(c[0]) ? c[0].join('?') : String(c[0])).join('\n');
+    expect(patchSql).toContain('DELETE FROM sso_sessions');
+
+    sqlMock.mockClear();
+    seedScimToken();
+    sqlMock.mockResolvedValueOnce([{ id: 'scimuser_01' }]);
+    sqlMock.mockResolvedValueOnce([]); // DELETE FROM sso_sessions
+    const delRes = await app.inject({
+      method: 'DELETE',
+      url: '/scim/v2/Users/scimuser_01',
+      headers: { authorization: 'Bearer scim-test-token' },
+    });
+    expect(delRes.statusCode).toBe(204);
+    const delSql = sqlMock.mock.calls.map((c) => Array.isArray(c[0]) ? c[0].join('?') : String(c[0])).join('\n');
+    expect(delSql).toContain('DELETE FROM sso_sessions');
+  });
 });

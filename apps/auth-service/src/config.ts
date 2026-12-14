@@ -238,6 +238,12 @@ export const config = {
    * cascades revocation across the underlying grant tree (default false).
    */
   get v1RefreshReuseRevokesGrant() { return process.env['GRANTEX_V1_REFRESH_REUSE_REVOKES_GRANT'] === 'true'; },
+  /**
+   * When enabled, SCIM user deactivation (`active: false`) or deletion also
+   * cascade-revokes that principal's active and suspended grants (default false;
+   * active SSO sessions are always revoked unconditionally).
+   */
+  get scimDeprovisionRevokesGrants() { return process.env['SCIM_DEPROVISION_REVOKES_GRANTS'] === 'true'; },
   get agentConsentRetentionGuardEnabled() { return process.env['AGENT_CONSENT_RETENTION_GUARD_ENABLED'] === 'true'; },
   /**
    * Read `delivery: 'reference'` on POST /v1/vault/credentials/exchange and hand out a

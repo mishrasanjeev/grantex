@@ -3,8 +3,8 @@ import type postgres from 'postgres';
 import { getSql, type TxSql } from '../db/client.js';
 import { toAuditEntryResponse } from '../lib/audit-entry.js';
 import { reservedAuditError } from '../lib/audit-reserved.js';
-import { newAuditEntryId } from '../lib/ids.js';
 import { computeAuditHash } from '../lib/hash.js';
+import { nextStamp } from '../lib/evidence-service/service.js';
 import { PLAN_LIMITS, resolveEffectivePlan } from '../lib/plans.js';
 import { signAuditCheckpoint } from '../lib/crypto.js';
 import { ulid } from 'ulid';
@@ -79,15 +79,26 @@ export async function auditRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const lastRows = await tx`
-        SELECT hash FROM audit_entries
+        SELECT id, hash, timestamp FROM audit_entries
         WHERE developer_id = ${developerId}
         ORDER BY timestamp DESC, id DESC
         LIMIT 1
       `;
-      const prevHash = lastRows[0] ? (lastRows[0]['hash'] as string) : null;
-
-      const id = newAuditEntryId();
-      const timestamp = new Date().toISOString();
+      const last = lastRows[0];
+      const prevHash = last ? (last['hash'] as string) : null;
+      const headTs = last?.['timestamp'] !== undefined && last?.['timestamp'] !== null
+        ? new Date(last['timestamp'] as string | Date).getTime()
+        : 0;
+      const stamp = nextStamp(
+        {
+          hash: prevHash,
+          timestampMs: Number.isFinite(headTs) ? headTs : 0,
+          id: typeof last?.['id'] === 'string' ? last['id'] : null,
+        },
+        new Date(),
+      );
+      const id = stamp.id;
+      const timestamp = stamp.timestamp;
       const hash = computeAuditHash({
         id,
         agentId,

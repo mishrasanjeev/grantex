@@ -26,12 +26,25 @@ export interface ChainIntegrity {
  * database leaves every stored hash and link untouched, so the export still
  * reports `valid: true` while the record it attests to has been rewritten.
  */
-export function verifyChain(entries: Array<Record<string, unknown>>): ChainIntegrity {
+export function verifyChain(
+  entries: Array<Record<string, unknown>>,
+  options?: { requireGenesis?: boolean },
+): ChainIntegrity {
+  const requireGenesis = options?.requireGenesis ?? true;
   let prevHash: string | null = null;
 
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i]!;
     const entryPrevHash = (entry['previous_hash'] as string | null) ?? null;
+
+    if (i === 0 && requireGenesis && entryPrevHash !== null) {
+      return {
+        valid: false,
+        checkedEntries: 0,
+        firstBrokenAt: entry['id'] as string,
+        reason: 'link',
+      };
+    }
 
     if (prevHash !== null && entryPrevHash !== prevHash) {
       return {
@@ -309,7 +322,10 @@ export async function complianceRoutes(app: FastifyInstance): Promise<void> {
       updatedAt: r['updated_at'],
     }));
 
-    const chainIntegrity = verifyChain(auditRows as Array<Record<string, unknown>>);
+    const chainIntegrity = verifyChain(
+      auditRows as Array<Record<string, unknown>>,
+      { requireGenesis: since === null },
+    );
 
     return reply.send({
       meta: {
