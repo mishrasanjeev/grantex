@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { SignJWT } from 'jose';
-import { getSql, queries, type TxSql } from '../db/client.js';
-import { getKeyPair, getEdKeyPair, parseExpiresIn } from '../lib/crypto.js';
+import { getSql, type TxSql } from '../db/client.js';
+import { getKeyPair, parseExpiresIn } from '../lib/crypto.js';
 import { allocateStatusListIndex, setRevocationBits } from '../lib/vc.js';
 import { emitEvent } from '../lib/events.js';
 import {
@@ -51,15 +51,16 @@ export async function passportRoutes(app: FastifyInstance): Promise<void> {
   app.post<{ Body: IssuePassportBody }>(
     '/v1/passport/issue',
     async (request, reply) => {
+      const body = (request.body ?? {}) as Partial<IssuePassportBody>;
       const {
         agentId,
         grantId,
         allowedMPPCategories,
         maxTransactionAmount,
-      } = request.body;
-      const paymentRails = request.body.paymentRails ?? ['tempo'];
-      const expiresIn = request.body.expiresIn ?? '24h';
-      const parentPassportId = request.body.parentPassportId;
+      } = body;
+      const paymentRails = body.paymentRails ?? ['tempo'];
+      const expiresIn = body.expiresIn ?? '24h';
+      const parentPassportId = body.parentPassportId;
       const developerId = request.developer.id;
 
       if (!agentId || !grantId || !allowedMPPCategories || !maxTransactionAmount) {
@@ -124,15 +125,15 @@ export async function passportRoutes(app: FastifyInstance): Promise<void> {
 
       const sql = getSql();
 
-      // Validate agent belongs to developer
+      // Validate agent belongs to developer and is active
       const agentRows = await sql`
         SELECT id, did FROM agents
-        WHERE id = ${agentId} AND developer_id = ${developerId}
+        WHERE id = ${agentId} AND developer_id = ${developerId} AND status = 'active'
       `;
       const agent = agentRows[0];
       if (!agent) {
         return reply.status(400).send({
-          message: 'Agent not found or not owned by developer',
+          message: 'Agent not found, inactive, or not owned by developer',
           code: 'INVALID_AGENT',
           requestId: request.id,
         });
@@ -193,12 +194,21 @@ export async function passportRoutes(app: FastifyInstance): Promise<void> {
       // Validate budget whenever an allocation exists — including one that
       // is fully spent (remaining_budget = 0). Filtering on `> 0` here made an
       // exhausted budget look like "no budget", letting any amount be minted.
-      const budgetRows = await sql<{ remaining_budget: string | number }[]>`
-        SELECT remaining_budget FROM budget_allocations
+      const budgetRows = await sql<{ remaining_budget: string | number; currency?: string | null }[]>`
+        SELECT remaining_budget, currency FROM budget_allocations
         WHERE grant_id = ${grantId}
         LIMIT 1
       `;
       if (budgetRows[0]) {
+        const budgetCurrency = budgetRows[0].currency;
+        if (typeof budgetCurrency === 'string' && budgetCurrency.length > 0
+            && budgetCurrency.toUpperCase() !== maxTransactionAmount.currency.toUpperCase()) {
+          return reply.status(400).send({
+            message: `maxTransactionAmount currency (${maxTransactionAmount.currency}) does not match grant budget currency (${budgetCurrency})`,
+            code: 'CURRENCY_MISMATCH',
+            requestId: request.id,
+          });
+        }
         const remaining = Number(budgetRows[0].remaining_budget);
         if (!Number.isFinite(remaining) || maxTransactionAmount.amount > remaining) {
           return reply.status(400).send({
@@ -273,7 +283,9 @@ export async function passportRoutes(app: FastifyInstance): Promise<void> {
         },
       };
 
-      // Sign with the platform signing key, use Ed25519 if available for proof
+      // Sign with the platform signing key and advertise the exact matching
+      // JWS proof type and verificationMethod key id so verifiers resolve
+      // the signing key consistently.
       const { privateKey, kid, alg } = getKeyPair();
       const vcJwt = await new SignJWT(vcPayload)
         .setProtectedHeader({ alg, kid, typ: 'JWT' })
@@ -284,11 +296,7 @@ export async function passportRoutes(app: FastifyInstance): Promise<void> {
         .setExpirationTime(Math.floor(expiresAt.getTime() / 1000))
         .sign(privateKey);
 
-      // Build the full credential JSON
-      const edKeyPair = getEdKeyPair();
-      const proofVerificationMethod = edKeyPair
-        ? `${issuerDid}#${edKeyPair.kid}`
-        : `${issuerDid}#${kid}`;
+      const proofVerificationMethod = `${issuerDid}#${kid}`;
 
       const credential = {
         '@context': [
@@ -303,7 +311,7 @@ export async function passportRoutes(app: FastifyInstance): Promise<void> {
         credentialSubject,
         credentialStatus,
         proof: {
-          type: 'Ed25519Signature2020',
+          type: 'JsonWebSignature2020',
           created: now.toISOString(),
           verificationMethod: proofVerificationMethod,
           proofPurpose: 'assertionMethod',
@@ -315,56 +323,16 @@ export async function passportRoutes(app: FastifyInstance): Promise<void> {
         JSON.stringify(credential),
       ).toString('base64url');
 
-      if (!issuanceFreezeEnforced()) {
-        // The emergency stop is off: the path as it always was, two separate
-        // writes on the pool. A failed credential insert leaves the passport
-        // row behind, as it did before the lockout existed (FINDINGS G-70).
-        // Store in database
-        await sql`
-          INSERT INTO mpp_passports (
-            id, developer_id, agent_id, grant_id, principal_id, agent_did,
-            organization_did, allowed_categories, max_amount, max_currency,
-            payment_rails, delegation_depth, parent_passport_id,
-            credential_jwt, encoded_credential, status,
-            status_list_id, status_list_idx, expires_at
-          )
-          VALUES (
-            ${passportId}, ${developerId}, ${agentId}, ${grantId}, ${principalId},
-            ${agentDid}, ${`did:web:${domain}`}, ${allowedMPPCategories},
-            ${maxTransactionAmount.amount}, ${maxTransactionAmount.currency || 'USDC'},
-            ${paymentRails}, ${delegationDepth}, ${parentPassportId ?? null},
-            ${vcJwt}, ${encodedCredential}, 'active',
-            ${statusListId}, ${statusListIdx}, ${expiresAt}
-          )
-        `;
-
-        // Also store in verifiable_credentials table for unified VC management
-        await sql`
-          INSERT INTO verifiable_credentials (
-            id, grant_id, developer_id, principal_id, agent_did,
-            credential_type, format, credential_jwt, status,
-            status_list_id, status_list_idx, expires_at
-          )
-          VALUES (
-            ${passportId}, ${grantId}, ${developerId}, ${principalId}, ${agentDid},
-            'AgentPassportCredential', 'agent-passport', ${vcJwt}, 'active',
-            ${statusListId}, ${statusListIdx}, ${expiresAt}
-          )
-        `;
-      } else {
-        // The emergency stop is on: both rows in one transaction, which reads
-        // the grant again, locked, and then checks the stop's lockout (a
-        // freeze over the grant, anything above it, its agent or its
-        // principal refuses the passport). A stop that revoked the grant
-        // since it was read above refuses the passport here, rather than let
-        // it be written under a grant no later sweep would start from. A
-        // lockout that lands after the check waits for this commit, so its
-        // sweep finds the credential and sets its status bit. A refused
-        // passport leaves its status-list index unused.
-        let refused = null as ReturnType<typeof issuanceRefusal>;
-        let grantStillActive = true;
-        await sql.begin(async (_tx) => {
-          const tx = _tx as unknown as TxSql;
+      // Always write both mpp_passports and verifiable_credentials atomically
+      // in one transaction so a failed insert can never leave a dangling
+      // passport without its unified revocation record. When the emergency
+      // stop is enforced, lock the grant row (FOR SHARE) and check issuance
+      // freezes inside the same transaction.
+      let refused = null as ReturnType<typeof issuanceRefusal>;
+      let grantStillActive = true;
+      await sql.begin(async (_tx) => {
+        const tx = _tx as unknown as TxSql;
+        if (issuanceFreezeEnforced()) {
           // FOR SHARE: concurrent passports from the grant do not wait on each
           // other, but a revocation of it waits for this one to commit. The
           // row lock comes before the lockout's, as on refresh and delegation,
@@ -385,56 +353,56 @@ export async function passportRoutes(app: FastifyInstance): Promise<void> {
             principalIds: [principalId],
             grantIds: [grantId],
           }, { path: 'passport', inTransaction: true, log: request.log });
+        }
 
-          await tx`
-            INSERT INTO mpp_passports (
-              id, developer_id, agent_id, grant_id, principal_id, agent_did,
-              organization_did, allowed_categories, max_amount, max_currency,
-              payment_rails, delegation_depth, parent_passport_id,
-              credential_jwt, encoded_credential, status,
-              status_list_id, status_list_idx, expires_at
-            )
-            VALUES (
-              ${passportId}, ${developerId}, ${agentId}, ${grantId}, ${principalId},
-              ${agentDid}, ${`did:web:${domain}`}, ${allowedMPPCategories},
-              ${maxTransactionAmount.amount}, ${maxTransactionAmount.currency || 'USDC'},
-              ${paymentRails}, ${delegationDepth}, ${parentPassportId ?? null},
-              ${vcJwt}, ${encodedCredential}, 'active',
-              ${statusListId}, ${statusListIdx}, ${expiresAt}
-            )
-          `;
+        await tx`
+          INSERT INTO mpp_passports (
+            id, developer_id, agent_id, grant_id, principal_id, agent_did,
+            organization_did, allowed_categories, max_amount, max_currency,
+            payment_rails, delegation_depth, parent_passport_id,
+            credential_jwt, encoded_credential, status,
+            status_list_id, status_list_idx, expires_at
+          )
+          VALUES (
+            ${passportId}, ${developerId}, ${agentId}, ${grantId}, ${principalId},
+            ${agentDid}, ${`did:web:${domain}`}, ${allowedMPPCategories},
+            ${maxTransactionAmount.amount}, ${maxTransactionAmount.currency || 'USDC'},
+            ${paymentRails}, ${delegationDepth}, ${parentPassportId ?? null},
+            ${vcJwt}, ${encodedCredential}, 'active',
+            ${statusListId}, ${statusListIdx}, ${expiresAt}
+          )
+        `;
 
-          // Also store in verifiable_credentials table for unified VC
-          // management. This is the row a revocation of the grant finds and
-          // sets the status bit for.
-          await tx`
-            INSERT INTO verifiable_credentials (
-              id, grant_id, developer_id, principal_id, agent_did,
-              credential_type, format, credential_jwt, status,
-              status_list_id, status_list_idx, expires_at
-            )
-            VALUES (
-              ${passportId}, ${grantId}, ${developerId}, ${principalId}, ${agentDid},
-              'AgentPassportCredential', 'agent-passport', ${vcJwt}, 'active',
-              ${statusListId}, ${statusListIdx}, ${expiresAt}
-            )
-          `;
-        }).catch((err: unknown) => {
-          // A refusal from the lockout check rolls the transaction back and
-          // is answered below; anything else propagates as it always did.
-          refused = issuanceRefusal(err);
-          if (refused === null) throw err;
+        // Also store in verifiable_credentials table for unified VC
+        // management. This is the row a revocation of the grant finds and
+        // sets the status bit for.
+        await tx`
+          INSERT INTO verifiable_credentials (
+            id, grant_id, developer_id, principal_id, agent_did,
+            credential_type, format, credential_jwt, status,
+            status_list_id, status_list_idx, expires_at
+          )
+          VALUES (
+            ${passportId}, ${grantId}, ${developerId}, ${principalId}, ${agentDid},
+            'AgentPassportCredential', 'agent-passport', ${vcJwt}, 'active',
+            ${statusListId}, ${statusListIdx}, ${expiresAt}
+          )
+        `;
+      }).catch((err: unknown) => {
+        // A refusal from the lockout check rolls the transaction back and
+        // is answered below; anything else propagates as it always did.
+        refused = issuanceRefusal(err);
+        if (refused === null) throw err;
+      });
+      if (refused !== null) {
+        return reply.status(refused.statusCode).send({ ...refused.body, requestId: request.id });
+      }
+      if (!grantStillActive) {
+        return reply.status(400).send({
+          message: 'Grant is not active or has expired',
+          code: 'INVALID_GRANT',
+          requestId: request.id,
         });
-        if (refused !== null) {
-          return reply.status(refused.statusCode).send({ ...refused.body, requestId: request.id });
-        }
-        if (!grantStillActive) {
-          return reply.status(400).send({
-            message: 'Grant is not active or has expired',
-            code: 'INVALID_GRANT',
-            requestId: request.id,
-          });
-        }
       }
 
       // Audit
@@ -567,27 +535,28 @@ export async function passportRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const revokedAt = new Date();
-
-      // Flip the StatusList2021 bit first. Marking the row revoked while the
-      // published status list still reads "active" would report success to the
-      // caller while every verifier keeps accepting the passport.
       const statusListId = passport['status_list_id'] as string | null;
       const statusListIdx = Number(passport['status_list_idx']);
-      if (statusListId && Number.isInteger(statusListIdx)) {
-        await setRevocationBits(queries(sql), statusListId, [statusListIdx]);
-      }
 
-      // Mark as revoked in mpp_passports
-      await sql`
-        UPDATE mpp_passports SET status = 'revoked', revoked_at = ${revokedAt}
-        WHERE id = ${id}
-      `;
+      // Atomically flip the StatusList2021 bit and mark both mpp_passports and
+      // verifiable_credentials revoked within one transaction so the published
+      // status list and both tables stay consistent.
+      await sql.begin(async (_tx) => {
+        const tx = _tx as unknown as TxSql;
+        if (statusListId && Number.isInteger(statusListIdx)) {
+          await setRevocationBits(tx, statusListId, [statusListIdx]);
+        }
 
-      // Mark as revoked in verifiable_credentials
-      await sql`
-        UPDATE verifiable_credentials SET status = 'revoked', revoked_at = ${revokedAt}
-        WHERE id = ${id}
-      `;
+        await tx`
+          UPDATE mpp_passports SET status = 'revoked', revoked_at = ${revokedAt}
+          WHERE id = ${id} AND developer_id = ${developerId}
+        `;
+
+        await tx`
+          UPDATE verifiable_credentials SET status = 'revoked', revoked_at = ${revokedAt}
+          WHERE id = ${id} AND developer_id = ${developerId}
+        `;
+      });
 
       // Audit
       emitEvent(developerId, 'passport.revoked', { passportId: id }).catch(() => {});

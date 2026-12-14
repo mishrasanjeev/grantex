@@ -9,9 +9,11 @@
 
 import { randomBytes, createHash } from 'node:crypto';
 import { SignJWT, jwtVerify, decodeJwt, decodeProtectedHeader } from 'jose';
+import { getSql, queries, type TxSql } from '../db/client.js';
 import { getKeyPair } from './crypto.js';
 import { resolvePlatformVerificationKey, SIGNING_ALGORITHMS } from './signing-keys.js';
 import { newVerifiableCredentialId } from './ids.js';
+import { allocateStatusListIndex, checkCredentialStatusList } from './vc.js';
 import { config } from '../config.js';
 
 // ── Types ───────────────────────────────────────────────────────────────────
@@ -25,11 +27,13 @@ export interface SDJWTIssueParams {
   expiresAt: Date;
   delegationDepth?: number;
   selectiveFields?: string[];
+  credentialStatus?: Record<string, unknown>;
 }
 
 export interface SDJWTVerifyResult {
   valid: boolean;
   vcId?: string;
+  revoked?: boolean;
   disclosedClaims?: Record<string, unknown>;
   error?: string;
 }
@@ -108,6 +112,7 @@ export async function issueSDJWT(params: SDJWTIssueParams): Promise<{
     scopes,
     expiresAt,
     delegationDepth = 0,
+    credentialStatus,
   } = params;
 
   const selectiveFields = params.selectiveFields ?? DEFAULT_SELECTIVE_FIELDS;
@@ -148,13 +153,14 @@ export async function issueSDJWT(params: SDJWTIssueParams): Promise<{
     _sd: sdDigests,
   };
 
-  const vcClaim = {
+  const vcClaim: Record<string, unknown> = {
     '@context': [
       'https://www.w3.org/ns/credentials/v2',
       'https://grantex.dev/ns/credentials/v1',
     ],
     type: ['VerifiableCredential', 'AgentGrantCredential'],
     credentialSubject,
+    ...(credentialStatus !== undefined ? { credentialStatus } : {}),
   };
 
   // Sign the issuer JWT
@@ -178,6 +184,46 @@ export async function issueSDJWT(params: SDJWTIssueParams): Promise<{
   const sdJwt = issuerJwt + '~' + disclosureStrings.join('~') + '~';
 
   return { vcId, sdJwt, disclosures: disclosureStrings };
+}
+
+/**
+ * Issue a revocable SD-JWT backed by a StatusList2021 slot and persisted in
+ * `verifiable_credentials` so `revokeVCsByGrantIds` revokes it atomically with
+ * its grant.
+ */
+export async function issueAndPersistSDJWT(
+  params: Omit<SDJWTIssueParams, 'credentialStatus'>,
+  tx?: TxSql,
+): Promise<{
+  vcId: string;
+  sdJwt: string;
+  disclosures: string[];
+  statusListIdx: number;
+}> {
+  const { listId: statusListId, index: statusListIdx } =
+    await allocateStatusListIndex(params.developerId, tx);
+  const credentialStatus = {
+    id: `${config.publicBaseUrl}/v1/credentials/status/${statusListId}#${statusListIdx}`,
+    type: 'StatusList2021Entry',
+    statusPurpose: 'revocation',
+    statusListIndex: String(statusListIdx),
+    statusListCredential: `${config.publicBaseUrl}/v1/credentials/status/${statusListId}`,
+  };
+  const issued = await issueSDJWT({ ...params, credentialStatus });
+  const sql = tx ?? queries(getSql());
+  await sql`
+    INSERT INTO verifiable_credentials (
+      id, grant_id, developer_id, principal_id, agent_did,
+      credential_type, format, credential_jwt, status,
+      status_list_id, status_list_idx, expires_at
+    )
+    VALUES (
+      ${issued.vcId}, ${params.grantId}, ${params.developerId}, ${params.principalId}, ${params.agentDid},
+      'AgentGrantCredential', 'sd-jwt', ${issued.sdJwt}, 'active',
+      ${statusListId}, ${statusListIdx}, ${params.expiresAt}
+    )
+  `;
+  return { ...issued, statusListIdx };
 }
 
 // ── SD-JWT Verification ─────────────────────────────────────────────────────
@@ -227,7 +273,7 @@ export async function verifySDJWT(
     disclosureStrings.push(part);
   }
 
-  // Verify the issuer JWT signature
+  // Verify the issuer JWT signature, issuer, and explicit SD-JWT typ (RFC 9901 §9.11)
 
   let decoded: Record<string, unknown>;
   try {
@@ -239,16 +285,27 @@ export async function verifySDJWT(
   const vcId = decoded['jti'] as string | undefined;
   const vcIdFields = vcId !== undefined ? { vcId } : {};
 
+  let protectedHeader: { typ?: string };
   try {
-    await jwtVerify(issuerJwt, resolvePlatformVerificationKey, {
+    const verified = await jwtVerify(issuerJwt, resolvePlatformVerificationKey, {
+      issuer: `did:web:${config.didWebDomain}`,
       algorithms: [...SIGNING_ALGORITHMS],
     });
+    protectedHeader = verified.protectedHeader;
   } catch (err) {
+    const code = (err as { code?: string } | null)?.code;
     const message = err instanceof Error ? err.message : 'Verification failed';
-    if (message.includes('exp') || message.includes('expired')) {
+    if (code === 'ERR_JWT_EXPIRED' || message.includes('"exp"') || message.includes('expired')) {
       return { valid: false, ...vcIdFields, error: 'SD-JWT expired' };
     }
     return { valid: false, ...vcIdFields, error: message };
+  }
+
+  // Strictly require `typ: 'vc+sd-jwt'` so a revoked VC-JWT (`typ: 'JWT'`),
+  // MPP passport, or grant token (`typ: 'at+jwt'`) cannot be replayed here by
+  // appending a trailing `~`.
+  if (protectedHeader.typ !== 'vc+sd-jwt') {
+    return { valid: false, ...vcIdFields, error: 'Invalid SD-JWT typ header' };
   }
 
   // Verify _sd_alg is present and supported
@@ -259,13 +316,34 @@ export async function verifySDJWT(
 
   // Extract the vc claim
   const vc = decoded['vc'] as Record<string, unknown> | undefined;
-  if (!vc) {
+  if (!vc || typeof vc !== 'object' || Array.isArray(vc)) {
     return { valid: false, ...vcIdFields, error: 'Missing vc claim' };
   }
 
   const credentialSubject = vc['credentialSubject'] as Record<string, unknown> | undefined;
-  if (!credentialSubject) {
+  if (!credentialSubject || typeof credentialSubject !== 'object' || Array.isArray(credentialSubject)) {
     return { valid: false, ...vcIdFields, error: 'Missing credentialSubject' };
+  }
+
+  const vcTypes = vc['type'];
+  if (!Array.isArray(vcTypes) || !vcTypes.includes('VerifiableCredential')) {
+    return { valid: false, ...vcIdFields, error: 'Invalid credential type' };
+  }
+
+  // Check revocation via StatusList2021 whenever the SD-JWT carries a status
+  // entry (or when strict revocation enforcement is enabled).
+  if (vc['credentialStatus'] !== undefined || config.vcStrictRevocationCheck) {
+    const statusCheck = await checkCredentialStatusList(vc['credentialStatus'], {
+      requirePresent: true,
+    });
+    if (!statusCheck.ok) {
+      return {
+        valid: false,
+        ...vcIdFields,
+        ...(statusCheck.revoked ? { revoked: true } : {}),
+        error: statusCheck.error ?? 'Credential status verification failed',
+      };
+    }
   }
 
   const sdDigests = credentialSubject['_sd'] as string[] | undefined;
@@ -280,7 +358,9 @@ export async function verifySDJWT(
     }
   }
 
-  // Process each disclosure
+  // Process each disclosure (RFC 9901 §7.1: reject duplicate disclosures and
+  // disclosures whose claim name collides with an already-present claim).
+  const seenDigests = new Set<string>();
   for (const encodedDisclosure of disclosureStrings) {
     const disclosure = decodeDisclosure(encodedDisclosure);
     if (!disclosure) {
@@ -292,10 +372,17 @@ export async function verifySDJWT(
     if (!sdDigests || !sdDigests.includes(digest)) {
       return { valid: false, ...vcIdFields, error: 'Disclosure hash not found in _sd array — possible tampering' };
     }
+    if (seenDigests.has(digest)) {
+      return { valid: false, ...vcIdFields, error: 'Duplicate disclosure' };
+    }
+    seenDigests.add(digest);
 
     // Block prototype pollution vectors
     if (disclosure.claimName === '__proto__' || disclosure.claimName === 'constructor' || disclosure.claimName === 'prototype') {
       return { valid: false, ...vcIdFields, error: `Forbidden claim name: ${disclosure.claimName}` };
+    }
+    if (Object.prototype.hasOwnProperty.call(disclosedClaims, disclosure.claimName)) {
+      return { valid: false, ...vcIdFields, error: `Duplicate disclosed claim: ${disclosure.claimName}` };
     }
     switch (disclosure.claimName) {
       case 'id':

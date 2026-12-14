@@ -5,6 +5,9 @@ import { signGrantToken, buildJwks, parseExpiresIn } from '../lib/crypto.js';
 import { newConsentBundleId, newGrantId, newTokenId, newOfflineAuditEntryId } from '../lib/ids.js';
 import { emitEvent } from '../lib/events.js';
 import { assertIssuanceOpen, issuanceRefusal } from '../lib/revocation/issuance-freeze.js';
+import { getPolicyBackend } from '../lib/policy-backend.js';
+import { PLAN_LIMITS, resolveEffectivePlan } from '../lib/plans.js';
+import { revokeGrantInTx, publishGrantRevocation, type RevokedGrantTree } from '../lib/revoke.js';
 import { config } from '../config.js';
 import {
   computeOfflineAuditEntryHash,
@@ -17,6 +20,8 @@ interface CreateBundleBody {
   agentId: string;
   userId: string;
   scopes: string[];
+  grantId?: string;
+  audience?: string;
   offlineTTL?: string;
   offlineAuditKeyAlgorithm?: string;
   deviceId?: string;
@@ -96,7 +101,7 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
     { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const body = (request.body ?? {}) as Partial<CreateBundleBody>;
-      const { agentId, userId, scopes } = body;
+      const { agentId, userId, scopes, grantId: requestedGrantId, audience: requestedAudience } = body;
       const offlineTTL = body.offlineTTL ?? '72h';
       const offlineAuditKeyAlgorithm = body.offlineAuditKeyAlgorithm ?? 'Ed25519';
       const deviceId = body.deviceId ?? null;
@@ -125,12 +130,33 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
           requestId: request.id,
         });
       }
+      if (requestedGrantId !== undefined && (typeof requestedGrantId !== 'string' || requestedGrantId.trim().length === 0)) {
+        return reply.status(400).send({
+          message: 'grantId must be a non-empty string when provided',
+          code: 'BAD_REQUEST',
+          requestId: request.id,
+        });
+      }
+      if (config.consentBundlesRequireExistingGrant && !requestedGrantId) {
+        return reply.status(400).send({
+          message: 'grantId referencing an active principal-approved grant is required',
+          code: 'GRANT_REQUIRED',
+          requestId: request.id,
+        });
+      }
+      if (requestedAudience !== undefined && (typeof requestedAudience !== 'string' || requestedAudience.length === 0 || requestedAudience.length > 1024)) {
+        return reply.status(400).send({
+          message: 'audience must be a non-empty string of at most 1024 characters',
+          code: 'BAD_REQUEST',
+          requestId: request.id,
+        });
+      }
 
       const sql = getSql();
 
       // Verify agent belongs to developer
       const agentRows = await sql`
-        SELECT id, did, scopes FROM agents
+        SELECT id, did, scopes, key_thumbprint, resource_servers FROM agents
         WHERE id = ${agentId} AND developer_id = ${developerId} AND status = 'active'
       `;
       const agent = agentRows[0];
@@ -152,6 +178,19 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
         });
       }
 
+      if (requestedAudience !== undefined) {
+        const registeredResources = Array.isArray(agent['resource_servers'])
+          ? agent['resource_servers'] as string[]
+          : [];
+        if (registeredResources.length > 0 && !registeredResources.includes(requestedAudience)) {
+          return reply.status(422).send({
+            message: `Audience '${requestedAudience}' is not registered for this agent`,
+            code: 'INVALID_AUDIENCE',
+            requestId: request.id,
+          });
+        }
+      }
+
       // Parse TTL
       let offlineSeconds: number;
       try {
@@ -171,18 +210,113 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
           requestId: request.id,
         });
       }
+      if (config.maxGrantLifetimeSeconds !== null && offlineSeconds > config.maxGrantLifetimeSeconds) {
+        return reply.status(422).send({
+          message: `offlineTTL exceeds the maximum grant lifetime of ${config.maxGrantLifetimeSeconds} seconds`,
+          code: 'INVALID_TTL',
+          requestId: request.id,
+        });
+      }
+
+      // Enforce policy backend (builtin, OPA, or Cedar) before issuing a bundle
+      const policyDecision = await getPolicyBackend().evaluate({
+        agentId,
+        principalId: userId,
+        scopes,
+        developerId,
+      });
+      if (policyDecision.effect === 'deny') {
+        return reply.status(403).send({
+          message: policyDecision.reason ?? 'Authorization denied by policy',
+          code: 'POLICY_DENIED',
+          requestId: request.id,
+        });
+      }
 
       const now = new Date();
-      const offlineExpiresAt = new Date(now.getTime() + offlineSeconds * 1000);
-      const grantExpiresAt = offlineExpiresAt;
+      let offlineExpiresAt = new Date(now.getTime() + offlineSeconds * 1000);
+      let grantId = requestedGrantId?.trim() ?? newGrantId();
+      let audience = requestedAudience;
+      const useExistingGrant = Boolean(requestedGrantId);
 
-      // Create a grant for this bundle
-      const grantId = newGrantId();
+      if (useExistingGrant) {
+        const existingGrantRows = await sql<{
+          id: string;
+          scopes: string[];
+          expires_at: string;
+          audience: string | null;
+        }[]>`
+          SELECT id, scopes, expires_at, audience
+          FROM grants
+          WHERE id = ${grantId}
+            AND developer_id = ${developerId}
+            AND agent_id = ${agentId}
+            AND principal_id = ${userId}
+            AND status = 'active'
+            AND expires_at > NOW()
+        `;
+        const existingGrant = existingGrantRows[0];
+        if (!existingGrant) {
+          return reply.status(404).send({
+            message: 'Active grant not found for this agent and user',
+            code: 'GRANT_NOT_FOUND',
+            requestId: request.id,
+          });
+        }
+        const grantScopes = existingGrant.scopes ?? [];
+        if (scopes.some((s) => !grantScopes.includes(s))) {
+          return reply.status(422).send({
+            message: 'Requested scopes exceed the existing grant scopes',
+            code: 'INVALID_SCOPES',
+            requestId: request.id,
+          });
+        }
+        if (existingGrant.audience !== null) {
+          if (audience !== undefined && audience !== existingGrant.audience) {
+            return reply.status(422).send({
+              message: 'Requested audience does not match the existing grant audience',
+              code: 'INVALID_AUDIENCE',
+              requestId: request.id,
+            });
+          }
+          audience = existingGrant.audience;
+        }
+        const existingExpiry = new Date(existingGrant.expires_at);
+        if (existingExpiry.getTime() < offlineExpiresAt.getTime()) {
+          offlineExpiresAt = existingExpiry;
+        }
+      } else if (config.consentBundlesRequireExistingGrant === false) {
+        // Enforce plan grant quota when minting a brand-new grant
+        const subRows = await sql<{ plan: string; status?: string }[]>`
+          SELECT plan, status FROM subscriptions WHERE developer_id = ${developerId}
+        `;
+        const plan = resolveEffectivePlan(subRows[0]);
+        const grantLimit = PLAN_LIMITS[plan].grants;
+        const countRows = await sql<{ count: string }[]>`
+          SELECT COUNT(*) AS count FROM grants
+          WHERE developer_id = ${developerId}
+            AND status = 'active'
+            AND expires_at > NOW()
+        `;
+        const grantCount = parseInt(countRows[0]?.count ?? '0', 10);
+        if (grantCount >= grantLimit) {
+          return reply.status(402).send({
+            message: `Plan limit reached: ${plan} plan allows ${grantLimit} active grant(s). Upgrade at /v1/billing/checkout`,
+            code: 'PLAN_LIMIT_EXCEEDED',
+            requestId: request.id,
+          });
+        }
+      }
+
+      const grantExpiresAt = offlineExpiresAt;
       const jti = newTokenId();
       const agentDid = agent['did'] as string;
+      const agentKeyThumbprint = typeof agent['key_thumbprint'] === 'string'
+        ? agent['key_thumbprint'] as string
+        : undefined;
       const expTimestamp = Math.floor(grantExpiresAt.getTime() / 1000);
 
-      // Sign grant token
+      // Sign grant token (preserving agent key binding cnf.jkt and audience)
       const grantToken = await signGrantToken({
         sub: userId,
         agt: agentDid,
@@ -191,6 +325,8 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
         scp: scopes,
         jti,
         grnt: grantId,
+        ...(audience !== undefined ? { aud: audience } : {}),
+        ...(agentKeyThumbprint !== undefined ? { cnf: { jkt: agentKeyThumbprint } } : {}),
         exp: expTimestamp,
       });
 
@@ -220,13 +356,11 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
       const checkpointAt = now.getTime();
       const bundleId = newConsentBundleId();
 
-      // Persist the grant, its issued token, and the bundle atomically. Earlier
-      // versions omitted grant_tokens entirely, so the returned JWT was validly
-      // signed but always failed active-token verification as not_found.
-      // A refusal from the lockout check rolls the transaction back and is
-      // answered below; anything else propagates as it always did.
+      // Persist the grant (when newly minted), its issued token, and the bundle
+      // atomically. Lock ordering follows 3 -> 4 -> 5 -> 0.
       let refused = null as ReturnType<typeof issuanceRefusal>;
       let agentInactive = false;
+      let existingGrantLost = false;
       await sql.begin(async (_tx) => {
         const tx = _tx as unknown as TxSql;
         if (config.agentLifecycleStatesEnabled) {
@@ -254,19 +388,42 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
         // An emergency stop's lockout, in the transaction that writes the
         // bundle's grant.
         await assertIssuanceOpen(tx, {
-          developerId, agentIds: [agentId], principalIds: [userId],
+          developerId,
+          agentIds: [agentId],
+          principalIds: [userId],
+          ...(useExistingGrant ? { grantIds: [grantId] } : {}),
         }, { path: 'consent_bundle', inTransaction: true, log: request.log });
-        await tx`
-          INSERT INTO grants (id, agent_id, principal_id, developer_id, scopes, expires_at)
-          VALUES (
-            ${grantId},
-            ${agentId},
-            ${userId},
-            ${developerId},
-            ${scopes},
-            ${grantExpiresAt}
-          )
-        `;
+
+        if (useExistingGrant) {
+          const lockedGrant = await tx`
+            SELECT id FROM grants
+            WHERE id = ${grantId}
+              AND developer_id = ${developerId}
+              AND agent_id = ${agentId}
+              AND principal_id = ${userId}
+              AND status = 'active'
+              AND expires_at > NOW()
+            FOR SHARE
+          `;
+          if (!lockedGrant[0]) {
+            existingGrantLost = true;
+            return;
+          }
+        } else {
+          await tx`
+            INSERT INTO grants (id, agent_id, principal_id, developer_id, scopes, expires_at, audience, agent_key_thumbprint)
+            VALUES (
+              ${grantId},
+              ${agentId},
+              ${userId},
+              ${developerId},
+              ${scopes},
+              ${grantExpiresAt},
+              ${audience ?? null},
+              ${agentKeyThumbprint ?? null}
+            )
+          `;
+        }
         await tx`
           INSERT INTO grant_tokens (jti, grant_id, expires_at)
           VALUES (${jti}, ${grantId}, ${grantExpiresAt})
@@ -295,6 +452,13 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
         return reply.status(404).send({
           message: 'Agent not found or not owned by developer',
           code: 'NOT_FOUND',
+          requestId: request.id,
+        });
+      }
+      if (existingGrantLost) {
+        return reply.status(409).send({
+          message: 'Existing grant is no longer active',
+          code: 'GRANT_INACTIVE',
           requestId: request.id,
         });
       }
@@ -613,7 +777,11 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
         });
       }
 
-      const revocationStatus = grantStatus === 'revoked' ? 'revoked' : 'valid';
+      const revocationStatus = grantStatus === 'revoked'
+        ? 'revoked'
+        : grantStatus === 'suspended'
+          ? 'suspended'
+          : 'valid';
 
       // Emit event
       emitEvent(developerId, 'consent_bundle.synced', {
@@ -667,7 +835,8 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
       }
 
       const bundleStatus = bundle['status'] as string;
-      const grantRevoked = bundle['grant_status'] === 'revoked';
+      const grantStatus = (bundle['grant_status'] as string | null) ?? null;
+      const grantRevoked = grantStatus === 'revoked' || grantStatus === 'suspended';
       const checkpointAt = bundle['checkpoint_at']
         ? new Date(bundle['checkpoint_at'] as string).getTime()
         : null;
@@ -679,6 +848,7 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
           revokedAt: bundle['revoked_at'] ?? null,
           revokedBy: bundle['revoked_by'] ?? null,
           grantRevoked,
+          ...(grantStatus !== null ? { grantStatus } : {}),
           checkpointAt,
         },
       });
@@ -748,7 +918,8 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
       const rows = await sql`
         SELECT cb.id, cb.agent_id, cb.grant_id, cb.user_id, cb.scopes,
                cb.offline_ttl, cb.offline_expires_at, cb.status,
-               a.did AS agent_did, g.status AS grant_status
+               a.did AS agent_did, a.status AS agent_status, a.key_thumbprint,
+               g.status AS grant_status, g.audience AS grant_audience
         FROM consent_bundles cb
         JOIN agents a ON a.id = cb.agent_id AND a.developer_id = cb.developer_id
         JOIN grants g ON g.id = cb.grant_id AND g.developer_id = cb.developer_id
@@ -778,6 +949,13 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
           requestId: request.id,
         });
       }
+      if (bundle['agent_status'] !== undefined && bundle['agent_status'] !== 'active') {
+        return reply.status(409).send({
+          message: 'Cannot refresh a bundle whose agent is not active',
+          code: 'AGENT_INACTIVE',
+          requestId: request.id,
+        });
+      }
       if (bundle['grant_status'] !== 'active') {
         return reply.status(409).send({
           message: 'Cannot refresh a bundle whose grant is not active',
@@ -787,7 +965,10 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
       }
 
       const offlineTTL = bundle['offline_ttl'] as string;
-      const ttlSeconds = parseExpiresIn(offlineTTL);
+      let ttlSeconds = parseExpiresIn(offlineTTL);
+      if (config.maxGrantLifetimeSeconds !== null) {
+        ttlSeconds = Math.min(ttlSeconds, config.maxGrantLifetimeSeconds);
+      }
       const now = new Date();
       const offlineExpiresAt = new Date(now.getTime() + ttlSeconds * 1000);
       const jti = newTokenId();
@@ -800,6 +981,12 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
         scp: bundle['scopes'] as string[],
         jti,
         grnt: grantId,
+        ...(typeof bundle['grant_audience'] === 'string' && bundle['grant_audience'].length > 0
+          ? { aud: bundle['grant_audience'] as string }
+          : {}),
+        ...(typeof bundle['key_thumbprint'] === 'string' && bundle['key_thumbprint'].length > 0
+          ? { cnf: { jkt: bundle['key_thumbprint'] as string } }
+          : {}),
         exp: Math.floor(offlineExpiresAt.getTime() / 1000),
       });
 
@@ -842,6 +1029,12 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
               AND developer_id = ${developerId}
               AND status = 'active'
               AND offline_expires_at > NOW()
+              AND EXISTS (
+                SELECT 1 FROM agents a
+                WHERE a.id = consent_bundles.agent_id
+                  AND a.developer_id = consent_bundles.developer_id
+                  AND a.status = 'active'
+              )
             RETURNING id
           `;
           if (!updatedBundles[0]) {
@@ -935,6 +1128,7 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
       }
 
       const revokedAt = new Date();
+      let revocationResult: RevokedGrantTree | null = null;
 
       await sql.begin(async (_tx) => {
         const tx = _tx as unknown as TxSql;
@@ -946,12 +1140,13 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
 
         if (revokeGrant) {
           const grantId = bundle['grant_id'] as string;
-          await tx`
-            UPDATE grants SET status = 'revoked', revoked_at = ${revokedAt}
-            WHERE id = ${grantId} AND developer_id = ${developerId}
-          `;
+          revocationResult = await revokeGrantInTx(tx, grantId, developerId);
         }
       });
+
+      if (revocationResult) {
+        await publishGrantRevocation(developerId, revocationResult);
+      }
 
       // Emit event
       emitEvent(developerId, 'consent_bundle.revoked', {

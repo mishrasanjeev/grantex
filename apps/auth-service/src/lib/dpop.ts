@@ -13,7 +13,9 @@ export const DPOP_SIGNING_ALGORITHMS = ['ES256', 'ES384', 'ES512', 'RS256', 'EdD
 
 const DPOP_MAX_AGE_SECONDS = 300;
 const DPOP_CLOCK_SKEW_SECONDS = 30;
-const DPOP_REPLAY_TTL_SECONDS = DPOP_MAX_AGE_SECONDS + DPOP_CLOCK_SKEW_SECONDS;
+// Add a 5s margin above the accepted iat window so sub-second rounding at max
+// clock skew never lets a Redis replay entry expire while the proof is still fresh.
+const DPOP_REPLAY_TTL_SECONDS = DPOP_MAX_AGE_SECONDS + DPOP_CLOCK_SKEW_SECONDS + 5;
 
 /** Why a DPoP proof was refused, for callers that report it. */
 export type DpopRefusalReason =

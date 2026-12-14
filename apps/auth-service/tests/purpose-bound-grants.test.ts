@@ -344,6 +344,7 @@ describe('POST /v1/grants/delegate inherits the purpose', () => {
     mockRedis.get.mockResolvedValue(null);
     sqlMock.mockResolvedValueOnce([{ is_revoked: false, expires_at: new Date(Date.now() + 3600_000).toISOString(), grant_status: 'active' }]);
     sqlMock.mockResolvedValueOnce([SUB_AGENT]);
+    sqlMock.mockResolvedValueOnce([]); // policy evaluation
     sqlMock.mockResolvedValueOnce([]);
     sqlMock.mockResolvedValueOnce([{ id: 'grnt_PARENT01' }]);
     return app.inject({

@@ -33,7 +33,8 @@ import { getSql } from '../db/client.js';
 import { decisionDwellSeconds, decisionGrantsMintedTotal, decisionGrantsRejectedTotal } from '../lib/metrics.js';
 import { completeAuthorization, startAuthorization } from '../lib/decisions/approver-oidc.js';
 import { decryptApproverName } from '../lib/decisions/personal-data.js';
-import { DecisionError, DecisionSubReason, approverClaimsFromIdToken } from '../lib/decisions/policy.js';
+import { DecisionError, DecisionSubReason, approverClaimsFromIdToken, type StepUpPolicy } from '../lib/decisions/policy.js';
+import { issuanceRefusal } from '../lib/revocation/issuance-freeze.js';
 import { DecisionSettingsError, decisionGrantsEnabled, decisionSettings, type DecisionSettings } from '../lib/decisions/settings.js';
 import {
   approveDecisionRequest,
@@ -306,13 +307,19 @@ export async function decisionPageRoutes(app: FastifyInstance): Promise<void> {
           nonce: login.nonce,
         });
         const nowSeconds = Math.floor(Date.now() / 1000);
-        const claims = approverClaimsFromIdToken(payload as Record<string, unknown>, nowSeconds, settings.stepUp);
+        const stepUpPolicy: StepUpPolicy = idpRow.acr_values.length > 0
+          ? {
+              ...settings.stepUp,
+              acrValues: [...new Set([...settings.stepUp.acrValues, ...idpRow.acr_values])],
+            }
+          : settings.stepUp;
+        const claims = approverClaimsFromIdToken(payload as Record<string, unknown>, nowSeconds, stepUpPolicy);
         const { session, secret } = await createApproverSession(sql, {
           developerId: login.developerId,
           idp: idpRow,
           claims,
           nonce: login.nonce,
-          stepUp: settings.stepUp,
+          stepUp: stepUpPolicy,
           nowSeconds,
         });
         const maxAge = (session.expires_at.getTime() - Date.now()) / 1000;
@@ -443,6 +450,11 @@ export async function decisionPageRoutes(app: FastifyInstance): Promise<void> {
             : 'Your approval is recorded. You can close this page.',
         );
       } catch (err) {
+        const refusal = issuanceRefusal(err);
+        if (refusal) {
+          decisionGrantsRejectedTotal.labels('approve', 'issuance_frozen').inc();
+          return messagePage(reply, refusal.statusCode, 'Approval refused', refusal.body.message);
+        }
         if (!(err instanceof DecisionError)) throw err;
         decisionGrantsRejectedTotal.labels('approve', err.subReason).inc();
         const message = err.subReason === DecisionSubReason.SAME_APPROVER

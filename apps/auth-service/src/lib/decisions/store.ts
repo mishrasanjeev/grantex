@@ -18,6 +18,8 @@ import { ulid } from 'ulid';
 import { computeAuditHash } from '../hash.js';
 import { nextStamp } from '../evidence-service/service.js';
 import { decrypt, encrypt } from '../vault-crypto.js';
+import type { TxSql } from '../../db/client.js';
+import { assertIssuanceOpen } from '../revocation/issuance-freeze.js';
 import { computeActionHash, type DecisionAction } from './action.js';
 import { canonicalize } from './canonical.js';
 import type { ApproverIdp } from './approver-oidc.js';
@@ -581,6 +583,37 @@ export async function createDecisionRequest(
         'caseVersion is not the current version of this case; register the new version first',
       );
     }
+    if (input.agentId !== undefined || input.grantId !== undefined) {
+      await assertIssuanceOpen(t as unknown as TxSql, {
+        developerId: input.developerId,
+        ...(input.agentId !== undefined ? { agentIds: [input.agentId] } : {}),
+        ...(input.grantId !== undefined ? { grantIds: [input.grantId] } : {}),
+      }, { path: 'decision_request', inTransaction: true });
+    }
+    // Retire any expired open request for the same (developer, action, case_version)
+    // so an expired row cannot permanently hold the partial unique index and block
+    // re-requesting the action.
+    const expiredOpen = await t<{ id: string }[]>`
+      UPDATE decision_requests
+      SET status = 'superseded', updated_at = NOW()
+      WHERE developer_id = ${input.developerId}
+        AND action_hash = ${actionHash}
+        AND case_version = ${input.caseVersion}
+        AND status IN ('pending', 'approved')
+        AND expires_at <= NOW()
+      RETURNING id
+    `;
+    if (expiredOpen.length > 0) {
+      const expiredIds = expiredOpen.map((r) => r.id);
+      await t`
+        UPDATE decision_grants
+        SET revoked_at = NOW(), revoked_reason = 'expired'
+        WHERE developer_id = ${input.developerId}
+          AND request_id = ANY(${expiredIds})
+          AND consumed_at IS NULL
+          AND revoked_at IS NULL
+      `;
+    }
     const id = newDecisionRequestId();
     const inserted = await t<DecisionRequestRow[]>`
       INSERT INTO decision_requests
@@ -742,16 +775,27 @@ export async function approveDecisionRequest(sql: Sql, input: ApproveInput): Pro
     `;
     const request = requests[0];
     if (!request) throw new DecisionError(DecisionSubReason.UNKNOWN_GRANT, 404, 'Decision request not found');
-    const live = await t<ApproverSessionRow[]>`
-      SELECT s.* FROM decision_approver_sessions s
+    if (request.agent_id !== null || request.grant_id !== null) {
+      await assertIssuanceOpen(t as unknown as TxSql, {
+        developerId: session.developer_id,
+        ...(request.agent_id !== null ? { agentIds: [request.agent_id] } : {}),
+        ...(request.grant_id !== null ? { grantIds: [request.grant_id] } : {}),
+      }, { path: 'decision_approve', inTransaction: true });
+    }
+    const live = await t<(ApproverSessionRow & { idp_acr_values?: string[] })[]>`
+      SELECT s.*, i.acr_values AS idp_acr_values FROM decision_approver_sessions s
       JOIN decision_approver_idps i ON i.id = s.idp_id
       WHERE s.id = ${session.id} AND s.revoked_at IS NULL AND s.expires_at > NOW() AND i.status = 'active'
     `;
     if (!live[0]) throw new DecisionError(DecisionSubReason.STEP_UP_REQUIRED, 403, 'Your approver session has ended; sign in again');
+    const idpAcrValues = Array.isArray(live[0].idp_acr_values) ? live[0].idp_acr_values : [];
+    const effectiveStepUp: StepUpPolicy = idpAcrValues.length > 0
+      ? { ...input.stepUp, acrValues: [...new Set([...input.stepUp.acrValues, ...idpAcrValues])] }
+      : input.stepUp;
     assertStepUp(
       { ...(session.acr !== null ? { acr: session.acr } : {}), amr: session.amr, authTime: Math.floor(session.auth_time.getTime() / 1000) },
       nowSeconds,
-      input.stepUp,
+      effectiveStepUp,
     );
 
     if (request.status !== 'pending') throw refusalForStatus(request.status);

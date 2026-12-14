@@ -354,6 +354,7 @@ describe('RFC 8693 act chains', () => {
     mockRedis.get.mockResolvedValue(null);
     sqlMock.mockResolvedValueOnce([{ is_revoked: false, expires_at: new Date(Date.now() + 3600_000).toISOString(), grant_status: 'active' }]);
     sqlMock.mockResolvedValueOnce([{ id: 'ag_SUBACT', did: 'did:grantex:ag_SUBACT', scopes: [], key_thumbprint: null }]);
+    sqlMock.mockResolvedValueOnce([]); // policy evaluation
     sqlMock.mockResolvedValueOnce([]);
     sqlMock.mockResolvedValueOnce([{ id: 'grnt_PARENT_ACT' }]);
     sqlMock.mockResolvedValueOnce([]);
