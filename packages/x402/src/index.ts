@@ -9,7 +9,14 @@
 
 // Core GDT operations
 export { issueGDT, parseExpiry } from './gdt.js';
-export { verifyGDT, decodeGDT, scopeMatches, parseScope, type ParsedScope } from './verify.js';
+export {
+  verifyGDT,
+  decodeGDT,
+  scopeMatches,
+  parseScope,
+  InMemorySpendLedger,
+  type ParsedScope,
+} from './verify.js';
 
 // Cryptographic utilities
 export { generateKeyPair, derivePublicKey } from './crypto.js';
@@ -33,6 +40,7 @@ export type {
   PrepaidAuthorizationResponse,
   PrepaidAuthorization,
   PrepaidApprovalRequired,
+  PrepaidPolicyContext,
   EvmPayment,
   BaseUsdcConfig,
 } from './agent.js';
@@ -60,6 +68,7 @@ export type {
   Currency,
   SpendPeriod,
   SpendLimit,
+  SpendLedger,
   IssueGDTParams,
   GDTToken,
   VerifyContext,

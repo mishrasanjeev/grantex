@@ -138,6 +138,21 @@ export function registerTokenEndpoint(app: FastifyInstance, ctx: ServerContext):
     });
   }
 
+  async function bindAccessToken(grantToken: string, clientId: string): Promise<void> {
+    if (!storage.putAccessTokenBinding) return;
+    let claims: jose.JWTPayload;
+    try {
+      claims = jose.decodeJwt(grantToken);
+    } catch {
+      return;
+    }
+    if (typeof claims.jti !== 'string' || claims.jti.length === 0) return;
+    const expMs = typeof claims.exp === 'number'
+      ? Math.max(claims.exp * 1000, Date.now() + 60_000)
+      : Date.now() + REFRESH_TOKEN_BINDING_TTL_MS;
+    await storage.putAccessTokenBinding(claims.jti, { clientId, expiresAt: expMs });
+  }
+
   app.post<{ Body: TokenBody }>('/token', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (request, reply) => {
     const body = request.body ?? ({} as TokenBody);
     const { grant_type, code, redirect_uri, code_verifier, refresh_token } = body;
@@ -242,6 +257,7 @@ export function registerTokenEndpoint(app: FastifyInstance, ctx: ServerContext):
       if (!bound.ok) return refuseUnboundToken(reply, bound.jti, bound.principalMismatch);
 
       await bindRefreshToken(tokenResponse.refreshToken, client_id, authCode.resource, authCode.grantexPrincipalId);
+      await bindAccessToken(tokenResponse.grantToken, client_id);
       await tokenIssued(tokenResponse, client_id, authCode.principalId);
 
       return reply.send({
@@ -340,6 +356,7 @@ export function registerTokenEndpoint(app: FastifyInstance, ctx: ServerContext):
         ? tokenResponse.refreshToken
         : undefined;
       await bindRefreshToken(rotated, client.clientId, boundResource, binding.grantexPrincipalId);
+      await bindAccessToken(tokenResponse.grantToken, client.clientId);
       await tokenIssued(tokenResponse, client.clientId);
 
       return reply.send({

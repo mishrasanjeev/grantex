@@ -2,6 +2,7 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,8 +10,11 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
+
+const maxResponseBodyBytes = 10 << 20 // 10 MiB
 
 // Client is an HTTP client for the Grantex API.
 type Client struct {
@@ -22,10 +26,14 @@ type Client struct {
 // NewClient creates a new Grantex API client.
 func NewClient(apiKey, baseURL string) *Client {
 	return &Client{
-		BaseURL: baseURL,
+		BaseURL: strings.TrimRight(baseURL, "/"),
 		APIKey:  apiKey,
 		HTTPClient: &http.Client{
 			Timeout: 30 * time.Second,
+			// Refuse redirects rather than forwarding the Authorization header to an unexpected host.
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		},
 	}
 }
@@ -425,7 +433,14 @@ func IsNotFound(err error) bool {
 }
 
 func (c *Client) doRequest(method, path string, body interface{}, result interface{}) error {
-	endpoint := c.BaseURL + path
+	return c.doRequestWithContext(context.Background(), method, path, body, result)
+}
+
+func (c *Client) doRequestWithContext(ctx context.Context, method, path string, body interface{}, result interface{}) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	endpoint := strings.TrimRight(c.BaseURL, "/") + path
 
 	var reqBody io.Reader
 	if body != nil {
@@ -436,7 +451,7 @@ func (c *Client) doRequest(method, path string, body interface{}, result interfa
 		reqBody = bytes.NewBuffer(jsonBytes)
 	}
 
-	req, err := http.NewRequest(method, endpoint, reqBody)
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, reqBody)
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
@@ -452,16 +467,33 @@ func (c *Client) doRequest(method, path string, body interface{}, result interfa
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return fmt.Errorf("grantex API refused unexpected redirect (status %d)", resp.StatusCode)
+	}
+
+	limited, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes+1))
 	if err != nil {
 		return fmt.Errorf("failed to read response body: %w", err)
 	}
+	if len(limited) > maxResponseBodyBytes {
+		return fmt.Errorf("grantex API response exceeded %d byte limit", maxResponseBodyBytes)
+	}
+	respBody := limited
 
 	if resp.StatusCode >= 400 {
 		apiErr := &APIError{StatusCode: resp.StatusCode}
 		_ = json.Unmarshal(respBody, apiErr)
 		if apiErr.Message == "" {
-			apiErr.Message = string(respBody)
+			msg := strings.TrimSpace(string(respBody))
+			if len(msg) > 256 {
+				msg = msg[:256] + "..."
+			}
+			apiErr.Message = strings.Map(func(r rune) rune {
+				if r < 0x20 || r == 0x7f {
+					return ' '
+				}
+				return r
+			}, msg)
 		}
 		return apiErr
 	}

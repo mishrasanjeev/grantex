@@ -311,13 +311,21 @@ function signatureParams(created: number, expires: number, nonce: string, keyid:
 /** In-memory nonce store for one process and for tests (spec/verification.md section 4.4). */
 export class InMemoryNonceStore implements NonceStore {
   private readonly seen = new Map<string, number>();
-  constructor(private readonly clock: () => number = nowSeconds) {}
+  private readonly maxEntries: number;
+  constructor(private readonly clock: () => number = nowSeconds, maxEntries = 10_000) {
+    this.maxEntries = Math.max(1, Math.floor(maxEntries));
+  }
 
   checkAndStore(keyid: string, nonce: string, expiresAt: number): boolean {
     const now = this.clock();
     for (const [k, until] of this.seen) if (until < now) this.seen.delete(k);
     const key = `${keyid} ${nonce}`;
     if (this.seen.has(key)) return false;
+    while (this.seen.size >= this.maxEntries) {
+      const oldest = this.seen.keys().next().value;
+      if (oldest === undefined) break;
+      this.seen.delete(oldest);
+    }
     this.seen.set(key, expiresAt);
     return true;
   }

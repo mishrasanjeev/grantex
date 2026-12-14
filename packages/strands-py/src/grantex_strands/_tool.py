@@ -91,10 +91,11 @@ class _GrantCheck:
 
     def when_created(self) -> None:
         if self.online and not self.bound:
-            self.service_decision()
+            # Building a tool is not an invocation: defer client.enforce() to
+            # before_each_call() so tool construction never consumes spend caps
+            # or single-use decision grants.
             return
-        # A bound online tool is only verified here: building a tool is not a
-        # use of it, so no cap is reserved and no decision grant is consumed.
+        # A bound online tool or offline tool is only verified locally here.
         self.verified_scope()
 
     def before_each_call(self) -> None:
@@ -127,8 +128,9 @@ def create_grantex_tool(
 ) -> Any:
     """Return a Strands tool that calls ``func`` only while the grant allows it.
 
-    The check runs once when the tool is built, so a token without
-    ``required_scope`` fails immediately, and again before every call.
+    Verified mode checks the token when the tool is built and before every call.
+    Online mode defers ``client.enforce()`` to each tool invocation so building
+    a tool does not burn caps or consume single-use decision grants.
 
     Verified mode (the default)::
 
@@ -219,12 +221,25 @@ def create_grantex_tool(
 
 
 def get_tool_scopes(grant_token: str) -> list[str]:
-    """List the ``scp`` claim of ``grant_token`` without verifying it.
+    """List the granted scopes of ``grant_token`` without verifying it.
 
-    Returns an empty list when the token cannot be read or ``scp`` is not a list.
+    Supports both Grantex 0.6/0.7 space-delimited ``scope`` claims and legacy
+    ``scp`` string-list claims. Returns an empty list when the token cannot be
+    read or carries neither claim.
     """
     try:
-        scopes = decode_jwt_payload(grant_token).get("scp", [])
+        payload = decode_jwt_payload(grant_token)
     except Exception:
         return []
-    return scopes if isinstance(scopes, list) else []
+    if not isinstance(payload, dict):
+        return []
+    scp = payload.get("scp")
+    scope = payload.get("scope")
+    is_pre_06 = "urn:grantex:grant" not in payload and scp is not None
+    if not is_pre_06 and isinstance(scope, str):
+        return [item for item in scope.split(" ") if item]
+    if isinstance(scp, list) and all(isinstance(item, str) for item in scp):
+        return list(scp)
+    if isinstance(scope, str):
+        return [item for item in scope.split(" ") if item]
+    return []

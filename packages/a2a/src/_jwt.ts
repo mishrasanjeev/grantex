@@ -11,6 +11,7 @@ export interface JwtPayload {
   agt?: string;
   dev?: string;
   scp?: string[];
+  scope?: string;
   jti?: string;
   grnt?: string;
   aud?: string;
@@ -20,6 +21,7 @@ export interface JwtPayload {
   parentAgt?: string;
   parentGrnt?: string;
   delegationDepth?: number;
+  'urn:grantex:grant'?: Record<string, unknown>;
 }
 
 /**
@@ -38,9 +40,26 @@ export function decodeJwtPayload(token: string): JwtPayload {
 }
 
 /**
- * Check if a decoded JWT is expired.
+ * Check if a decoded JWT is expired. Fails closed when `exp` is missing,
+ * zero, or non-finite.
  */
 export function isTokenExpired(payload: JwtPayload): boolean {
-  if (!payload.exp) return false;
+  if (payload.exp === undefined) return false;
+  if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) return true;
   return Date.now() >= payload.exp * 1000;
+}
+
+/** Extract granted scopes supporting both 0.6/0.7 `scope` and legacy `scp`. */
+export function extractTokenScopes(payload: JwtPayload): string[] {
+  const isPre06 = payload['urn:grantex:grant'] === undefined && payload.scp !== undefined;
+  if (!isPre06 && typeof payload.scope === 'string') {
+    return payload.scope.split(' ').filter((s) => s.length > 0);
+  }
+  if (Array.isArray(payload.scp)) {
+    return payload.scp.filter((s): s is string => typeof s === 'string');
+  }
+  if (typeof payload.scope === 'string') {
+    return payload.scope.split(' ').filter((s) => s.length > 0);
+  }
+  return [];
 }

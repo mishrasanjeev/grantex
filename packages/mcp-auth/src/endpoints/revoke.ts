@@ -105,11 +105,17 @@ export function registerRevokeEndpoint(
       // it. An expired token is still revocable (RFC 7009 §2.1).
       let jti: string | undefined;
       let subject: string | undefined;
+      let tokenClientId: string | undefined;
       let expiresAtMs: number | undefined;
       try {
         const payload = await verifier.verify(token, { ignoreExpiration: true });
         jti = payload.jti;
         subject = payload.sub;
+        tokenClientId = typeof payload['client_id'] === 'string'
+          ? payload['client_id']
+          : typeof payload['azp'] === 'string'
+            ? payload['azp']
+            : undefined;
         expiresAtMs = typeof payload.exp === 'number' ? payload.exp * 1000 : undefined;
       } catch {
         // Invalid / unverifiable token: per RFC 7009 §2.2 respond 200 and do nothing.
@@ -122,7 +128,15 @@ export function registerRevokeEndpoint(
       }
 
       // RFC 7009 §2.1: a client may only revoke tokens issued to it.
-      if (subject !== authenticatedClientId) {
+      // When resolvePrincipal is configured, `sub` carries the human principal
+      // rather than `client_id`, so check the stored issuance binding first.
+      const boundClientId = await storage.getAccessTokenClient?.(jti);
+      const ownsToken = boundClientId !== undefined
+        ? boundClientId === authenticatedClientId
+        : (tokenClientId !== undefined
+          ? tokenClientId === authenticatedClientId
+          : subject === authenticatedClientId);
+      if (!ownsToken) {
         return reply.status(403).send({
           error: 'unauthorized_client',
           error_description: 'Token was not issued to this client',

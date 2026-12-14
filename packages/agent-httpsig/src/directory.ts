@@ -193,8 +193,19 @@ export function verifyDirectoryResponse(response: AgentResponse, options: Verify
       if (tag?.type !== 'string' || tag.value !== SIGNATURE_DIRECTORY_TAG || keyid?.type !== 'string') continue;
       if (created?.type !== 'integer' || expires?.type !== 'integer') continue;
       if (created.value > now + skew || now >= expires.value + skew) continue;
-      const covered = member.items.map((c) => `${c.value.type === 'string' ? c.value.value : ''}${c.params.has('req') ? ';req' : ''}`);
-      if (!covered.includes('@authority;req') || !covered.includes('content-digest')) continue;
+      const hasAuthorityReq = member.items.some(
+        (c) => c.value.type === 'string'
+          && c.value.value === '@authority'
+          && c.params.size === 1
+          && c.params.get('req')?.type === 'boolean'
+          && c.params.get('req')?.value === true,
+      );
+      const hasContentDigest = member.items.some(
+        (c) => c.value.type === 'string'
+          && c.value.value === 'content-digest'
+          && c.params.size === 0,
+      );
+      if (!hasAuthorityReq || !hasContentDigest) continue;
       const jwk = keys.find((k) => {
         try {
           return jwkThumbprint(k as AgentJwk) === keyid.value;

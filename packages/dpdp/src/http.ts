@@ -75,7 +75,11 @@ export async function dpdpRequest(
   onError: (failure: HttpFailure) => Error,
 ): Promise<HttpResult> {
   const headers: Record<string, string> = { Authorization: `Bearer ${init.apiKey}` };
-  const requestInit: RequestInit = { method: init.method, headers };
+  const requestInit: RequestInit = {
+    method: init.method,
+    headers,
+    redirect: 'error',
+  };
   if (init.body !== undefined) {
     headers['Content-Type'] = 'application/json';
     requestInit.body = JSON.stringify(init.body);
@@ -86,7 +90,10 @@ export async function dpdpRequest(
   for (let attempt = 1; ; attempt++) {
     const last = attempt >= maxAttempts;
     try {
-      res = await fetch(init.url, requestInit);
+      res = await fetch(init.url, {
+        ...requestInit,
+        signal: AbortSignal.timeout(30_000),
+      });
     } catch (err) {
       if (last) throw err;
       await sleep(retryDelayMs(attempt - 1));

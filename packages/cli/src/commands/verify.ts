@@ -38,12 +38,22 @@ async function resolveTrustedJwks(explicit?: string): Promise<{ jwksUrl: URL; is
   return { jwksUrl, issuer: deriveIssuerFromJwksUrl(jwksUrl) };
 }
 
+interface GrantRecordClaim {
+  grant_id?: string;
+  agent_did?: string;
+  developer_id?: string;
+  delegation_depth?: number;
+  parent_agent_did?: string;
+  parent_grant_id?: string;
+}
+
 interface GrantTokenClaims {
   iss?: string;
   sub?: string;
   agt?: string;
   dev?: string;
   scp?: string[];
+  scope?: string;
   jti?: string;
   grnt?: string;
   iat?: number;
@@ -53,10 +63,11 @@ interface GrantTokenClaims {
   parentAgt?: string;
   parentGrnt?: string;
   delegationDepth?: number;
+  'urn:grantex:grant'?: GrantRecordClaim;
 }
 
 interface VerifyResult {
-  status: 'valid' | 'expired' | 'invalid_signature' | 'malformed';
+  status: 'valid' | 'expired' | 'invalid_signature' | 'revocation_check_failed' | 'malformed';
   grantId?: string;
   agentDid?: string;
   principal?: string;
@@ -74,7 +85,7 @@ interface VerifyResult {
   algorithm?: string;
   keyId?: string;
   audience?: string | string[];
-  revocation?: 'checked_valid' | 'checked_revoked' | 'not_checked';
+  revocation?: 'checked_valid' | 'checked_revoked' | 'check_failed' | 'not_checked';
   elapsedMs?: number;
   mode?: 'offline' | 'online';
   error?: string;
@@ -123,6 +134,8 @@ function printPretty(result: VerifyResult, header?: jose.ProtectedHeaderParamete
     console.log(`  Status         ${chalk.green('\u2713 Valid')}`);
   } else if (result.status === 'expired') {
     console.log(`  Status         ${chalk.red('\u2717 Expired')}`);
+  } else if (result.status === 'revocation_check_failed') {
+    console.log(`  Status         ${chalk.red('\u2717 Revocation Check Failed')}`);
   } else if (result.status === 'invalid_signature') {
     console.log(`  Status         ${chalk.red('\u2717 Invalid Signature')}`);
   } else {
@@ -210,6 +223,8 @@ function printPretty(result: VerifyResult, header?: jose.ProtectedHeaderParamete
     console.log(`  Revocation     ${chalk.green('\u2713 Not revoked')}`);
   } else if (result.revocation === 'checked_revoked') {
     console.log(`  Revocation     ${chalk.red('\u2717 Revoked')}`);
+  } else if (result.revocation === 'check_failed') {
+    console.log(`  Revocation     ${chalk.red('\u2717 Check failed (fail closed)')}`);
   } else {
     console.log(`  Revocation     ${chalk.dim('\u25CB Not checked (use --check-revocation)')}`);
   }
@@ -235,6 +250,9 @@ function printPretty(result: VerifyResult, header?: jose.ProtectedHeaderParamete
   if (result.status === 'expired') {
     console.log('');
     console.log(chalk.yellow('  Hint: Token has expired. Re-authorize to obtain a new grant token.'));
+  } else if (result.status === 'revocation_check_failed') {
+    console.log('');
+    console.log(chalk.red('  Warning: Live revocation check could not complete; verification failed closed.'));
   } else if (result.status === 'invalid_signature') {
     console.log('');
     console.log(chalk.red('  Warning: Signature verification failed. This token may be tampered with.'));
@@ -245,6 +263,32 @@ function printPretty(result: VerifyResult, header?: jose.ProtectedHeaderParamete
   console.log('');
 }
 
+const ALLOWED_VERIFY_ALGORITHMS = ['RS256', 'ES256'];
+
+function isValidGrantTokenTyp(
+  header: jose.ProtectedHeaderParameters,
+  claims: GrantTokenClaims,
+): boolean {
+  const isPre06 = claims['urn:grantex:grant'] === undefined && claims.scp !== undefined;
+  if (header.typ === undefined && isPre06) return true;
+  return typeof header.typ === 'string'
+    && header.typ.toLowerCase().replace(/^application\//, '') === 'at+jwt';
+}
+
+function extractScopes(claims: GrantTokenClaims): string[] | undefined {
+  const isPre06 = claims['urn:grantex:grant'] === undefined && claims.scp !== undefined;
+  if (!isPre06 && typeof claims.scope === 'string') {
+    return claims.scope.split(' ').filter((s) => s.length > 0);
+  }
+  if (Array.isArray(claims.scp)) {
+    return claims.scp.filter((s): s is string => typeof s === 'string');
+  }
+  if (typeof claims.scope === 'string') {
+    return claims.scope.split(' ').filter((s) => s.length > 0);
+  }
+  return undefined;
+}
+
 export function verifyCommand(): Command {
   const cmd = new Command('verify')
     .description('Verify a Grantex grant token and display rich information')
@@ -252,6 +296,7 @@ export function verifyCommand(): Command {
     .option('--verbose', 'Show full JWT header and claims')
     .option('--json', 'Machine-readable JSON output')
     .option('--check-revocation', 'Perform live revocation check via API')
+    .option('--audience <aud>', 'Expected token audience (aud claim)')
     .option('--jwks <url>', 'JWKS endpoint URL (overrides auto-discovery)')
     .option('--jwks-file <path>', 'Path to local JWKS JSON file')
     .option('--file <path>', 'Read token from a file')
@@ -261,6 +306,7 @@ export function verifyCommand(): Command {
       verbose?: boolean;
       json?: boolean;
       checkRevocation?: boolean;
+      audience?: string;
       jwks?: string;
       jwksFile?: string;
       file?: string;
@@ -311,7 +357,8 @@ export function verifyCommand(): Command {
 
       // Check expiration
       const now = Math.floor(Date.now() / 1000);
-      const isExpired = claims.exp !== undefined && claims.exp < now;
+      const hasExp = typeof claims.exp === 'number' && Number.isFinite(claims.exp);
+      const isExpired = hasExp && claims.exp! < now;
 
       // Signature verification. Always performed: a token is never reported
       // valid on the strength of a successful decode alone.
@@ -323,31 +370,41 @@ export function verifyCommand(): Command {
       // exp check is bypassed by pinning the clock.
       const currentDate = isExpired ? new Date(0) : undefined;
       try {
+        const verifyOpts: jose.JWTVerifyOptions = {
+          algorithms: ALLOWED_VERIFY_ALGORITHMS,
+          requiredClaims: ['exp'],
+          ...(opts.audience !== undefined ? { audience: opts.audience } : {}),
+          ...(currentDate !== undefined ? { currentDate } : {}),
+        };
         if (opts.jwksFile) {
           // Offline JWKS file
           const jwksData = JSON.parse(readFileSync(opts.jwksFile, 'utf8'));
           const keySet = jose.createLocalJWKSet(jwksData);
-          await jose.jwtVerify(token, keySet, { algorithms: ['RS256'], currentDate });
-          signatureValid = true;
+          await jose.jwtVerify(token, keySet, verifyOpts);
         } else {
           mode = 'online';
           const { jwksUrl, issuer } = await resolveTrustedJwks(opts.jwks);
           const keySet = jose.createRemoteJWKSet(jwksUrl);
-          await jose.jwtVerify(token, keySet, { algorithms: ['RS256'], issuer, currentDate });
-          signatureValid = true;
+          await jose.jwtVerify(token, keySet, { ...verifyOpts, issuer });
         }
+        if (!isValidGrantTokenTyp(header, claims)) {
+          throw new Error('Token typ must be at+jwt');
+        }
+        signatureValid = true;
       } catch (err) {
         verifyError = err instanceof Error ? err.message : String(err);
       }
 
+      // Only report "expired" when the issuer's signature was actually verified;
+      // a forged expired token is always invalid_signature.
       let status: VerifyResult['status'];
       if (!signatureValid) {
-        status = isExpired ? 'expired' : 'invalid_signature';
+        status = 'invalid_signature';
       } else {
         status = isExpired ? 'expired' : 'valid';
       }
 
-      // Revocation check
+      // Revocation check — fails closed if live check was requested and fails.
       let revocation: VerifyResult['revocation'] = 'not_checked';
       if (opts.checkRevocation) {
         try {
@@ -357,30 +414,41 @@ export function verifyCommand(): Command {
           const res = await client.tokens.verify(token);
           revocation = res.valid ? 'checked_valid' : 'checked_revoked';
           mode = 'online';
-        } catch {
-          // If revocation check fails, note it
-          revocation = 'not_checked';
+        } catch (err) {
+          revocation = 'check_failed';
+          verifyError = `Revocation check failed: ${err instanceof Error ? err.message : String(err)}`;
+          if (status === 'valid') {
+            status = 'revocation_check_failed';
+          }
         }
       }
 
-      const grantId = claims.grnt ?? claims.jti;
+      const grantRecord = claims['urn:grantex:grant'];
+      const grantId = grantRecord?.grant_id ?? claims.grnt ?? claims.jti;
+      const agentDid = grantRecord?.agent_did ?? claims.agt;
+      const developer = grantRecord?.developer_id ?? claims.dev;
+      const delegationDepth = grantRecord?.delegation_depth ?? claims.delegationDepth;
+      const parentAgent = grantRecord?.parent_agent_did ?? claims.parentAgt;
+      const parentGrant = grantRecord?.parent_grant_id ?? claims.parentGrnt;
+      const scopes = extractScopes(claims);
+
       const result: VerifyResult = {
         status: revocation === 'checked_revoked' ? 'invalid_signature' : status,
         grantId,
-        agentDid: claims.agt,
+        agentDid,
         principal: claims.sub,
-        developer: claims.dev,
-        scopes: claims.scp,
+        developer,
+        scopes,
         issuedAt: claims.iat ? new Date(claims.iat * 1000).toISOString() : undefined,
         expiresAt: claims.exp ? new Date(claims.exp * 1000).toISOString() : undefined,
         tokenId: claims.jti,
         budget: claims.bdg,
         audience: claims.aud,
-        ...(claims.delegationDepth !== undefined ? {
+        ...(delegationDepth !== undefined ? {
           delegation: {
-            depth: claims.delegationDepth,
-            parentAgent: claims.parentAgt,
-            parentGrant: claims.parentGrnt,
+            depth: delegationDepth,
+            parentAgent,
+            parentGrant,
           },
         } : {}),
         algorithm: header.alg,
@@ -397,7 +465,7 @@ export function verifyCommand(): Command {
         printPretty(result, header, claims, opts.verbose);
       }
 
-      if (result.status === 'expired' || result.status === 'invalid_signature' || result.status === 'malformed') {
+      if (result.status !== 'valid') {
         process.exit(1);
       }
     });

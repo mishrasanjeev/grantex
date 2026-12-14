@@ -142,6 +142,16 @@ export class RedisStorage implements McpAuthStorage {
     return Number(await this.#redis.send('EXISTS', [this.#key('revoked', jti)])) > 0;
   }
 
+  async putAccessTokenBinding(jti: string, binding: { clientId: string; expiresAt: number }): Promise<void> {
+    await this.#put(this.#key('access-jti', secretKey(jti)), binding);
+  }
+
+  async getAccessTokenClient(jti: string): Promise<string | undefined> {
+    const reply = await this.#redis.send('GET', [this.#key('access-jti', secretKey(jti))]);
+    const record = this.#live(parseRecord<{ clientId: string; expiresAt: number }>(reply, 'access token binding'));
+    return record?.clientId;
+  }
+
   #key(kind: string, id: string): string {
     return `${this.#prefix}${kind}:${id}`;
   }

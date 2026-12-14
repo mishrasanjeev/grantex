@@ -698,7 +698,15 @@ export async function verifyWithProfile(request: AgentRequest, input: ProfileVer
   if (resolved === null || resolved === undefined) return deny('key_unknown');
   const pub = publicKeyObject(resolved);
   if (pub === null) return deny('key_mismatch');
-  if (definition.keyid === 'thumbprint' && jwkThumbprint(resolved) !== keyid.value) return deny('key_mismatch');
+  if (definition.keyid === 'thumbprint') {
+    let thumbprint: string;
+    try {
+      thumbprint = jwkThumbprint(resolved);
+    } catch {
+      return deny('key_mismatch');
+    }
+    if (thumbprint !== keyid.value) return deny('key_mismatch');
+  }
   // RFC 9421 section 3.2 step 6.5: an alg parameter must agree with the key.
   // TAP's own example spells Ed25519 with a capital E; accepted for TAP only.
   if (algParam?.type === 'string') {

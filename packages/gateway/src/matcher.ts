@@ -59,16 +59,28 @@ export function isSafeRequestPath(path: string): boolean {
   if (!path.startsWith('/')) return false;
   if (path.includes('\0') || path.includes('\\')) return false;
 
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(path);
-  } catch {
-    // Malformed percent-encoding — the upstream may decode it differently.
-    return false;
+  const candidates = [path];
+  let current = path;
+  // Multi-pass percent decode to defeat double/triple-encoded traversal (%252e%252e%252f).
+  for (let pass = 0; pass < 4; pass++) {
+    let next: string;
+    try {
+      next = decodeURIComponent(current);
+    } catch {
+      // Malformed percent-encoding — the upstream may decode it differently.
+      return false;
+    }
+    if (next === current) break;
+    if (next.includes('\0') || next.includes('\\')) return false;
+    candidates.push(next);
+    current = next;
+    if (pass === 3 && /%[0-9a-fA-F]{2}/.test(current)) {
+      // Excessively nested percent-encoding is ambiguous across reverse proxies.
+      return false;
+    }
   }
-  if (decoded.includes('\0') || decoded.includes('\\')) return false;
 
-  for (const candidate of [path, decoded]) {
+  for (const candidate of candidates) {
     for (const segment of candidate.split('/')) {
       if (segment === '.' || segment === '..') return false;
     }

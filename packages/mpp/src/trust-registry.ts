@@ -2,6 +2,7 @@ import type { OrgTrustRecord, TrustRegistryOptions } from './types.js';
 
 const DEFAULT_ENDPOINT = 'https://api.grantex.dev/v1/trust-registry';
 const DEFAULT_CACHE_MAX_AGE = 3600;
+const MAX_CACHE_ENTRIES = 500;
 
 interface CacheEntry {
   record: OrgTrustRecord | null;
@@ -10,15 +11,26 @@ interface CacheEntry {
 
 const cache = new Map<string, CacheEntry>();
 
+function setCache(key: string, entry: CacheEntry): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value as string | undefined;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, entry);
+}
+
 export async function lookupOrgTrust(
   organizationDID: string,
   options?: TrustRegistryOptions,
 ): Promise<OrgTrustRecord | null> {
-  const endpoint = options?.endpoint ?? DEFAULT_ENDPOINT;
+  const endpoint = (options?.endpoint ?? DEFAULT_ENDPOINT).replace(/\/$/, '');
   const cacheMaxAge = options?.cacheMaxAge ?? DEFAULT_CACHE_MAX_AGE;
+  const cacheKey = `${endpoint}\0${organizationDID}`;
 
   // Check cache
-  const cached = cache.get(organizationDID);
+  const cached = cache.get(cacheKey);
   if (cached && (Date.now() - cached.fetchedAt) / 1000 < cacheMaxAge) {
     return cached.record;
   }
@@ -28,10 +40,12 @@ export async function lookupOrgTrust(
   const response = await fetch(url, {
     method: 'GET',
     headers: { 'Accept': 'application/json' },
+    redirect: 'error',
+    signal: AbortSignal.timeout(10_000),
   });
 
   if (response.status === 404) {
-    cache.set(organizationDID, { record: null, fetchedAt: Date.now() });
+    setCache(cacheKey, { record: null, fetchedAt: Date.now() });
     return null;
   }
 
@@ -55,7 +69,7 @@ export async function lookupOrgTrust(
     domains: body.domains,
   };
 
-  cache.set(organizationDID, { record, fetchedAt: Date.now() });
+  setCache(cacheKey, { record, fetchedAt: Date.now() });
 
   return record;
 }

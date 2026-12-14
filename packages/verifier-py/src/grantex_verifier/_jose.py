@@ -166,6 +166,7 @@ def verify_with_keys(jws: Jws, alg: str, keys: Sequence[Mapping[str, Any]]) -> N
         if isinstance(k, Mapping)
         and k.get("kid") == kid
         and ("alg" not in k or k.get("alg") == alg)
+        and ("use" not in k or k.get("use") == "sig")
         and not any(m in k for m in PRIVATE_MEMBERS)
     ]
     imported = [key for key in (_public_key(k, alg) for k in candidates) if key is not None]

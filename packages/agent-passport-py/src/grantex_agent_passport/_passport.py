@@ -143,7 +143,15 @@ class VerifiedPassport:
 
 
 def _is_https_url(value: Any) -> bool:
-    return isinstance(value, str) and value.startswith("https://") and len(value) > len("https://")
+    if not isinstance(value, str) or not value.startswith("https://"):
+        return False
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return False
+    return parts.scheme == "https" and bool(parts.hostname) and parts.username is None and parts.password is None
 
 
 def _is_did(value: Any) -> bool:
@@ -447,6 +455,7 @@ def verify_passport(
         if is_object(k)
         and ("kid" not in header or k.get("kid") == kid)
         and ("alg" not in k or k["alg"] == alg)
+        and ("use" not in k or k["use"] == "sig")
     ]
     if any(has_private_members(k) for k in matching):
         # A private key from the resolver is a misconfiguration: refuse rather than use it.

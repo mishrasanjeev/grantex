@@ -93,7 +93,19 @@ export function createGrantexTool<PARAMETERS extends z.ZodTypeAny, RESULT>(
  */
 export function getGrantScopes(grantToken: string): string[] {
   const payload = decodeJwtPayload(grantToken);
-  return Array.isArray(payload['scp']) ? (payload['scp'] as string[]) : [];
+  const scp = payload['scp'];
+  const scope = payload['scope'];
+  const isPre06 = payload['urn:grantex:grant'] === undefined && scp !== undefined;
+  if (!isPre06 && typeof scope === 'string') {
+    return scope.split(' ').filter((s) => s.length > 0);
+  }
+  if (Array.isArray(scp)) {
+    return scp.filter((s): s is string => typeof s === 'string');
+  }
+  if (typeof scope === 'string') {
+    return scope.split(' ').filter((s) => s.length > 0);
+  }
+  return [];
 }
 
 function buildVerifyOptions<PARAMETERS extends z.ZodTypeAny, RESULT>(

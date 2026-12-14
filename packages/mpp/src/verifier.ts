@@ -73,6 +73,8 @@ class JwksResolver {
     try {
       const response = await fetch(this.jwksUri, {
         headers: { 'Accept': 'application/json' },
+        redirect: 'error',
+        signal: AbortSignal.timeout(10_000),
       });
       if (!response.ok) {
         throw new PassportVerificationError(
@@ -156,6 +158,7 @@ function validateStructure(credential: AgentPassportCredential): void {
 interface SignedClaims {
   issuer: string;
   passportId: string;
+  vcTypes: string[] | null;
   subject: AgentPassportCredential['credentialSubject'];
   expiresAt: Date;
   notBefore: Date | null;
@@ -194,9 +197,8 @@ async function verifyProof(
   let payload: jose.JWTPayload;
   try {
     // jwtVerify enforces the signature *and* the signed exp/nbf window.
-    // RS256 only: the issuer signs with RSA and pinning the algorithm keeps
-    // a key-confusion swap to another family from being accepted.
-    ({ payload } = await jose.jwtVerify(proofValue, getKey, { algorithms: ['RS256'] }));
+    // Accept asymmetric families issued by Grantex (RS256, EdDSA); never ES*, HS*, or none.
+    ({ payload } = await jose.jwtVerify(proofValue, getKey, { algorithms: ['RS256', 'EdDSA'] }));
   } catch (err) {
     // A JWKS fetch failure already carries its own code (INVALID_SIGNATURE).
     if (err instanceof PassportVerificationError) throw err;
@@ -219,7 +221,7 @@ async function verifyProof(
     );
   }
 
-  const vc = payload['vc'] as { credentialSubject?: unknown } | undefined;
+  const vc = payload['vc'] as { type?: unknown; credentialSubject?: unknown } | undefined;
   const subject = vc?.credentialSubject as
     | AgentPassportCredential['credentialSubject']
     | undefined;
@@ -228,6 +230,21 @@ async function verifyProof(
     throw new PassportVerificationError(
       'MALFORMED_CREDENTIAL',
       'Signed proof does not carry a vc.credentialSubject claim',
+    );
+  }
+  const vcTypes = Array.isArray(vc?.type) && vc.type.every((t) => typeof t === 'string')
+    ? vc.type as string[]
+    : null;
+  if (vc?.type !== undefined && vcTypes === null) {
+    throw new PassportVerificationError(
+      'MALFORMED_CREDENTIAL',
+      'Signed proof carries a malformed vc.type claim',
+    );
+  }
+  if (vcTypes !== null && (!vcTypes.includes('VerifiableCredential') || !vcTypes.includes('AgentPassportCredential'))) {
+    throw new PassportVerificationError(
+      'CREDENTIAL_MISMATCH',
+      'Signed proof vc.type does not assert AgentPassportCredential',
     );
   }
   if (typeof payload.iss !== 'string' || typeof payload.jti !== 'string') {
@@ -248,6 +265,7 @@ async function verifyProof(
   return {
     issuer: payload.iss,
     passportId: payload.jti,
+    vcTypes,
     subject,
     expiresAt: new Date(payload.exp * 1000),
     notBefore: notBeforeSeconds !== null ? new Date(notBeforeSeconds * 1000) : null,
@@ -273,6 +291,12 @@ function assertEnvelopeMatchesProof(
     throw new PassportVerificationError(
       'CREDENTIAL_MISMATCH',
       `Credential issuer (${credential.issuer}) does not match the signed issuer (${signed.issuer})`,
+    );
+  }
+  if (signed.vcTypes !== null && canonicalize(credential.type) !== canonicalize(signed.vcTypes)) {
+    throw new PassportVerificationError(
+      'CREDENTIAL_MISMATCH',
+      'Credential type does not match the signed vc.type claim',
     );
   }
   if (canonicalize(credential.credentialSubject) !== canonicalize(signed.subject)) {
@@ -376,6 +400,8 @@ export async function verifyPassport(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: credential.proof.proofValue }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(10_000),
       });
       if (!response.ok) {
         throw new Error(`revocation endpoint returned ${response.status}`);
@@ -413,13 +439,19 @@ export async function verifyPassport(
     }
   }
 
-  // Check max amount
+  // Check max amount and optional currency match
   if (options?.maxAmount !== undefined) {
     const permitted = subject.maxTransactionAmount?.amount;
     if (typeof permitted !== 'number' || !Number.isFinite(permitted)) {
       throw new PassportVerificationError(
         'MALFORMED_CREDENTIAL',
         'Signed credentialSubject has no numeric maxTransactionAmount.amount',
+      );
+    }
+    if (options.currency !== undefined && subject.maxTransactionAmount?.currency !== options.currency) {
+      throw new PassportVerificationError(
+        'AMOUNT_EXCEEDED',
+        `Passport currency (${subject.maxTransactionAmount?.currency ?? 'unknown'}) does not match required currency (${options.currency})`,
       );
     }
     if (permitted < options.maxAmount) {

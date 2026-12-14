@@ -44,6 +44,8 @@ export interface IssueGDTParams {
   signingKey: Uint8Array;
   /** Optional explicit principal DID. Derived from signingKey if omitted. */
   principalDID?: string;
+  /** Optional JWT audience (`aud`) binding this delegation token to a specific merchant or resource server. */
+  audience?: string;
 }
 
 /** Result of GDT issuance — a compact JWT string. */
@@ -53,6 +55,21 @@ export type GDTToken = string;
 // GDT verification
 // ---------------------------------------------------------------------------
 
+/** Stateful spend ledger tracking cumulative spend across requests for a GDT. */
+export interface SpendLedger {
+  /**
+   * Atomically verify and reserve `amount` against the GDT's `limit` for `period` and `currency`.
+   * Returns `{ allowed: true, remaining }` when within cap, or `{ allowed: false, remaining }` when exceeded.
+   */
+  reserve(params: {
+    tokenId: string;
+    amount: number;
+    limit: number;
+    currency: Currency;
+    period: SpendPeriod;
+  }): Promise<{ allowed: boolean; remaining: number }> | { allowed: boolean; remaining: number };
+}
+
 /** Context provided when verifying a GDT against a specific request. */
 export interface VerifyContext {
   /** The resource:action scope being requested. */
@@ -61,6 +78,21 @@ export interface VerifyContext {
   amount: number;
   /** Currency of the spend. */
   currency: Currency;
+  /**
+   * Allowlist of trusted issuer DIDs. When provided (or when
+   * `X402_REQUIRE_TRUSTED_ISSUERS=true`), tokens whose `iss` is not in this
+   * list are rejected fail-closed.
+   */
+  trustedIssuers?: readonly string[];
+  /**
+   * Explicit migration escape hatch permitting self-asserted `did:key` issuers
+   * when `X402_REQUIRE_TRUSTED_ISSUERS=true`. Defaults to `false`.
+   */
+  allowUntrustedDidKey?: boolean;
+  /** Expected JWT `aud` claim when audience binding is enforced. */
+  audience?: string;
+  /** Optional stateful ledger to track cumulative spend per GDT `jti` across requests. */
+  spendLedger?: SpendLedger;
 }
 
 /** Result of GDT verification. */
@@ -114,6 +146,8 @@ export interface GDTJWTPayload {
   iss: string;
   /** Subject — agent DID. */
   sub: string;
+  /** Optional audience. */
+  aud?: string | string[];
   /** VC claim. */
   vc: VCPayload;
   /** Issued-at (epoch seconds). */
@@ -159,6 +193,14 @@ export interface X402MiddlewareOptions {
   extractAmount?: (req: unknown) => number;
   /** Currency to use for verification. Default: 'USDC'. */
   currency?: Currency;
+  /** Allowlist of trusted issuer DIDs. */
+  trustedIssuers?: readonly string[];
+  /** Explicit escape hatch allowing untrusted did:key issuers under X402_REQUIRE_TRUSTED_ISSUERS=true. */
+  allowUntrustedDidKey?: boolean;
+  /** Expected JWT audience (`aud`) for this protected API. */
+  audience?: string;
+  /** Stateful spend ledger to enforce cumulative spend caps across requests. */
+  spendLedger?: SpendLedger;
 }
 
 // ---------------------------------------------------------------------------

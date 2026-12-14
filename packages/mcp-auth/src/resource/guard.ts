@@ -357,6 +357,7 @@ export function createMcpResourceGuard(options: McpResourceGuardOptions): (reque
         algorithms,
         issuer: issuer.endsWith('/') ? [issuer, issuer.slice(0, -1)] : [issuer, `${issuer}/`],
         audience: audiences,
+        requiredClaims: revocations !== null ? ['exp', 'iat', 'sub', 'jti'] : ['exp', 'iat', 'sub'],
       }));
     } catch {
       return deny(401, 'invalid_token', invalidTokenChallenge('Invalid or expired token', resourceMetadataUrl), {

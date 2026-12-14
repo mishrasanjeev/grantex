@@ -253,6 +253,8 @@ class RegistrySource:
             raise Refusal(STATUS_STALE, "status list refused (%s): %s" % (cause.reason, cause)) from cause
         with self._lock:
             self._lists[uri] = _Cached(read, now)
+            while len(self._lists) > 1024:
+                del self._lists[next(iter(self._lists))]
         return read, now
 
     # ── the registry lookup (60 s) ──────────────────────────────────────────
@@ -272,6 +274,8 @@ class RegistrySource:
             raise Refusal(STATUS_STALE, "the registry lookup answer is unreadable")
         with self._lock:
             self._lookups[thumbprint] = _Cached(answer, now)
+            while len(self._lookups) > 1024:
+                del self._lookups[next(iter(self._lookups))]
         return answer, now
 
 

@@ -31,14 +31,20 @@ export function createA2AAuthMiddleware(options: A2AAuthMiddlewareOptions) {
   return async function a2aAuthMiddleware(
     req: { headers: Record<string, string | string[] | undefined> },
   ): Promise<VerifiedGrant> {
-    const authHeader = req.headers['authorization'];
+    const authEntry = Object.entries(req.headers).find(
+      ([name]) => name.toLowerCase() === 'authorization',
+    );
+    const authHeader = authEntry?.[1];
     const headerValue = Array.isArray(authHeader) ? authHeader[0] : authHeader;
 
-    if (!headerValue || !headerValue.startsWith('Bearer ')) {
+    if (!headerValue || !/^bearer\s+/i.test(headerValue)) {
       throw new A2AAuthError(401, 'Missing or invalid Authorization header');
     }
 
-    const token = headerValue.slice(7);
+    const token = headerValue.replace(/^bearer\s+/i, '').trim();
+    if (!token) {
+      throw new A2AAuthError(401, 'Missing or invalid Authorization header');
+    }
     let grant;
     try {
       grant = await verifyGrantToken(token, {

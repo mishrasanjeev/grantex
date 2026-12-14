@@ -151,12 +151,13 @@ def test_online_mode_needs_client_and_connector(missing: str, message: str) -> N
     assert str(info.value) == message
 
 
-def test_online_mode_asks_the_service_at_build_and_at_each_call(verifier: FakeVerifier) -> None:
+def test_online_mode_defers_enforce_until_each_call(verifier: FakeVerifier) -> None:
     client = service()
     tool = build(name="read_files", online=True, client=client, connector="files")
+    # Building a tool must not call client.enforce() (avoids burning caps / decision grants).
+    client.enforce.assert_not_called()
     assert tool() == "result"
     assert client.enforce.call_args_list == [
-        call(READ_ONLY, "files", "read_files"),
         call(READ_ONLY, "files", "read_files"),
     ]
     # An unbound online tool relies on the service alone.
@@ -172,17 +173,19 @@ def test_online_mode_forwards_the_audience_keyword() -> None:
         connector="files",
         audience="https://api.merchant.example",
     )
+    client.enforce.assert_not_called()
     tool()
     expected = call(READ_ONLY, "files", "read_files", audience="https://api.merchant.example")
-    assert client.enforce.call_args_list == [expected, expected]
+    assert client.enforce.call_args_list == [expected]
 
 
 @pytest.mark.parametrize("as_dict", [False, True])
 def test_online_refusal_reports_the_service_reason(as_dict: bool) -> None:
     client = service(allowed=False, reason="audience does not include the relying party", as_dict=as_dict)
     callback = MagicMock()
+    tool = build(name="read_files", online=True, client=client, connector="files", func=callback)
     with pytest.raises(PermissionError) as info:
-        build(name="read_files", online=True, client=client, connector="files", func=callback)
+        tool()
     assert str(info.value) == (
         "Grant token scope check failed for tool 'read_files' on connector 'files': "
         "audience does not include the relying party"
@@ -198,15 +201,17 @@ def test_dict_shaped_service_answers_are_accepted() -> None:
 def test_dict_answer_without_reason_reports_an_empty_reason() -> None:
     client = MagicMock()
     client.enforce.return_value = {"allowed": False}
+    tool = build(name="read_files", online=True, client=client, connector="files")
     with pytest.raises(PermissionError, match="connector 'files': $"):
-        build(name="read_files", online=True, client=client, connector="files")
+        tool()
 
 
 @pytest.mark.parametrize("allowed", ["true", "false", 1, 0, None, False])
 def test_only_a_literal_true_allows(allowed: Any) -> None:
     callback = MagicMock()
+    tool = build(online=True, client=service(allowed=allowed), connector="files", func=callback)
     with pytest.raises(PermissionError):
-        build(online=True, client=service(allowed=allowed), connector="files", func=callback)
+        tool()
     callback.assert_not_called()
 
 

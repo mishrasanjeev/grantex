@@ -105,6 +105,13 @@ export function enforceCommand(): Command {
       }
       const client = await requireClient(audience.client);
 
+      // Validate connector name before constructing a dynamic module specifier
+      // to prevent path traversal outside @grantex/sdk/manifests/.
+      if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(opts.connector)) {
+        reportInputError(`Invalid connector name '${opts.connector}'`);
+        return;
+      }
+
       // Load the manifest for the connector
       try {
         const mod = await import(`@grantex/sdk/manifests/${opts.connector}.js`);

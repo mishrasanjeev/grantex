@@ -134,7 +134,7 @@ export async function proxyRequest(
       headers,
       body,
       signal: controller.signal,
-      ...(options.restrictedEgress ? { redirect: 'error' as const } : {}),
+      redirect: 'error',
     });
     if (destination) log('info', 'Restricted outbound response', {
       destination: destination.origin, protocol: destination.protocol,
@@ -142,17 +142,37 @@ export async function proxyRequest(
       method: req.method, status: response.status,
     });
 
-    // Forward status code
-    reply.status(response.status);
+    // Forward response body with an upper byte bound (default 10 MiB) to prevent OOM.
+    const maxResponseBytes = 10 * 1024 * 1024;
+    let responseBody: string;
+    if (response.body && typeof response.body.getReader === 'function') {
+      const reader = response.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxResponseBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new GatewayError('UPSTREAM_ERROR', 'Upstream response exceeds maximum allowed size', 502);
+        }
+        chunks.push(value);
+      }
+      responseBody = Buffer.concat(chunks).toString('utf8');
+    } else {
+      responseBody = await response.text();
+      if (Buffer.byteLength(responseBody, 'utf8') > maxResponseBytes) {
+        throw new GatewayError('UPSTREAM_ERROR', 'Upstream response exceeds maximum allowed size', 502);
+      }
+    }
 
-    // Forward response headers
+    // Forward status code and headers only after bounded read succeeds
+    reply.status(response.status);
     for (const [key, value] of response.headers.entries()) {
       if (SUPPRESSED_RESPONSE_HEADERS.has(key.toLowerCase())) continue;
       reply.header(key, value);
     }
-
-    // Forward response body
-    const responseBody = await response.text();
     reply.send(responseBody);
   } catch (err) {
     if (destination) log('warn', 'Restricted outbound failure', {

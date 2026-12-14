@@ -264,6 +264,9 @@ def _under_base(uri: str, base: str) -> bool:
         return False
     if "?" in uri or "#" in uri or _NON_CANONICAL_PATH_CHARACTER.search(uri):
         return False
+    lowered_path = parts.path.lower()
+    if "%2f" in lowered_path or "%5c" in lowered_path:
+        return False
     if any(_is_dot_segment(segment) for segment in parts.path.split("/")):
         return False
     return base.endswith("/") and uri.startswith(base) and len(uri) > len(base)
@@ -529,7 +532,7 @@ class _Run:
         )
         if base is None or not _under_base(uri, base):
             raise Refusal(C.STATUS_STALE, "the status list is not under the issuer's status_list_base")
-        algorithms = ("ES256", "EdDSA") if self.config.allow_eddsa else ("ES256",)
+        algorithms = ("ES256", "RS256", "EdDSA") if self.config.allow_eddsa else ("ES256", "RS256")
         read, fetched_at = self.source.status_list(
             uri, keys=lambda: self.issuer_keys(passport.iss), algorithms=algorithms, now=self.now, bound=self.bound
         )

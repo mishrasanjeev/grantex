@@ -58,6 +58,15 @@ export interface McpAuthStorage {
   revokeToken(jti: string, record: RevocationRecord): Promise<void>;
   isTokenRevoked(jti: string): Promise<boolean>;
 
+  /**
+   * Optional binding from an issued access token's `jti` to the OAuth client
+   * that received it, so RFC 7009 `/revoke` can verify client ownership even
+   * when `resolvePrincipal` binds `sub` to a human principal instead of
+   * `client_id`.
+   */
+  putAccessTokenBinding?(jti: string, binding: { clientId: string; expiresAt: number }): Promise<void>;
+  getAccessTokenClient?(jti: string): Promise<string | undefined>;
+
   /** Releases connections owned by the storage (never ones passed in by the caller). */
   close?(): Promise<void>;
 }

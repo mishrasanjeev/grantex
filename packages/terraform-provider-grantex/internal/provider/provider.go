@@ -2,7 +2,9 @@ package provider
 
 import (
 	"context"
+	"net/url"
 	"os"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
@@ -89,7 +91,15 @@ func (p *grantexProvider) Configure(ctx context.Context, req provider.ConfigureR
 	// Resolve base URL: config value takes precedence over default.
 	baseURL := "https://api.grantex.dev"
 	if !config.BaseURL.IsNull() && !config.BaseURL.IsUnknown() {
-		baseURL = config.BaseURL.ValueString()
+		baseURL = strings.TrimRight(strings.TrimSpace(config.BaseURL.ValueString()), "/")
+	}
+	parsedURL, err := url.Parse(baseURL)
+	if err != nil || parsedURL.Hostname() == "" || (parsedURL.Scheme != "https" && !isLoopbackHost(parsedURL.Hostname())) {
+		resp.Diagnostics.AddError(
+			"Invalid Base URL",
+			"base_url must use https:// (plain http:// is only permitted for localhost / 127.0.0.1 / ::1).",
+		)
+		return
 	}
 
 	// Create the API client.
@@ -98,6 +108,10 @@ func (p *grantexProvider) Configure(ctx context.Context, req provider.ConfigureR
 	// Make the client available to resources and data sources.
 	resp.DataSourceData = c
 	resp.ResourceData = c
+}
+
+func isLoopbackHost(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
 // Resources defines the resources implemented in the provider.

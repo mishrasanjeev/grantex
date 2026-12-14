@@ -38,14 +38,7 @@ def decode_jwt_payload(token: str) -> Dict[str, Any]:
 
 
 def is_token_expired(payload: Dict[str, Any]) -> bool:
-    """Check if a decoded JWT is expired.
-
-    Args:
-        payload: The decoded JWT payload.
-
-    Returns:
-        True if the token is expired, False otherwise.
-    """
+    """Check if a decoded JWT is expired."""
     exp = payload.get("exp")
     if exp is None:
         return False
