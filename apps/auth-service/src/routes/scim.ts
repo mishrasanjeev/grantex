@@ -193,7 +193,7 @@ export async function scimRoutes(app: FastifyInstance): Promise<void> {
       active?: boolean;
       emails?: Array<{ value: string; primary?: boolean }>;
     };
-  }>('/scim/v2/Users', async (request, reply) => {
+  }>('/scim/v2/Users', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (request, reply) => {
     const developerId = await validateScimBearer(request, reply);
     if (!developerId) return;
 
@@ -244,7 +244,7 @@ export async function scimRoutes(app: FastifyInstance): Promise<void> {
       active?: boolean;
       emails?: Array<{ value: string; primary?: boolean }>;
     };
-  }>('/scim/v2/Users/:id', async (request, reply) => {
+  }>('/scim/v2/Users/:id', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (request, reply) => {
     const developerId = await validateScimBearer(request, reply);
     if (!developerId) return;
 
@@ -290,7 +290,7 @@ export async function scimRoutes(app: FastifyInstance): Promise<void> {
   app.patch<{
     Params: { id: string };
     Body: { Operations: Array<{ op: string; path?: string; value: unknown }> };
-  }>('/scim/v2/Users/:id', async (request, reply) => {
+  }>('/scim/v2/Users/:id', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (request, reply) => {
     const developerId = await validateScimBearer(request, reply);
     if (!developerId) return;
 
@@ -345,7 +345,7 @@ export async function scimRoutes(app: FastifyInstance): Promise<void> {
   });
 
   /** DELETE /scim/v2/Users/:id — deprovision a user */
-  app.delete<{ Params: { id: string } }>('/scim/v2/Users/:id', async (request, reply) => {
+  app.delete<{ Params: { id: string } }>('/scim/v2/Users/:id', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (request, reply) => {
     const developerId = await validateScimBearer(request, reply);
     if (!developerId) return;
 

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
-import { buildJwks, getEdKeyPair, getEdKidAliases } from '../lib/crypto.js';
-import { getSigningKeyRing } from '../lib/signing-keys.js';
+import { getEdKeyPair, getEdKidAliases } from '../lib/crypto.js';
+import { publishedSigningJwks } from '../lib/signing-keys.js';
 import { exportJWK } from 'jose';
 import { config } from '../config.js';
 import { getSql } from '../db/client.js';
@@ -48,19 +48,17 @@ export async function didRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
-  // GET /.well-known/did.json — serve DID document (public)
+  // GET /.well-known/did.json — serve DID document (public, zero DB I/O)
   app.get('/.well-known/did.json', { config: { skipAuth: true } }, async (_request, reply) => {
     const domain = config.didWebDomain;
     const didId = `did:web:${domain}`;
-    const jwks = await buildJwks();
 
     const verificationMethods: Record<string, unknown>[] = [];
 
-    // Platform signing keys (RS256 or ES256): the active key and any key
-    // still published for verification.
-    const platformKids = new Set(getSigningKeyRing().keys().map((key) => key.kid));
-    for (const key of jwks.keys) {
-      if (!platformKids.has(key['kid'] as string)) continue;
+    // Platform signing keys (RS256 or ES256): active, pending, verification-kept,
+    // and legacy grantex-YYYY-MM aliases — read from the in-memory key ring with
+    // zero database queries.
+    for (const key of publishedSigningJwks()) {
       verificationMethods.push({
         id: `${didId}#${key['kid'] as string}`,
         type: 'JsonWebKey2020',

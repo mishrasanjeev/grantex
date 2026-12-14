@@ -10,7 +10,9 @@ function hashVerificationToken(token: string): string {
 
 export async function verifyEmailRoutes(app: FastifyInstance): Promise<void> {
   // POST /v1/signup/verify — send verification email
-  app.post<{ Body: { email: string } }>('/v1/signup/verify', async (request, reply) => {
+  app.post<{ Body: { email: string } }>('/v1/signup/verify', {
+    config: { rateLimit: { max: 15, timeWindow: '1 minute' } },
+  }, async (request, reply) => {
     const rawEmail = request.body?.email;
     const developerId = request.developer.id;
 
@@ -61,7 +63,7 @@ export async function verifyEmailRoutes(app: FastifyInstance): Promise<void> {
 
   // GET /v1/signup/verify/:token — verify email token
   app.get<{ Params: { token: string } }>('/v1/signup/verify/:token', {
-    config: { skipAuth: true },
+    config: { skipAuth: true, rateLimit: { max: 30, timeWindow: '1 minute' } },
   }, async (request, reply) => {
     const { token } = request.params;
     const tokenHash = hashVerificationToken(token);

@@ -264,8 +264,20 @@ async function repairInvalidIndexes(
   return repaired;
 }
 
-const ADVISORY_LOCK = "SELECT pg_advisory_lock(hashtextextended('grantex:migrations', 0))";
+const ADVISORY_TRY_LOCK = "SELECT pg_try_advisory_lock(hashtextextended('grantex:migrations', 0)) AS acquired";
 const ADVISORY_UNLOCK = "SELECT pg_advisory_unlock(hashtextextended('grantex:migrations', 0))";
+const DEFAULT_ADVISORY_LOCK_WAIT_MS = 60_000;
+const ADVISORY_LOCK_POLL_MS = 200;
+
+function resolveAdvisoryLockWaitMs(): number {
+  const raw = process.env['MIGRATION_LOCK_WAIT_MS'];
+  if (!raw || raw.trim() === '') return DEFAULT_ADVISORY_LOCK_WAIT_MS;
+  const parsed = Number(raw.trim());
+  if (!Number.isFinite(parsed) || parsed < 100 || parsed > 600_000) {
+    return DEFAULT_ADVISORY_LOCK_WAIT_MS;
+  }
+  return Math.floor(parsed);
+}
 
 const LEDGER_DDL = `
   CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -295,10 +307,25 @@ async function withMigrationSession<T>(
   // because production index migrations use CREATE INDEX CONCURRENTLY.
   const migrationSql = await sql.reserve();
   let locked = false;
+  let workFailed = false;
   try {
-    await migrationSql.unsafe(ADVISORY_LOCK);
-    locked = true;
+    const waitBudgetMs = resolveAdvisoryLockWaitMs();
+    const deadline = Date.now() + waitBudgetMs;
+    for (;;) {
+      const rows = (await migrationSql.unsafe(ADVISORY_TRY_LOCK)) as Array<{ acquired?: boolean }> | undefined;
+      if (rows?.[0]?.acquired === true) {
+        locked = true;
+        break;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out after ${waitBudgetMs}ms waiting for PostgreSQL migration advisory lock`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, ADVISORY_LOCK_POLL_MS));
+    }
     return await work(migrationSql as unknown as ReturnType<typeof postgres>);
+  } catch (err) {
+    workFailed = true;
+    throw err;
   } finally {
     try {
       await migrationSql.unsafe('RESET lock_timeout');
@@ -307,6 +334,8 @@ async function withMigrationSession<T>(
     }
     try {
       if (locked) await migrationSql.unsafe(ADVISORY_UNLOCK);
+    } catch (unlockErr) {
+      if (!workFailed) throw unlockErr;
     } finally {
       migrationSql.release();
     }

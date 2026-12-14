@@ -458,7 +458,7 @@ export async function consentRoutes(app: FastifyInstance): Promise<void> {
   // GET /v1/consent/:id — return auth request details (public)
   app.get<{ Params: { id: string } }>(
     '/v1/consent/:id',
-    { config: { skipAuth: true } },
+    { config: { skipAuth: true, rateLimit: { max: 60, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const sql = getSql();
       const rows = await sql<{
@@ -551,7 +551,7 @@ export async function consentRoutes(app: FastifyInstance): Promise<void> {
   // and matching the 'approve' action plus browser-held consent proof token.
   app.post<{ Params: { id: string } }>(
     '/v1/consent/:id/approve',
-    { config: { skipAuth: true } },
+    { config: { skipAuth: true, rateLimit: { max: 40, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const sql = getSql();
       const code = newAuthorizationCode();
@@ -652,7 +652,7 @@ export async function consentRoutes(app: FastifyInstance): Promise<void> {
   // captured consent URL or race a Deny assertion into Approve.
   app.post<{ Params: { id: string } }>(
     '/v1/consent/:id/deny',
-    { config: { skipAuth: true } },
+    { config: { skipAuth: true, rateLimit: { max: 40, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const sql = getSql();
       const ssoTokenHash = consentSsoTokenHash(request);

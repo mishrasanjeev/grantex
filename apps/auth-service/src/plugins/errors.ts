@@ -14,6 +14,7 @@ export async function errorsPlugin(app: FastifyInstance): Promise<void> {
       statusCode === 403 ? 'FORBIDDEN' :
       statusCode === 404 ? 'NOT_FOUND' :
       statusCode === 422 ? 'VALIDATION_ERROR' :
+      statusCode === 429 ? 'RATE_LIMIT_EXCEEDED' :
       statusCode >= 400 && statusCode < 500 ? 'BAD_REQUEST' :
       'INTERNAL_ERROR';
 

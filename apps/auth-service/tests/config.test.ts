@@ -69,10 +69,13 @@ describe('configuration parsing', () => {
     expect(() => parseIntegerSetting('PORT', '65536', 1, 65_535)).toThrow(/PORT/);
   });
 
-  it('parses only explicit trusted proxy chains', () => {
+  it('parses explicit trusted proxy chains and bounded hop counts (1..8)', () => {
     expect(parseTrustProxySetting(undefined)).toBe(false);
     expect(parseTrustProxySetting('false')).toBe(false);
     expect(parseTrustProxySetting(' false ')).toBe(false);
+    expect(parseTrustProxySetting('1')).toBe(1);
+    expect(parseTrustProxySetting('2')).toBe(2);
+    expect(parseTrustProxySetting('8')).toBe(8);
     expect(parseTrustProxySetting('127.0.0.1/32, 10.0.0.0/8')).toEqual([
       '127.0.0.1/32',
       '10.0.0.0/8',
@@ -80,14 +83,13 @@ describe('configuration parsing', () => {
     expect(parseTrustProxySetting('127.0.0.1, ::1, 2001:db8::/32')).toEqual([
       '127.0.0.1', '::1', '2001:db8::/32',
     ]);
-
   });
 
-  it('rejects proxy aliases, blanket ranges, invalid addresses, and invalid hop counts', () => {
+  it('rejects proxy aliases, blanket ranges, invalid addresses, and out-of-range hop counts', () => {
     expect(() => parseTrustProxySetting('true')).toThrow(/TRUST_PROXY/);
     expect(() => parseTrustProxySetting('*')).toThrow(/TRUST_PROXY/);
     expect(() => parseTrustProxySetting('0.0.0.0/0')).toThrow(/TRUST_PROXY/);
-    expect(() => parseTrustProxySetting('1')).toThrow(/TRUST_PROXY/);
+    expect(() => parseTrustProxySetting('9')).toThrow(/TRUST_PROXY/);
     expect(() => parseTrustProxySetting('16')).toThrow(/TRUST_PROXY/);
     expect(() => parseTrustProxySetting('0')).toThrow(/TRUST_PROXY/);
     expect(() => parseTrustProxySetting('::/0')).toThrow(/TRUST_PROXY/);

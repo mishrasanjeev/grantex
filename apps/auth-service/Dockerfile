@@ -25,4 +25,4 @@ RUN npm ci --omit=dev && npm cache clean --force \
 COPY --from=builder /app/dist ./dist
 USER node
 EXPOSE 3001
-CMD ["node", "dist/index.js"]
+CMD ["node", "--import", "./dist/lib/tracing-preload.js", "dist/index.js"]
