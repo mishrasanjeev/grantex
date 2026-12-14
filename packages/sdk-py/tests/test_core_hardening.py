@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import time
@@ -69,11 +70,17 @@ def test_build_payload_rejects_non_array_auth_details_excess_depth_and_null_alia
 def test_verify_rejects_wrong_typ_and_1024_bit_rsa_key() -> None:
     clear_jwks_cache()
     key_2048 = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    key_1024 = rsa.generate_private_key(public_exponent=65537, key_size=1024)
     jwk_2048 = json.loads(RSAAlgorithm.to_jwk(key_2048.public_key()))
     jwk_2048.update({"kid": "k-2048", "use": "sig", "alg": "RS256"})
-    jwk_1024 = json.loads(RSAAlgorithm.to_jwk(key_1024.public_key()))
-    jwk_1024.update({"kid": "k-1024", "use": "sig", "alg": "RS256"})
+    short_modulus = bytes([0x80]) + b"\x00" * 126 + bytes([0x01])
+    jwk_1024 = {
+        "kty": "RSA",
+        "kid": "k-1024",
+        "use": "sig",
+        "alg": "RS256",
+        "n": base64.urlsafe_b64encode(short_modulus).rstrip(b"=").decode(),
+        "e": "AQAB",
+    }
 
     jwks_uri = "https://issuer.example/.well-known/jwks.json"
     respx.get(jwks_uri).mock(return_value=httpx.Response(200, json={"keys": [jwk_2048, jwk_1024]}))
@@ -82,7 +89,10 @@ def test_verify_rejects_wrong_typ_and_1024_bit_rsa_key() -> None:
     with pytest.raises(GrantexTokenError, match="typ"):
         verify_grant_token(wrong_typ, VerifyGrantTokenOptions(jwks_uri=jwks_uri))
 
-    weak_token = jwt.encode(_base_claims(), key_1024, algorithm="RS256", headers={"kid": "k-1024", "typ": "at+jwt"})
+    hdr = base64.urlsafe_b64encode(json.dumps({"alg": "RS256", "kid": "k-1024", "typ": "at+jwt"}).encode()).rstrip(b"=").decode()
+    pay = base64.urlsafe_b64encode(json.dumps(_base_claims()).encode()).rstrip(b"=").decode()
+    sig = base64.urlsafe_b64encode(b"\x01" * 128).rstrip(b"=").decode()
+    weak_token = f"{hdr}.{pay}.{sig}"
     with pytest.raises(GrantexTokenError, match="at least 2048 bits"):
         verify_grant_token(weak_token, VerifyGrantTokenOptions(jwks_uri=jwks_uri))
 
@@ -259,8 +269,7 @@ def test_decision_grant_rejects_enc_jwk_and_future_nbf() -> None:
     assert exc_nbf.value.sub_reason == DecisionSubReason.MALFORMED
 
 
-@pytest.mark.asyncio
-async def test_oacp_fetcher_prefix_encoded_separator_invalidate_and_mandate_bool_guard() -> None:
+def test_oacp_fetcher_prefix_encoded_separator_invalidate_and_mandate_bool_guard() -> None:
     calls = 0
 
     def handler(_request: httpx.Request) -> httpx.Response:
@@ -271,19 +280,22 @@ async def test_oacp_fetcher_prefix_encoded_separator_invalidate_and_mandate_bool
         ).decode().rstrip("=")
         return httpx.Response(200, text=f"hdr.{payload}.sig", headers={"content-type": "application/statuslist+jwt"})
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        fetcher = create_oacp_status_list_fetcher(["https://issuer.example/status/oacp"], client=client)
-        with pytest.raises(ValueError, match="outside"):
-            await fetcher("https://issuer.example/status/oacp-evil/lst_1")
-        with pytest.raises(ValueError, match="encoded path separators"):
-            await fetcher("https://issuer.example/status/oacp/a%2fb")
+    async def _exercise() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            fetcher = create_oacp_status_list_fetcher(["https://issuer.example/status/oacp"], client=client)
+            with pytest.raises(ValueError, match="outside"):
+                await fetcher("https://issuer.example/status/oacp-evil/lst_1")
+            with pytest.raises(ValueError, match="encoded path separators"):
+                await fetcher("https://issuer.example/status/oacp/a%2fb")
 
-        await fetcher("https://issuer.example/status/oacp/lst_1")
-        await fetcher("https://issuer.example/status/oacp/lst_1")
-        assert calls == 1
-        fetcher.invalidate("https://issuer.example/status/oacp/lst_1")
-        await fetcher("https://issuer.example/status/oacp/lst_1")
-        assert calls == 2
+            await fetcher("https://issuer.example/status/oacp/lst_1")
+            await fetcher("https://issuer.example/status/oacp/lst_1")
+            assert calls == 1
+            fetcher.invalidate("https://issuer.example/status/oacp/lst_1")
+            await fetcher("https://issuer.example/status/oacp/lst_1")
+            assert calls == 2
+
+    asyncio.run(_exercise())
 
     # Python bool is a subclass of int; mandate chain must reject booleans as amounts.
     intent = {

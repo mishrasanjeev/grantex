@@ -1,4 +1,4 @@
-import { createSign, generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync } from 'node:crypto';
 import { createServer, type RequestListener, type Server } from 'node:http';
 import { once } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -75,9 +75,20 @@ describe('SDK TS core security hardening (PR-14)', () => {
 
   it('rejects unexpected typ headers and weak 1024-bit RSA verification keys', async () => {
     const rsa2048 = generateKeyPairSync('rsa', { modulusLength: 2048 });
-    const rsa1024 = generateKeyPairSync('rsa', { modulusLength: 1024 });
     const jwk2048 = { ...(await exportJWK(rsa2048.publicKey)), kid: 'k-2048', alg: 'RS256', use: 'sig' };
-    const jwk1024 = { ...(await exportJWK(rsa1024.publicKey)), kid: 'k-1024', alg: 'RS256', use: 'sig' };
+    // Synthetic 1024-bit RSA public JWK fixture (no weak key generation needed:
+    // the verifier rejects undersized RSA keys during key resolution before signature verification).
+    const shortModulus = Buffer.alloc(128);
+    shortModulus[0] = 0x80;
+    shortModulus[127] = 0x01;
+    const jwk1024 = {
+      kty: 'RSA',
+      kid: 'k-1024',
+      alg: 'RS256',
+      use: 'sig',
+      n: shortModulus.toString('base64url'),
+      e: 'AQAB',
+    };
 
     const baseUrl = await startServer((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -92,7 +103,7 @@ describe('SDK TS core security hardening (PR-14)', () => {
 
     const headerB64 = Buffer.from(JSON.stringify({ alg: 'RS256', kid: 'k-1024', typ: 'at+jwt' })).toString('base64url');
     const payloadB64 = Buffer.from(JSON.stringify(baseClaims({ iss: baseUrl }))).toString('base64url');
-    const sigB64 = createSign('RSA-SHA256').update(`${headerB64}.${payloadB64}`).sign(rsa1024.privateKey).toString('base64url');
+    const sigB64 = Buffer.alloc(128, 1).toString('base64url');
     const weakKeyToken = `${headerB64}.${payloadB64}.${sigB64}`;
     await expect(verifyGrantToken(weakKeyToken, { jwksUri })).rejects.toThrow(/at least 2048 bits/);
   });
