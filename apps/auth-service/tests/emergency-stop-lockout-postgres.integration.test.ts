@@ -914,12 +914,11 @@ describePostgres('the emergency stop lockout against real Postgres', () => {
   }, 120_000);
 
   /**
-   * With the emergency stop off, the passport route is the one it always
-   * was: the passport and its credential row are separate writes, so a
-   * failed credential insert leaves the passport behind. With it on, both are
-   * written in the one transaction the lockout needs, so neither is.
+   * Passport issuance writes mpp_passports and verifiable_credentials in a
+   * single atomic transaction regardless of EMERGENCY_STOP_ENABLED, so a failed
+   * credential insert never leaves an orphaned mpp_passports row behind.
    */
-  it('keeps the passport writes as they were while the stop is off, and atomic while it is on', async () => {
+  it('keeps passport and credential writes atomic whether the emergency stop is off or on', async () => {
     const tenant = await newTenant();
     const grant = await mintGrant(tenant, tenant.agentA, 'user_1');
 
@@ -927,14 +926,14 @@ describePostgres('the emergency stop lockout against real Postgres', () => {
     failCredentialInsertOnce = true;
     const off = await passport(tenant, tenant.agentA, grant.grantId);
     expect(off.statusCode, off.body).toBe(500);
-    expect(await sql`SELECT id FROM mpp_passports WHERE developer_id = ${tenant.id}`).toHaveLength(1);
+    expect(await sql`SELECT id FROM mpp_passports WHERE developer_id = ${tenant.id}`).toHaveLength(0);
     expect(await sql`SELECT id FROM verifiable_credentials WHERE developer_id = ${tenant.id}`).toHaveLength(0);
 
     vi.stubEnv('EMERGENCY_STOP_ENABLED', 'true');
     failCredentialInsertOnce = true;
     const on = await passport(tenant, tenant.agentA, grant.grantId);
     expect(on.statusCode, on.body).toBe(500);
-    expect(await sql`SELECT id FROM mpp_passports WHERE developer_id = ${tenant.id}`).toHaveLength(1);
+    expect(await sql`SELECT id FROM mpp_passports WHERE developer_id = ${tenant.id}`).toHaveLength(0);
     expect(await sql`SELECT id FROM verifiable_credentials WHERE developer_id = ${tenant.id}`).toHaveLength(0);
   }, 120_000);
 
