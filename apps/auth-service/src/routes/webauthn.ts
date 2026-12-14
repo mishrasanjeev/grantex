@@ -366,12 +366,16 @@ export async function webauthnRoutes(app: FastifyInstance): Promise<void> {
         : null;
 
       if (verifiedAction === 'deny') {
-        // Never flip fido_verified = TRUE on a Deny assertion so a racing caller
-        // polling /v1/consent/:id/approve cannot turn a Deny ceremony into Approve.
+        // Record passkey verification and bind a late-bound principal while
+        // pinning fido_verified_action = 'deny' and a single-use fido_proof_hash
+        // so /v1/consent/:id/approve rejects any race attempting to turn a Deny
+        // ceremony into an Approve.
         if (authRequestId) {
           const denyRows = await sql`
             UPDATE auth_requests
-            SET fido_verified_action = 'deny',
+            SET fido_verified = TRUE,
+                principal_id = CASE WHEN principal_id = '' THEN ${challengePrincipalId} ELSE principal_id END,
+                fido_verified_action = 'deny',
                 fido_proof_hash = ${consentProofHash}
             WHERE id = ${authRequestId}
               AND (principal_id = ${challengePrincipalId} OR principal_id = '')

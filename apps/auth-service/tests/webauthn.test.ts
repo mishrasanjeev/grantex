@@ -525,14 +525,14 @@ describe('POST /v1/webauthn/assert/verify', () => {
     expect(evidence['digest']).toMatch(/^[a-f0-9]{64}$/);
   });
 
-  it('binds a deny assertion without flipping fido_verified to TRUE and returns a single-use consentProof', async () => {
+  it('binds a deny assertion to fido_verified_action = deny, binds late-bound principal_id, and returns a single-use consentProof', async () => {
     sqlMock.mockResolvedValueOnce([{
       challenge: 'mock-auth-challenge',
       principal_id: 'user_123',
       developer_id: 'dev_TEST',
       auth_request_id: 'areq_test',
       action: 'deny',
-      principal_late_bound: false,
+      principal_late_bound: true,
     }]);
     sqlMock.mockResolvedValueOnce([{
       id: 'cred_1',
@@ -561,8 +561,11 @@ describe('POST /v1/webauthn/assert/verify', () => {
     expect(body.consentProof.length).toBeGreaterThanOrEqual(32);
 
     const updateSql = (sqlMock.mock.calls[3]?.[0] as TemplateStringsArray).join(' ');
+    expect(updateSql).toContain('fido_verified = TRUE');
+    expect(updateSql).toContain("principal_id = CASE WHEN principal_id = ''");
     expect(updateSql).toContain("fido_verified_action = 'deny'");
-    expect(updateSql).not.toContain('fido_verified = TRUE');
+    expect(updateSql).toContain('fido_proof_hash =');
+    expect(updateSql).not.toContain('fido_evidence');
   });
 
   it('re-evaluates policies for late-bound PAR principals and denies when a principal policy rejects', async () => {
