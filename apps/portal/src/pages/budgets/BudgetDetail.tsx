@@ -42,6 +42,8 @@ export function BudgetDetail() {
   const pct = initial > 0 ? Math.round((spent / initial) * 100) : 0;
   const pageSize = 20;
   const totalPages = Math.ceil(total / pageSize);
+  const currencyPrefix = allocation.currency === 'USD' ? '$' : `${allocation.currency} `;
+  const formatAmount = (amount: number) => `${currencyPrefix}${amount.toFixed(2)}`;
 
   return (
     <div>
@@ -62,7 +64,7 @@ export function BudgetDetail() {
           <div>
             <p className="text-sm text-gx-muted">Spending</p>
             <p className="text-lg font-semibold text-gx-text">
-              ${spent.toFixed(2)} / ${initial.toFixed(2)} {allocation.currency}
+              {formatAmount(spent)} / {formatAmount(initial)} {allocation.currency}
             </p>
           </div>
           <span className="text-2xl font-bold text-gx-accent">{pct}%</span>
@@ -74,7 +76,7 @@ export function BudgetDetail() {
           />
         </div>
         <div className="flex justify-between mt-2 text-xs text-gx-muted">
-          <span>Remaining: ${remaining.toFixed(2)}</span>
+          <span>Remaining: {formatAmount(remaining)}</span>
           <span>Created: {formatDate(allocation.createdAt)}</span>
         </div>
       </Card>
@@ -99,7 +101,7 @@ export function BudgetDetail() {
                   key: 'amount',
                   header: 'Amount',
                   render: (t) => (
-                    <span className="font-medium text-gx-text">-${parseFloat(t.amount).toFixed(2)}</span>
+                    <span className="font-medium text-gx-text">-{formatAmount(parseFloat(t.amount))}</span>
                   ),
                 },
                 {

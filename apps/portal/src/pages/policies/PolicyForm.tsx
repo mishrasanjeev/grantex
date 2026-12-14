@@ -73,16 +73,31 @@ export function PolicyForm() {
     if (!name.trim()) return;
 
     setSubmitting(true);
-    const data = {
-      name: name.trim(),
-      effect,
-      priority: parseInt(priority, 10) || 0,
-      ...(agentId.trim() ? { agentId: agentId.trim() } : {}),
-      ...(principalId.trim() ? { principalId: principalId.trim() } : {}),
-      ...(scopes.length > 0 ? { scopes } : {}),
-      ...(timeStart.trim() ? { timeOfDayStart: timeStart.trim() } : {}),
-      ...(timeEnd.trim() ? { timeOfDayEnd: timeEnd.trim() } : {}),
-    };
+    const trimmedAgentId = agentId.trim();
+    const trimmedPrincipalId = principalId.trim();
+    const trimmedTimeStart = timeStart.trim();
+    const trimmedTimeEnd = timeEnd.trim();
+    const data = isEdit
+      ? {
+          name: name.trim(),
+          effect,
+          priority: parseInt(priority, 10) || 0,
+          agentId: trimmedAgentId || null,
+          principalId: trimmedPrincipalId || null,
+          scopes: scopes.length > 0 ? scopes : null,
+          timeOfDayStart: trimmedTimeStart || null,
+          timeOfDayEnd: trimmedTimeEnd || null,
+        }
+      : {
+          name: name.trim(),
+          effect,
+          priority: parseInt(priority, 10) || 0,
+          ...(trimmedAgentId ? { agentId: trimmedAgentId } : {}),
+          ...(trimmedPrincipalId ? { principalId: trimmedPrincipalId } : {}),
+          ...(scopes.length > 0 ? { scopes } : {}),
+          ...(trimmedTimeStart ? { timeOfDayStart: trimmedTimeStart } : {}),
+          ...(trimmedTimeEnd ? { timeOfDayEnd: trimmedTimeEnd } : {}),
+        };
 
     try {
       if (isEdit) {

@@ -5,10 +5,18 @@ import { AuthProvider, useAuth } from '../auth';
 
 // Mock the API modules
 const mockSetApiKey = vi.fn();
+const mockApiDel = vi.fn();
 const mockGetMe = vi.fn();
+let capturedUnauthorizedHandler: (() => void) | null = null;
 
 vi.mock('../../api/client', () => ({
   setApiKey: (...args: unknown[]) => mockSetApiKey(...args),
+  registerUnauthorizedHandler: (handler: (() => void) | null) => {
+    capturedUnauthorizedHandler = handler;
+  },
+  api: {
+    del: (...args: unknown[]) => mockApiDel(...args),
+  },
 }));
 
 vi.mock('../../api/auth', () => ({
@@ -37,6 +45,7 @@ function AuthTestHarness() {
       {/* Swallow the rejection in the harness — individual tests that care
           about the failure path assert via mocks, not via a thrown promise. */}
       <button onClick={() => { login('gx_live_test123').catch(() => {}); }}>Login</button>
+      <button onClick={() => { login('gx_sso_session_tok').catch(() => {}); }}>Login SSO</button>
       <button onClick={logout}>Logout</button>
     </div>
   );
@@ -54,6 +63,8 @@ describe('Auth store', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     sessionStorage.clear();
+    capturedUnauthorizedHandler = null;
+    mockApiDel.mockResolvedValue(undefined);
   });
 
   it('starts with null apiKey and developer when no stored session', async () => {
@@ -88,8 +99,10 @@ describe('Auth store', () => {
     expect(sessionStorage.getItem('grantex_api_key')).toBe('gx_live_test123');
   });
 
-  it('clears everything on logout', async () => {
+  it('clears all session secrets on logout', async () => {
     mockGetMe.mockResolvedValue(mockDeveloper);
+    sessionStorage.setItem('gx_admin_key', 'admin-secret');
+    sessionStorage.setItem('grantex_principal_sso_token', 'gx_sso_principal');
     const user = userEvent.setup();
     renderAuthHarness();
 
@@ -108,7 +121,43 @@ describe('Auth store', () => {
     });
 
     expect(sessionStorage.getItem('grantex_api_key')).toBeNull();
+    expect(sessionStorage.getItem('gx_admin_key')).toBeNull();
+    expect(sessionStorage.getItem('grantex_principal_sso_token')).toBeNull();
     expect(mockSetApiKey).toHaveBeenCalledWith(null);
+  });
+
+  it('revokes active gx_sso_ session server-side on logout', async () => {
+    mockGetMe.mockResolvedValue({ ...mockDeveloper, humanSession: true });
+    const user = userEvent.setup();
+    renderAuthHarness();
+
+    await user.click(screen.getByText('Login SSO'));
+    await waitFor(() => {
+      expect(screen.getByTestId('api-key')).toHaveTextContent('gx_sso_session_tok');
+    });
+
+    await user.click(screen.getByText('Logout'));
+    await waitFor(() => {
+      expect(mockApiDel).toHaveBeenCalledWith('/v1/sso/sessions/current');
+      expect(screen.getByTestId('api-key')).toHaveTextContent('null');
+    });
+  });
+
+  it('clears local session when unauthorized handler fires', async () => {
+    mockGetMe.mockResolvedValue(mockDeveloper);
+    const user = userEvent.setup();
+    renderAuthHarness();
+
+    await user.click(screen.getByText('Login'));
+    await waitFor(() => {
+      expect(screen.getByTestId('api-key')).toHaveTextContent('gx_live_test123');
+    });
+
+    capturedUnauthorizedHandler?.();
+    await waitFor(() => {
+      expect(screen.getByTestId('api-key')).toHaveTextContent('null');
+      expect(screen.getByTestId('developer-name')).toHaveTextContent('null');
+    });
   });
 
   it('restores session on mount when API key is stored', async () => {
@@ -148,10 +197,7 @@ describe('Auth store', () => {
     mockGetMe.mockRejectedValue(new Error('Invalid API key'));
     const user = userEvent.setup();
 
-    // Just verify the mock rejects - the login function propagates errors
     renderAuthHarness();
-    // The login call will reject, but the component doesn't catch it in this harness
-    // The key behavior is that getMe is called with the right key
     await user.click(screen.getByText('Login'));
     await waitFor(() => {
       expect(mockSetApiKey).toHaveBeenCalledWith('gx_live_test123');

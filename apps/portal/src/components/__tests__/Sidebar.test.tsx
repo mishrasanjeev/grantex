@@ -20,7 +20,8 @@ describe('Sidebar', () => {
     expect(screen.getByText('grant')).toBeInTheDocument();
   });
 
-  it('renders all navigation links', () => {
+  it('renders tenant navigation links and hides platform Admin without gx_admin_key', () => {
+    sessionStorage.removeItem('gx_admin_key');
     renderSidebar();
     const expectedLinks = [
       'Overview', 'Agents', 'Grants', 'Bundles', 'Audit Log', 'Webhooks',
@@ -29,10 +30,21 @@ describe('Sidebar', () => {
       'Events', 'MCP Servers', 'Commerce Payments', 'Commerce Audit',
       'Commerce Onboarding', 'Commerce Catalog', 'Commerce Webhooks',
       'Commerce Passports', 'Commerce Settings', 'Commerce Playground',
-      'Commerce Ops', 'Trust Registry', 'Billing', 'Settings', 'SSO', 'SCIM', 'Admin',
+      'Commerce Ops', 'Trust Registry', 'Billing', 'Settings', 'SSO', 'SCIM',
     ];
     for (const label of expectedLinks) {
       expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    expect(screen.queryByText('Admin')).not.toBeInTheDocument();
+  });
+
+  it('shows Admin link when operator gx_admin_key is present', () => {
+    sessionStorage.setItem('gx_admin_key', 'op_key');
+    try {
+      renderSidebar();
+      expect(screen.getByText('Admin')).toBeInTheDocument();
+    } finally {
+      sessionStorage.removeItem('gx_admin_key');
     }
   });
 

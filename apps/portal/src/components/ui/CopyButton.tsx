@@ -13,7 +13,7 @@ export function CopyButton({ text, className }: CopyButtonProps) {
     navigator.clipboard.writeText(text).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    });
+    }).catch(() => {});
   }, [text]);
 
   return (

@@ -20,17 +20,30 @@ const statCards: { key: keyof DashboardStats; label: string; href: string; color
 export function Dashboard() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [recent, setRecent] = useState<AuditEntry[]>([]);
+  const [failedSections, setFailedSections] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   useEffect(() => {
+    let active = true;
+    setLoading(true);
     async function load() {
       try {
-        const [agents, grants, audit, anomalies] = await Promise.all([
-          listAgents().catch(() => []),
-          listGrants({ status: 'active' }).catch(() => []),
-          listAuditEntries().catch(() => []),
-          listAnomalies().catch(() => []),
+        const [agentsRes, grantsRes, auditRes, anomaliesRes] = await Promise.allSettled([
+          listAgents(),
+          listGrants({ status: 'active' }),
+          listAuditEntries(),
+          listAnomalies(),
         ]);
+        if (!active) return;
+
+        const failed: string[] = [];
+        const agents = agentsRes.status === 'fulfilled' ? agentsRes.value : (failed.push('agents'), []);
+        const grants = grantsRes.status === 'fulfilled' ? grantsRes.value : (failed.push('grants'), []);
+        const audit = auditRes.status === 'fulfilled' ? auditRes.value : (failed.push('audit entries'), []);
+        const anomalies = anomaliesRes.status === 'fulfilled' ? anomaliesRes.value : (failed.push('anomalies'), []);
+
+        setFailedSections(failed);
         setStats({
           agents: agents.length,
           activeGrants: grants.length,
@@ -39,11 +52,12 @@ export function Dashboard() {
         });
         setRecent(audit.slice(-10).reverse());
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     }
     void load();
-  }, []);
+    return () => { active = false; };
+  }, [reloadNonce]);
 
   if (loading) {
     return (
@@ -56,6 +70,24 @@ export function Dashboard() {
   return (
     <div>
       <h1 className="text-xl font-semibold text-gx-text mb-6">Overview</h1>
+
+      {failedSections.length > 0 && (
+        <div
+          role="alert"
+          className="mb-6 flex items-center justify-between gap-4 rounded-md border border-gx-warning/40 bg-gx-warning/10 px-4 py-3 text-sm text-gx-text"
+        >
+          <span>
+            Some overview metrics could not be loaded ({failedSections.join(', ')}). Values shown may be incomplete.
+          </span>
+          <button
+            type="button"
+            onClick={() => setReloadNonce((n) => n + 1)}
+            className="text-xs font-medium text-gx-accent hover:underline shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Stat cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">

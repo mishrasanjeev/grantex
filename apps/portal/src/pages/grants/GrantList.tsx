@@ -38,10 +38,12 @@ export function GrantList() {
   const { show } = useToast();
 
   useEffect(() => {
+    let active = true;
     listGrants()
-      .then(setGrants)
-      .catch(() => show('Failed to load grants', 'error'))
-      .finally(() => setLoading(false));
+      .then((data) => { if (active) setGrants(data); })
+      .catch(() => { if (active) show('Failed to load grants', 'error'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [show]);
 
   // Analytics computed from all grants
@@ -139,25 +141,28 @@ export function GrantList() {
   async function handleBulkRevoke() {
     setRevoking(true);
     const ids = [...selectedIds];
-    let succeeded = 0;
+    const revokedIds = new Set<string>();
     let failed = 0;
 
     for (const id of ids) {
       try {
         await revokeGrant(id);
-        succeeded++;
+        revokedIds.add(id);
       } catch {
         failed++;
       }
     }
 
-    setGrants((prev) =>
-      prev.map((g) =>
-        selectedIds.has(g.grantId) && g.status === 'active'
-          ? { ...g, status: 'revoked' as const }
-          : g,
-      ),
-    );
+    const succeeded = revokedIds.size;
+    if (succeeded > 0) {
+      setGrants((prev) =>
+        prev.map((g) =>
+          revokedIds.has(g.grantId) && g.status === 'active'
+            ? { ...g, status: 'revoked' as const }
+            : g,
+        ),
+      );
+    }
     setSelectedIds(new Set());
     setRevoking(false);
     setBulkRevokeOpen(false);

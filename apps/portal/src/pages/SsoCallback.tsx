@@ -42,7 +42,10 @@ export function SsoCallback() {
           return;
         }
         await login(result.sessionToken);
-        navigate('/dashboard', { replace: true });
+        const safeTarget = returnTo.startsWith('/dashboard') && !returnTo.startsWith('//') && !returnTo.startsWith('/dashboard/login') && !returnTo.startsWith('/dashboard/sso/callback')
+          ? returnTo
+          : '/dashboard';
+        navigate(safeTarget, { replace: true });
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : 'SSO sign-in failed');
       }

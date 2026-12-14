@@ -6,6 +6,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Portal, Hosting & Auth Contracts - CSP/HSTS/rewrites, XSS validation, SSO logout, and UX integrity
+- Validate `org.website` (`http:` / `https:` only) on the backend
+  (`apps/auth-service/src/routes/trust-registry.ts`) and in
+  `apps/portal/src/pages/registry/RegistryOrgDetail.tsx`, add
+  `DELETE /v1/sso/sessions/current` (`apps/auth-service/src/routes/sso.ts`) so
+  portal `logout()` revokes active `gx_sso_` sessions server-side and wipes all
+  portal `sessionStorage` credentials (`grantex_api_key`, `gx_admin_key`,
+  `grantex_principal_sso_token`), and add global `401` session invalidation plus
+  Commerce V1 `{ error: { code, message } }` unwrapping in
+  `apps/portal/src/api/client.ts`.
+- Harden `firebase.json` with HSTS, `Permissions-Policy`, site-wide CSP, strict
+  `/dashboard` SPA CSP (no `unsafe-inline` scripts), `Cache-Control: no-cache,
+  no-store, must-revalidate` on `/dashboard` and `/dashboard/index.html`, 8
+  missing Cloud Run rewrites (`/.well-known/agent-registry.json`,
+  `/v1/registry/**`, `/status/attestations/**`,
+  `/.well-known/http-message-signatures-directory`, `/decisions/**`,
+  `/v1/event-bridge/**`, `/v1/vault/credentials/exchange`,
+  `/v1/prepaid-wallet-spend-policies/**`), and fixed `/contexts/**` headers;
+  remove the stale committed React 18 bundle under `web/dashboard/` and harden
+  `.github/workflows/deploy-portal.yml` with least-privilege permissions,
+  `concurrency:`, `rm -rf web/dashboard`, and live rewrite/header smoke tests.
+- Fix portal UX and contract bugs across `apps/portal`: mount
+  `<ToastContainer />` above `<Shell />` so Login/Signup errors render, gate the
+  Admin sidebar link on `gx_admin_key`, confirm API key rotation without
+  clobbering `gx_sso_` human sessions, omit blank `fidoRpName`, fix SAML
+  `spEntityId`/`spAcsUrl` + `groupMappings`, preserve `archived_at` status on
+  Commerce Catalog edits (additive `archived_at`/`status` on
+  `CatalogProductSummary`), replace fake hardcoded `EnforceLog` data with live
+  `/v1/audit/entries` queries, implement full `CredentialList` and `DomainList`
+  live views, pass `revokeGrant: true` on Consent Bundle revocation, track
+  per-item results in bulk grant revoke, allow nullable clears in Policy/Agent
+  edit forms, fix `RuleBuilder` keying/validation, add explicit error/retry
+  states instead of infinite spinners, and preserve safe `/dashboard/...`
+  deep-links across SSO callbacks.
+
 ### Infrastructure & Security - GCP IAM split, Cloud Run deploys, CI supply-chain, Helm, Nginx, and Grafana
 - Harden `.github/workflows/deploy.yml` with `concurrency:`,
   `persist-credentials: false`, immutable OCI image digest deployment,

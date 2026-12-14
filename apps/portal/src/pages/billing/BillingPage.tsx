@@ -32,6 +32,7 @@ const PLANS = [
 export function BillingPage() {
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [checkingOut, setCheckingOut] = useState<string | null>(null);
   const [openingPortal, setOpeningPortal] = useState(false);
   const { show } = useToast();
@@ -44,11 +45,34 @@ export function BillingPage() {
     }
   }, [searchParams, setSearchParams, show]);
 
+  async function loadSubscription() {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const sub = await getSubscription();
+      setSubscription(sub);
+    } catch {
+      setLoadError('Failed to load subscription details.');
+      show('Failed to load subscription', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }
+
   useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setLoadError(null);
     getSubscription()
-      .then(setSubscription)
-      .catch(() => show('Failed to load subscription', 'error'))
-      .finally(() => setLoading(false));
+      .then((sub) => { if (active) setSubscription(sub); })
+      .catch(() => {
+        if (active) {
+          setLoadError('Failed to load subscription details.');
+          show('Failed to load subscription', 'error');
+        }
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [show]);
 
   async function handleCheckout(plan: string) {
@@ -73,10 +97,26 @@ export function BillingPage() {
     }
   }
 
-  if (loading || !subscription) {
+  if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
         <Spinner className="h-8 w-8" />
+      </div>
+    );
+  }
+
+  if (loadError || !subscription) {
+    return (
+      <div>
+        <h1 className="text-xl font-semibold text-gx-text mb-6">Billing</h1>
+        <Card className="border-gx-danger/40">
+          <div className="flex items-center justify-between gap-4">
+            <p className="text-sm text-gx-danger">{loadError ?? 'Unable to load subscription.'}</p>
+            <Button variant="secondary" size="sm" onClick={() => void loadSubscription()}>
+              Retry
+            </Button>
+          </div>
+        </Card>
       </div>
     );
   }

@@ -48,6 +48,8 @@ interface SidebarProps {
 
 export function Sidebar({ open, onClose }: SidebarProps) {
   const location = useLocation();
+  const hasAdminKey = typeof sessionStorage !== 'undefined' && Boolean(sessionStorage.getItem('gx_admin_key'));
+  const visibleLinks = hasAdminKey ? links : links.filter((link) => link.to !== '/dashboard/admin');
 
   // Close sidebar on route change (mobile)
   useEffect(() => {
@@ -88,11 +90,11 @@ export function Sidebar({ open, onClose }: SidebarProps) {
           </button>
         </div>
         <nav className="flex-1 py-3 px-3 space-y-0.5 overflow-y-auto">
-          {links.map((link) => (
+          {visibleLinks.map((link) => (
             <NavLink
               key={link.to}
               to={link.to}
-              end={link.to === '/dashboard'}
+              end={link.to === '/dashboard' || link.to === '/dashboard/settings'}
               className={({ isActive }) =>
                 cn(
                   'flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors',

@@ -41,6 +41,8 @@ export function Signup() {
           setVerificationSent(true);
         } catch {
           // Non-fatal — account is created, verification can be retried
+        } finally {
+          setApiKey(null);
         }
       }
     } catch {

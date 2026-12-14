@@ -47,6 +47,7 @@ export function EventList() {
   const [loading, setLoading] = useState(true);
   const [paused, setPaused] = useState(false);
   const [connected, setConnected] = useState(false);
+  const [reconnectKey, setReconnectKey] = useState(0);
   const { show } = useToast();
 
   useEffect(() => {
@@ -66,18 +67,25 @@ export function EventList() {
       onEvent: (event) => {
         setEvents((current) => [event, ...current].slice(0, 100));
       },
-    }).catch(() => {
-      if (!controller.signal.aborted) {
-        setConnected(false);
-        setLoading(false);
-        show('Failed to connect to event stream', 'error');
-      }
-    });
+    })
+      .then(() => {
+        if (!controller.signal.aborted) {
+          setConnected(false);
+          setLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setConnected(false);
+          setLoading(false);
+          show('Failed to connect to event stream', 'error');
+        }
+      });
 
     return () => {
       controller.abort();
     };
-  }, [paused, show]);
+  }, [paused, reconnectKey, show]);
 
   if (loading) return <Spinner />;
 
@@ -95,14 +103,28 @@ export function EventList() {
               Live
             </span>
           )}
+          {!connected && !paused && (
+            <span className="text-xs text-gx-muted font-medium">Disconnected</span>
+          )}
         </div>
-        <button
-          type="button"
-          onClick={() => setPaused((p) => !p)}
-          className="px-3 py-1.5 text-xs rounded-md font-medium transition-colors bg-gx-surface border border-gx-border text-gx-muted hover:text-gx-text"
-        >
-          {paused ? 'Resume' : 'Pause'}
-        </button>
+        <div className="flex items-center gap-2">
+          {!connected && !paused && (
+            <button
+              type="button"
+              onClick={() => setReconnectKey((k) => k + 1)}
+              className="px-3 py-1.5 text-xs rounded-md font-medium transition-colors bg-gx-surface border border-gx-border text-gx-accent hover:border-gx-accent"
+            >
+              Reconnect
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setPaused((p) => !p)}
+            className="px-3 py-1.5 text-xs rounded-md font-medium transition-colors bg-gx-surface border border-gx-border text-gx-muted hover:text-gx-text"
+          >
+            {paused ? 'Resume' : 'Pause'}
+          </button>
+        </div>
       </div>
 
       <Card className="p-0">

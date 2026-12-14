@@ -91,8 +91,11 @@ export async function createBundle(params: CreateBundleParams): Promise<CreateBu
   return 'data' in res ? res.data : res;
 }
 
-export function revokeBundle(bundleId: string): Promise<void> {
-  return api.post<void>(`/v1/consent-bundles/${encodeURIComponent(bundleId)}/revoke`);
+export function revokeBundle(bundleId: string, options?: { revokeGrant?: boolean }): Promise<void> {
+  return api.post<void>(
+    `/v1/consent-bundles/${encodeURIComponent(bundleId)}/revoke`,
+    options ? { revokeGrant: options.revokeGrant } : undefined,
+  );
 }
 
 export async function getBundleAuditEntries(bundleId: string): Promise<OfflineAuditEntry[]> {

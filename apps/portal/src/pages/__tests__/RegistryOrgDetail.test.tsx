@@ -137,6 +137,18 @@ describe('RegistryOrgDetail', () => {
     await waitFor(() => expect(screen.getByText('acme.com')).toBeInTheDocument());
   });
 
+  it('drops non-http/https website and logoUrl values to block XSS', async () => {
+    mockGetRegistryOrg.mockResolvedValue({
+      ...org,
+      website: 'javascript:alert(1)',
+      logoUrl: 'javascript:alert(2)',
+    });
+    const { container } = r();
+    await waitFor(() => expect(screen.getByText('Acme Corp')).toBeInTheDocument());
+    expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
+    expect(container.querySelector('img[src^="javascript:"]')).toBeNull();
+  });
+
   it('has Back to Registry link', async () => {
     r();
     await waitFor(() => expect(screen.getAllByText('Back to Registry').length).toBeGreaterThanOrEqual(1));

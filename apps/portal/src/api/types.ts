@@ -34,7 +34,7 @@ export interface Agent {
   name: string;
   description: string | null;
   scopes: string[];
-  status: 'active' | 'suspended';
+  status: 'active' | 'suspended' | 'draft' | 'retired';
   redirectUris?: string[];
   createdAt: string;
   updatedAt: string;
@@ -42,7 +42,7 @@ export interface Agent {
 
 export interface CreateAgentRequest {
   name: string;
-  description?: string;
+  description?: string | null;
   scopes: string[];
   redirectUris?: string[];
 }
@@ -97,11 +97,11 @@ export interface CreatePolicyRequest {
   name: string;
   effect: 'allow' | 'deny';
   priority?: number;
-  agentId?: string;
-  principalId?: string;
-  scopes?: string[];
-  timeOfDayStart?: string;
-  timeOfDayEnd?: string;
+  agentId?: string | null;
+  principalId?: string | null;
+  scopes?: string[] | null;
+  timeOfDayStart?: string | null;
+  timeOfDayEnd?: string | null;
 }
 
 // ── Anomalies ────────────────────────────────────────────────────────────
@@ -199,7 +199,8 @@ export interface Domain {
   id: string;
   domain: string;
   verified: boolean;
-  verificationToken: string;
-  instructions: string;
+  verificationToken?: string;
+  instructions?: string;
+  verifiedAt?: string | null;
   createdAt: string;
 }

@@ -1464,4 +1464,15 @@ describe('OIDC nonce and PKCE binding', () => {
     expect(res.statusCode).toBe(400);
     expect(res.json().message).toContain('expired or already been used');
   });
+
+  it('DELETE /v1/sso/sessions/current returns 404 for API key requests without an active SSO session', async () => {
+    seedAuth();
+    const res = await app.inject({
+      method: 'DELETE',
+      url: '/v1/sso/sessions/current',
+      headers: authHeader(),
+    });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().code).toBe('NOT_FOUND');
+  });
 });

@@ -601,6 +601,25 @@ export async function trustRegistryRoutes(app: FastifyInstance): Promise<void> {
         });
       }
 
+      if (website !== undefined && website !== null && website !== '') {
+        let validWebsite = false;
+        if (typeof website === 'string') {
+          try {
+            const parsed = new URL(website);
+            validWebsite = parsed.protocol === 'http:' || parsed.protocol === 'https:';
+          } catch {
+            validWebsite = false;
+          }
+        }
+        if (!validWebsite) {
+          return reply.status(400).send({
+            message: 'website must be a valid http or https URL',
+            code: 'BAD_REQUEST',
+            requestId: request.id,
+          });
+        }
+      }
+
       const domain = domainFromWebDid(did);
       if (!domain) {
         return reply.status(400).send({

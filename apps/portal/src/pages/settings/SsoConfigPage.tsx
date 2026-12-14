@@ -73,6 +73,7 @@ export function SsoConfigPage() {
   const [ldapGroupSearchBase, setLdapGroupSearchBase] = useState('');
   const [ldapGroupSearchFilter, setLdapGroupSearchFilter] = useState('');
   const [ldapTlsEnabled, setLdapTlsEnabled] = useState(false);
+  const [groupMappingsText, setGroupMappingsText] = useState('');
 
   const { show } = useToast();
 
@@ -119,25 +120,44 @@ export function SsoConfigPage() {
     setLdapGroupSearchBase('');
     setLdapGroupSearchFilter('');
     setLdapTlsEnabled(false);
+    setGroupMappingsText('');
   }
 
   function isFormValid(): boolean {
     if (!name) return false;
     if (protocol === 'oidc' && (!issuerUrl || !clientId || !clientSecret)) return false;
-    if (protocol === 'saml' && (!idpEntityId || !idpSsoUrl || !idpCertificate)) return false;
+    if (protocol === 'saml' && (!idpEntityId || !idpSsoUrl || !idpCertificate || !spEntityId || !spAcsUrl)) return false;
     if (protocol === 'ldap' && (!ldapUrl || !ldapBindDn || !ldapBindPassword || !ldapSearchBase)) return false;
     return true;
+  }
+
+  function parseGroupMappings(raw: string): Record<string, string[]> | undefined {
+    const trimmed = raw.trim();
+    if (!trimmed) return undefined;
+    const mappings: Record<string, string[]> = {};
+    for (const line of trimmed.split(/\r?\n/)) {
+      const idx = line.indexOf('=');
+      if (idx <= 0) continue;
+      const group = line.slice(0, idx).trim();
+      const scopes = line.slice(idx + 1).split(',').map((s) => s.trim()).filter(Boolean);
+      if (group && scopes.length > 0) {
+        mappings[group] = scopes;
+      }
+    }
+    return Object.keys(mappings).length > 0 ? mappings : undefined;
   }
 
   async function handleCreate() {
     if (!isFormValid()) return;
     setCreating(true);
     try {
+      const groupMappings = parseGroupMappings(groupMappingsText);
       const data: CreateConnectionData = {
         name,
         protocol,
         ...(domains ? { domains: domains.split(',').map((d) => d.trim()).filter(Boolean) } : {}),
         ...(jitProvisioning ? { jitProvisioning: true } : {}),
+        ...(groupMappings ? { groupMappings } : {}),
       };
 
       if (protocol === 'oidc') {
@@ -148,8 +168,8 @@ export function SsoConfigPage() {
         data.idpEntityId = idpEntityId;
         data.idpSsoUrl = idpSsoUrl;
         data.idpCertificate = idpCertificate;
-        if (spEntityId) data.spEntityId = spEntityId;
-        if (spAcsUrl) data.spAcsUrl = spAcsUrl;
+        data.spEntityId = spEntityId;
+        data.spAcsUrl = spAcsUrl;
       } else if (protocol === 'ldap') {
         data.ldapUrl = ldapUrl;
         data.ldapBindDn = ldapBindDn;
@@ -400,15 +420,13 @@ export function SsoConfigPage() {
               />
               <Input
                 label="SP Entity ID"
-                hint="optional"
                 placeholder="urn:grantex:sp"
                 value={spEntityId}
                 onChange={(e) => setSpEntityId(e.target.value)}
               />
               <Input
                 label="SP ACS URL"
-                hint="optional"
-                placeholder="https://auth.grantex.dev/sso/callback/saml"
+                placeholder="https://grantex.dev/sso/callback/saml"
                 value={spAcsUrl}
                 onChange={(e) => setSpAcsUrl(e.target.value)}
               />
@@ -478,6 +496,21 @@ export function SsoConfigPage() {
               </div>
             </>
           )}
+
+          {/* Group mappings */}
+          <div>
+            <label htmlFor="sso-group-mappings" className="block text-sm font-medium text-gx-text mb-1">
+              Group Mappings <span className="text-xs font-normal text-gx-muted">(optional, one per line: group=scope1,scope2)</span>
+            </label>
+            <textarea
+              id="sso-group-mappings"
+              rows={2}
+              placeholder="PlatformAdmins=admin"
+              value={groupMappingsText}
+              onChange={(e) => setGroupMappingsText(e.target.value)}
+              className="w-full px-3 py-2 text-sm bg-gx-bg border border-gx-border rounded-md text-gx-text placeholder:text-gx-muted focus:outline-none focus:border-gx-accent font-mono"
+            />
+          </div>
 
           {/* Common toggles */}
           <div className="flex items-center gap-6 pt-2">

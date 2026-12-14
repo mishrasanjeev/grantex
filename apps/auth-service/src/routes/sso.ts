@@ -746,6 +746,28 @@ export async function ssoRoutes(app: FastifyInstance): Promise<void> {
     });
   });
 
+  /** DELETE /v1/sso/sessions/current — revoke the caller's active SSO session */
+  app.delete('/v1/sso/sessions/current', async (request, reply) => {
+    const ssoSession = request.developer.ssoSession;
+    if (!ssoSession) {
+      return reply.status(404).send({
+        message: 'No active SSO session for current request',
+        code: 'NOT_FOUND',
+        requestId: request.id,
+      });
+    }
+    const sql = getSql();
+    const rows = await sql`
+      DELETE FROM sso_sessions
+      WHERE id = ${ssoSession.id} AND developer_id = ${request.developer.id}
+      RETURNING id
+    `;
+    if (!rows[0]) {
+      return reply.status(404).send({ message: 'SSO session not found', code: 'NOT_FOUND', requestId: request.id });
+    }
+    return reply.status(204).send();
+  });
+
   /** DELETE /v1/sso/sessions/:id — revoke an SSO session */
   app.delete<{ Params: { id: string } }>('/v1/sso/sessions/:id', async (request, reply) => {
     const sql = getSql();

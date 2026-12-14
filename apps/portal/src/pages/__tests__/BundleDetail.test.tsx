@@ -105,22 +105,20 @@ describe('BundleDetail', () => {
     expect(screen.queryByText('Revoke Bundle')).not.toBeInTheDocument();
   });
 
-  it('revokes bundle on confirm', async () => {
+  it('revokes bundle and underlying grant on confirm', async () => {
     mockRevokeBundle.mockResolvedValueOnce(undefined);
     const user = userEvent.setup();
     r();
     await waitFor(() => expect(screen.getByText('Revoke Bundle')).toBeInTheDocument());
     await user.click(screen.getByText('Revoke Bundle'));
-    // Dialog message is "Are you sure you want to revoke this bundle? The
-    // device will lose offline authorization on its next sync." — so the
-    // exact-match lookup on just the question fails. Use a regex.
     await waitFor(() => {
-      expect(screen.getByText(/Are you sure you want to revoke this bundle\?/)).toBeInTheDocument();
+      expect(screen.getByText(/Are you sure you want to revoke this bundle and its underlying grant\?/)).toBeInTheDocument();
     });
-    const dialog = screen.getByText(/Are you sure you want to revoke this bundle\?/).closest('div[class*="fixed"]')!;
+    const dialog = screen.getByText(/Are you sure you want to revoke this bundle and its underlying grant\?/).closest('div[class*="fixed"]')!;
     const btns = within(dialog as HTMLElement).getAllByRole('button', { name: 'Revoke' });
     await user.click(btns[btns.length - 1]!);
-    await waitFor(() => expect(mockShow).toHaveBeenCalledWith('Bundle revoked', 'success'));
+    await waitFor(() => expect(mockRevokeBundle).toHaveBeenCalledWith('bnd-1', { revokeGrant: true }));
+    expect(mockShow).toHaveBeenCalledWith('Bundle and underlying grant revoked', 'success');
   });
 
   it('shows error toast on load failure and navigates back', async () => {
@@ -130,9 +128,9 @@ describe('BundleDetail', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/dashboard/bundles');
   });
 
-  it('has Refresh Bundle button', async () => {
+  it('has Reload button', async () => {
     r();
-    await waitFor(() => expect(screen.getByText('Refresh Bundle')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Reload')).toBeInTheDocument());
   });
 
   it('opens the canonical current JWKS without exposing an opener', async () => {

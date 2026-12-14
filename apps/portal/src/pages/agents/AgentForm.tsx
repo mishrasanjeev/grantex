@@ -76,7 +76,7 @@ export function AgentForm() {
       if (isEdit) {
         await updateAgent(id, {
           name: name.trim(),
-          description: description.trim() || undefined,
+          description: description.trim() || null,
           scopes,
           ...(JSON.stringify(callbacks) !== JSON.stringify(originalRedirectUris) ? { redirectUris: callbacks } : {}),
         });

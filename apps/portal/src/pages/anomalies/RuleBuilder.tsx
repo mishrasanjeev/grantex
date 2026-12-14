@@ -61,7 +61,7 @@ export function RuleBuilder() {
     try {
       const updated = await toggleRule(rule.id, !rule.enabled);
       setRules((prev) =>
-        prev.map((r) => (r.ruleId === rule.ruleId ? updated : r)),
+        prev.map((r) => ((r.id ?? r.ruleId) === (rule.id ?? rule.ruleId) ? updated : r)),
       );
       show(`Rule ${updated.enabled ? 'enabled' : 'disabled'}`, 'success');
     } catch {
@@ -74,7 +74,8 @@ export function RuleBuilder() {
     setDeleting(true);
     try {
       await deleteRule(deleteTarget.id);
-      setRules((prev) => prev.filter((r) => r.ruleId !== deleteTarget.ruleId));
+      const targetKey = deleteTarget.id ?? deleteTarget.ruleId;
+      setRules((prev) => prev.filter((r) => (r.id ?? r.ruleId) !== targetKey));
       show('Rule deleted', 'success');
       setDeleteTarget(null);
     } catch {
@@ -101,6 +102,20 @@ export function RuleBuilder() {
       show('Rule ID and Name are required', 'error');
       return;
     }
+    let parsedThreshold: number | undefined;
+    if (formThreshold.trim() !== '') {
+      const trimmed = formThreshold.trim();
+      if (!/^\d+$/.test(trimmed)) {
+        show('Threshold must be a positive integer', 'error');
+        return;
+      }
+      const value = Number.parseInt(trimmed, 10);
+      if (!Number.isSafeInteger(value) || value < 1) {
+        show('Threshold must be a positive integer', 'error');
+        return;
+      }
+      parsedThreshold = value;
+    }
     setCreating(true);
     try {
       const newRule = await createRule({
@@ -116,7 +131,7 @@ export function RuleBuilder() {
             ? { scopes: formScopes.split(',').map((s) => s.trim()).filter(Boolean) }
             : {}),
           ...(formTimeWindow ? { timeWindow: formTimeWindow } : {}),
-          ...(formThreshold ? { threshold: parseInt(formThreshold, 10) } : {}),
+          ...(parsedThreshold !== undefined ? { threshold: parsedThreshold } : {}),
         },
         ...(formChannels.length > 0 ? { channels: formChannels } : {}),
       });
@@ -201,7 +216,7 @@ export function RuleBuilder() {
               <div className="space-y-2">
                 {builtinRules.map((rule) => (
                   <RuleCard
-                    key={rule.ruleId}
+                    key={rule.id ?? rule.ruleId}
                     rule={rule}
                   />
                 ))}
@@ -224,7 +239,7 @@ export function RuleBuilder() {
               <div className="space-y-2">
                 {customRules.map((rule) => (
                   <RuleCard
-                    key={rule.ruleId}
+                    key={rule.id ?? rule.ruleId}
                     rule={rule}
                     onToggle={() => handleToggle(rule)}
                     onDelete={() => setDeleteTarget(rule)}

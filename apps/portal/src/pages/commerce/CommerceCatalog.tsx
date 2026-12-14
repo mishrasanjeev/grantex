@@ -179,10 +179,11 @@ export function CommerceCatalog() {
       return;
     }
     const firstVariant = selected.variants_summary[0];
+    const resolvedStatus = selected.status ?? (selected.archived_at ? 'archived' : 'active');
     setEditForm({
       title: selected.title,
       brand: selected.brand ?? '',
-      status: 'active',
+      status: resolvedStatus,
       price_amount: firstVariant ? String(firstVariant.price_amount) : '',
       currency: firstVariant?.currency ?? 'INR',
     });
@@ -191,6 +192,19 @@ export function CommerceCatalog() {
   async function saveSelected() {
     if (!selected || !merchantId.trim()) return;
     const firstVariant = selected.variants_summary[0];
+    let parsedPrice: number | null = null;
+    if (firstVariant && editForm.price_amount.trim() !== '') {
+      const trimmedPrice = editForm.price_amount.trim();
+      if (!/^\d+$/.test(trimmedPrice)) {
+        show('Price must be a non-negative integer minor-unit amount', 'error');
+        return;
+      }
+      parsedPrice = Number.parseInt(trimmedPrice, 10);
+      if (!Number.isSafeInteger(parsedPrice) || parsedPrice < 0) {
+        show('Price must be a non-negative integer minor-unit amount', 'error');
+        return;
+      }
+    }
     setSaving(true);
     try {
       const patch: Record<string, unknown> = {
@@ -198,10 +212,10 @@ export function CommerceCatalog() {
         brand: editForm.brand || null,
         status: editForm.status,
       };
-      if (firstVariant && editForm.price_amount) {
+      if (firstVariant && parsedPrice !== null) {
         patch.variants = [{
           variant_id: firstVariant.variant_id,
-          price_amount: Number.parseInt(editForm.price_amount, 10),
+          price_amount: parsedPrice,
           currency: editForm.currency,
         }];
       }

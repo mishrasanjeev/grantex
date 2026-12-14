@@ -957,6 +957,8 @@ export interface CommerceCatalogProductSummary {
   brand: string | null;
   image_url: string | null;
   category_preset: string;
+  status?: 'active' | 'archived';
+  archived_at?: string | null;
   variants_summary: CommerceCatalogVariantSummary[];
   updated_at: string;
 }
