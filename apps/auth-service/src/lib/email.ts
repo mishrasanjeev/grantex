@@ -3,6 +3,10 @@
  */
 
 import { config } from '../config.js';
+import { safeFetch } from './url-security.js';
+
+const EMAIL_REQUEST_TIMEOUT_MS = 10_000;
+const MAX_EMAIL_ERROR_BODY_CHARS = 1024;
 
 interface SendEmailParams {
   to: string;
@@ -15,7 +19,7 @@ export async function sendEmail(params: SendEmailParams): Promise<void> {
     throw new Error('Email not configured: RESEND_API_KEY is required');
   }
 
-  const response = await fetch('https://api.resend.com/emails', {
+  const response = await safeFetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -27,10 +31,15 @@ export async function sendEmail(params: SendEmailParams): Promise<void> {
       subject: params.subject,
       html: params.html,
     }),
+    signal: AbortSignal.timeout(EMAIL_REQUEST_TIMEOUT_MS),
+  }, {
+    allowedProtocols: ['https:'],
+    allowInsecureHttp: false,
+    allowPrivateHosts: false,
   });
 
   if (!response.ok) {
-    const body = await response.text();
+    const body = (await response.text()).slice(0, MAX_EMAIL_ERROR_BODY_CHARS);
     throw new Error(`Email send failed (${response.status}): ${body}`);
   }
 }

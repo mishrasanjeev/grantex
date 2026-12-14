@@ -6,6 +6,8 @@
 
 import { resolve } from 'node:dns/promises';
 
+export const DNS_VERIFY_TIMEOUT_MS = 5_000;
+
 /**
  * Verify a custom domain by checking for a DNS TXT record.
  *
@@ -14,9 +16,18 @@ import { resolve } from 'node:dns/promises';
 export async function verifyDomainDns(
   domain: string,
   expectedToken: string,
+  timeoutMs: number = DNS_VERIFY_TIMEOUT_MS,
 ): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
   try {
-    const records = await resolve(`_grantex.${domain}`, 'TXT');
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('DNS verification timed out')), timeoutMs);
+      timer.unref?.();
+    });
+    const records = await Promise.race([
+      resolve(`_grantex.${domain}`, 'TXT'),
+      timeout,
+    ]);
     // DNS TXT records come as arrays of string chunks
     for (const record of records) {
       const value = Array.isArray(record) ? record.join('') : String(record);
@@ -27,5 +38,7 @@ export async function verifyDomainDns(
     return false;
   } catch {
     return false;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
   }
 }

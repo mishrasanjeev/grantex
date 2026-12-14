@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -19,6 +19,7 @@ import {
   beginCommerceIdempotency,
   hashRequestBody,
 } from '../src/lib/commerce/idempotency.js';
+import { setSafeFetchForTests, validateOutboundUrl } from '../src/lib/url-security.js';
 
 let app: FastifyInstance;
 
@@ -32,9 +33,17 @@ beforeAll(async () => {
   app = await buildTestApp();
 });
 
+beforeEach(() => {
+  setSafeFetchForTests(async (url, init, policy) => {
+    validateOutboundUrl(url, policy);
+    return fetch(url, init);
+  });
+});
+
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  setSafeFetchForTests(null);
 });
 
 function credentialRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -252,6 +261,32 @@ describe('Payment provider adapters', () => {
       callback_url: 'https://shop.example/success',
       failure_callback_url: 'https://shop.example/cancel',
     });
+  });
+
+  it('PluralPaymentProvider rejects non-HTTPS or private PLURAL_PINE_BASE_URL in production', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('COMMERCE_LIVE_MODE_ENABLED', 'true');
+    vi.stubEnv('PLURAL_LIVE_ENABLED', 'true');
+    vi.stubEnv('PLURAL_PINE_CLIENT_ID', 'plural-client-prod');
+    vi.stubEnv('PLURAL_PINE_CLIENT_SECRET', 'plural-secret');
+    vi.stubEnv('PLURAL_PINE_BASE_URL', 'http://169.254.169.254/latest/meta-data');
+
+    const provider = new PluralPaymentProvider();
+    await expect(provider.createCheckoutLink({
+      tenant_id: TEST_COMMERCE_TENANT_ID,
+      merchant_id: MERCHANT,
+      payment_intent_id: 'cpi_PLURAL_BAD_URL',
+      provider_payment_id: 'cpi_PLURAL_BAD_URL',
+      amount: { amount_minor_units: 2500, currency: 'INR' },
+      environment: 'live',
+      success_url: 'https://shop.example/success',
+      cancel_url: 'https://shop.example/cancel',
+      expires_at: '2026-06-14T12:00:00.000Z',
+      idempotency_key: 'idem_PLURAL_BAD',
+    })).rejects.toSatisfy((err: unknown) =>
+      isPaymentProviderError(err)
+      && err.normalized.code === 'invalid_provider_credentials'
+      && err.normalized.provider_error_code === 'plural_base_url_invalid');
   });
 
   it('PluralPaymentProvider verifies Plural webhook HMAC signatures', async () => {

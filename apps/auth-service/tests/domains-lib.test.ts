@@ -70,4 +70,12 @@ describe('verifyDomainDns', () => {
 
     expect(result).toBe(true);
   });
+
+  it('returns false promptly when DNS lookup stalls past timeout', async () => {
+    mockResolve.mockImplementationOnce(() => new Promise(() => {}));
+
+    const result = await verifyDomainDns('slow.example.com', 'token', 25);
+
+    expect(result).toBe(false);
+  });
 });

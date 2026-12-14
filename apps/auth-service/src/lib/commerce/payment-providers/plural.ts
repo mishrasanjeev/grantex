@@ -7,6 +7,7 @@ import {
   type ProviderErrorCode,
 } from './types.js';
 import { sha256hex } from '../../hash.js';
+import { safeFetch, validateOutboundUrl, type OutboundUrlPolicy } from '../../url-security.js';
 
 const PLURAL_WEBHOOK_REPLAY_WINDOW_SECONDS = 300;
 const TOKEN_REFRESH_SKEW_MS = 60_000;
@@ -161,6 +162,15 @@ function assertProviderEnabled(environment: CommerceEnvironment): void {
   }
 }
 
+function pluralOutboundPolicy(environment: CommerceEnvironment): OutboundUrlPolicy {
+  const isProd = process.env.NODE_ENV === 'production';
+  return {
+    allowedProtocols: ['https:', 'http:'],
+    allowInsecureHttp: !isProd && environment === 'sandbox',
+    allowPrivateHosts: !isProd,
+  };
+}
+
 function getPluralConfig(environment: CommerceEnvironment, opts: { webhook?: boolean } = {}): PluralConfig {
   assertProviderEnabled(environment);
   const clientId = envValue('PLURAL_PINE_CLIENT_ID', 'PLURAL_CLIENT_ID');
@@ -177,6 +187,17 @@ function getPluralConfig(environment: CommerceEnvironment, opts: { webhook?: boo
 
   const baseUrl = envValue('PLURAL_PINE_BASE_URL', 'PLURAL_BASE_URL')
     || (environment === 'live' ? PLURAL_LIVE_BASE_URL : PLURAL_SANDBOX_BASE_URL);
+  try {
+    validateOutboundUrl(baseUrl, pluralOutboundPolicy(environment));
+  } catch (err) {
+    throw providerError({
+      code: 'invalid_provider_credentials',
+      message: `Plural base URL is invalid: ${err instanceof Error ? err.message : String(err)}`,
+      retryable: false,
+      provider_key: 'plural',
+      provider_error_code: 'plural_base_url_invalid',
+    });
+  }
   const config: PluralConfig = {
     environment,
     provider_environment: environment === 'live' ? 'production' : 'sandbox',
@@ -283,12 +304,12 @@ async function pluralFetchJson<T>(
 
   let response: Response;
   try {
-    response = await fetch(`${config.base_url}${path}`, {
+    response = await safeFetch(`${config.base_url}${path}`, {
       method: init.method,
       headers,
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
       signal: AbortSignal.timeout(30_000),
-    });
+    }, pluralOutboundPolicy(config.environment));
   } catch (err) {
     const name = err && typeof err === 'object' && 'name' in err ? String((err as { name: unknown }).name) : '';
     throw new PluralApiError(
