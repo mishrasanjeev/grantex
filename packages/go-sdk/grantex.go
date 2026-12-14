@@ -69,7 +69,12 @@ func NewClient(apiKey string, opts ...Option) *Client {
 
 	hc := cfg.httpClient
 	if hc == nil {
-		hc = &http.Client{Timeout: cfg.timeout}
+		hc = &http.Client{
+			Timeout: cfg.timeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
 	}
 
 	h := &httpClient{
@@ -120,7 +125,12 @@ func Signup(ctx context.Context, params SignupParams, opts ...Option) (*SignupRe
 
 	hc := cfg.httpClient
 	if hc == nil {
-		hc = &http.Client{Timeout: cfg.timeout}
+		hc = &http.Client{
+			Timeout: cfg.timeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
 	}
 
 	h := &httpClient{
@@ -131,12 +141,12 @@ func Signup(ctx context.Context, params SignupParams, opts ...Option) (*SignupRe
 		maxRetriesSet: cfg.maxRetriesSet,
 	}
 
-	return unmarshal[SignupResponse](h.post(ctx, "/v1/signup", params))
+	return unmarshal[SignupResponse](h.postNoRetry(ctx, "/v1/signup", params))
 }
 
 // LastRateLimit returns the rate limit metadata from the most recent API response, or nil if unavailable.
 func (c *Client) LastRateLimit() *RateLimit {
-	return c.http.lastRateLimit
+	return c.http.getLastRateLimit()
 }
 
 // Authorize creates an authorization request for a user to grant permissions to an agent.
@@ -146,5 +156,5 @@ func (c *Client) Authorize(ctx context.Context, params AuthorizeParams) (*Author
 
 // RotateKey rotates the developer API key.
 func (c *Client) RotateKey(ctx context.Context) (*RotateKeyResponse, error) {
-	return unmarshal[RotateKeyResponse](c.http.post(ctx, "/v1/keys/rotate", nil))
+	return unmarshal[RotateKeyResponse](c.http.postNoRetry(ctx, "/v1/keys/rotate", nil))
 }

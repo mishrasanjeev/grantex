@@ -360,7 +360,23 @@ async def verify_oacp_mandate(
     else:
         try:
             token = await status_list_fetcher(uri)
-            read = _read_status(token=token, uri=uri, idx=idx, jwks=key_set, issuer=issuer, now_ms=now_s * 1000).status
+            try:
+                read = _read_status(token=token, uri=uri, idx=idx, jwks=key_set, issuer=issuer, now_ms=now_s * 1000).status
+            except Exception as first_err:
+                if callable(jwks):
+                    try:
+                        key_set = await _load_jwks(jwks, True)
+                        read = _read_status(token=token, uri=uri, idx=idx, jwks=key_set, issuer=issuer, now_ms=now_s * 1000).status
+                    except Exception:
+                        invalidate = getattr(status_list_fetcher, "invalidate", None)
+                        if callable(invalidate):
+                            invalidate(uri)
+                        raise first_err from None
+                else:
+                    invalidate = getattr(status_list_fetcher, "invalidate", None)
+                    if callable(invalidate):
+                        invalidate(uri)
+                    raise first_err from None
         except Exception as err:  # noqa: BLE001 - fail closed on any read failure
             return refuse("revocation_status_unavailable", f"The status list cannot be read: {err}")
     if read == OACP_TOKEN_STATUS.INVALID and not isinstance(read, bool):
@@ -391,11 +407,23 @@ def check_oacp_mandate_chain(
             return "mandate_chain_mismatch"
         cap = (intent.get("intent") or {}).get("max_amount") or {}
         total = (cart.get("cart") or {}).get("total") or {}
-        if total.get("currency") != cap.get("currency") or not isinstance(total.get("value"), int) or total["value"] > cap.get("value", -1):
+        if (
+            total.get("currency") != cap.get("currency")
+            or not is_safe_integer(total.get("value"))
+            or not is_safe_integer(cap.get("value"))
+            or total["value"] > cap["value"]
+        ):
             return "mandate_chain_mismatch"
         if cart.get("merchant_id") not in ((intent.get("intent") or {}).get("merchants") or []):
             return "mandate_chain_mismatch"
-        if cart.get("exp", 0) > intent.get("exp", 0):
+        cart_exp, intent_exp = cart.get("exp"), intent.get("exp")
+        if (
+            not isinstance(cart_exp, int)
+            or not isinstance(intent_exp, int)
+            or not is_safe_integer(cart_exp)
+            or not is_safe_integer(intent_exp)
+            or cart_exp > intent_exp
+        ):
             return "mandate_chain_mismatch"
         if intent.get("presence") == "human_present" and cart.get("presence") != "human_present":
             return "mandate_chain_mismatch"
@@ -405,12 +433,19 @@ def check_oacp_mandate_chain(
         total = c.get("total") or {}
         if not same(cart, payment) or p.get("cart_mandate_jti") != cart.get("jti"):
             return "mandate_chain_mismatch"
+        payment_exp, cart_exp = payment.get("exp"), cart.get("exp")
         if (
             p.get("transaction_id") != c.get("checkout_hash")
+            or not is_safe_integer(p.get("amount"))
+            or not is_safe_integer(total.get("value"))
             or p.get("amount") != total.get("value")
             or p.get("currency") != total.get("currency")
             or payment.get("presence") != cart.get("presence")
-            or payment.get("exp", 0) > cart.get("exp", 0)
+            or not isinstance(payment_exp, int)
+            or not isinstance(cart_exp, int)
+            or not is_safe_integer(payment_exp)
+            or not is_safe_integer(cart_exp)
+            or payment_exp > cart_exp
         ):
             return "mandate_chain_mismatch"
     if intent is not None and payment is not None and cart is None:

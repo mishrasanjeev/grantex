@@ -358,6 +358,7 @@ class Grantex:
         data_region: str | None = None,
         data_region_check: str = "off",
         tool_qualified_scopes: bool = False,
+        issuer: str | None = None,
     ) -> None:
         resolved_key = (api_key or os.environ.get("GRANTEX_API_KEY", "")).strip()
         if not resolved_key:
@@ -401,6 +402,9 @@ class Grantex:
         if not isinstance(tool_qualified_scopes, bool):
             raise ValueError(f"tool_qualified_scopes must be a bool, not {tool_qualified_scopes!r}")
         self._tool_qualified_scopes = tool_qualified_scopes
+        if issuer is not None and (not isinstance(issuer, str) or not issuer.strip()):
+            raise ValueError("issuer must be a non-empty string")
+        self._issuer = issuer
 
         #: The registry this client talks to, for routes outside the API-key surface.
         self.base_url = base_url.rstrip("/")
@@ -451,6 +455,7 @@ class Grantex:
         params: SignupParams,
         *,
         base_url: str = _DEFAULT_BASE_URL,
+        timeout: float = 30.0,
     ) -> SignupResponse:
         """Create a new developer account without an API key.
 
@@ -461,6 +466,8 @@ class Grantex:
             url,
             json=params.to_dict(),
             headers={"Accept": "application/json"},
+            timeout=timeout,
+            follow_redirects=False,
         )
         if not response.is_success:
             body = None
@@ -478,7 +485,7 @@ class Grantex:
 
     def rotate_key(self) -> RotateKeyResponse:
         """Rotate the current API key. Returns a new key; the old key is invalidated."""
-        data = self._http.post("/v1/keys/rotate")
+        data = self._http.post("/v1/keys/rotate", retry=False)
         return RotateKeyResponse.from_dict(data)
 
     def update_settings(
@@ -742,7 +749,9 @@ class Grantex:
             grant = verify_grant_token(
                 grant_token,
                 VerifyGrantTokenOptions(
-                    jwks_uri=self._jwks_uri, legacy_claims=self._legacy_claims
+                    jwks_uri=self._jwks_uri,
+                    issuer=self._issuer,
+                    legacy_claims=self._legacy_claims,
                 ),
             )
         except Exception as e:
@@ -992,10 +1001,13 @@ class Grantex:
         #     denied in every mode.
         mode = self._caps_mode if caps_mode is None else _check_caps_mode(caps_mode)
         if amount is not None and (
-            isinstance(amount, bool) or not isinstance(amount, (int, float)) or not math.isfinite(amount)
+            isinstance(amount, bool)
+            or not isinstance(amount, (int, float))
+            or not math.isfinite(amount)
+            or amount < 0
         ):
             return _denied(
-                f"Amount must be a finite number to enforce a budget cap on {connector}.",
+                f"Amount must be a non-negative finite number to enforce a budget cap on {connector}.",
                 DenialReason.CAP_EXCEEDED, CapSubReason.INVALID_AMOUNT,
             )
         try:
@@ -1095,6 +1107,11 @@ class Grantex:
                         cap_denial = (
                             DenialReason.CAP_EXCEEDED, CapSubReason.METER_UNAVAILABLE,
                             f"Caps meter could not evaluate tool '{tool}' on {connector}: {exc}.", {},
+                        )
+                    except Exception:  # noqa: BLE001 - any unexpected meter failure fails closed
+                        cap_denial = (
+                            DenialReason.CAP_EXCEEDED, CapSubReason.METER_UNAVAILABLE,
+                            f"Caps meter could not evaluate tool '{tool}' on {connector}: caps meter failed.", {},
                         )
             if cap_denial is not None:
                 code, sub_reason, message, details = cap_denial

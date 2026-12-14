@@ -195,6 +195,10 @@ type OacpVerifyOptions struct {
 	// refused with revocation_status_unavailable unless SkipStatusCheck is
 	// set.
 	StatusListFetcher func(ctx context.Context, uri string) (string, error)
+	// StatusListInvalidator optionally evicts a cached status list entry when
+	// verification fails (pass NewOacpStatusListFetcher(...).Invalidate) so an
+	// unverified or poisoned list is not retained until its TTL expires.
+	StatusListInvalidator func(uri string)
 	// SkipStatusCheck verifies signatures offline only (test vectors,
 	// archives); the result's Status is then "not_checked". The zero value
 	// checks the status list and fails closed.
@@ -847,7 +851,16 @@ func VerifyOacpArtifact(ctx context.Context, envelope, payload json.RawMessage, 
 		return refuse(OacpRevocationStatusUnavailable, "The status list cannot be read: "+err.Error())
 	}
 	status, err := readOacpStatusParsed(token, uri, idx, jwks, opts.Issuer, nowTime)
+	if err != nil && opts.JWKSFetcher != nil {
+		if refreshed, loadErr := oacpLoadJWKS(ctx, &opts, true); loadErr == nil {
+			jwks = refreshed
+			status, err = readOacpStatusParsed(token, uri, idx, jwks, opts.Issuer, nowTime)
+		}
+	}
 	if err != nil {
+		if opts.StatusListInvalidator != nil {
+			opts.StatusListInvalidator(uri)
+		}
 		return refuse(OacpRevocationStatusUnavailable, "The status list cannot be read: "+err.Error())
 	}
 	switch status {

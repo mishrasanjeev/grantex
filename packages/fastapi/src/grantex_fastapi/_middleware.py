@@ -47,6 +47,13 @@ class GrantexAuth:
         *,
         clock_tolerance: int = 0,
         audience: Optional[str] = None,
+        issuer: Optional[str] = None,
+        issuer_did: Optional[str] = None,
+        bounded_jwks_fetch: bool = False,
+        legacy_claims: bool = True,
+        algorithms: Optional[list[str]] = None,
+        proof_jkt: Optional[str] = None,
+        require_proof_of_possession: bool = False,
         token_extractor: Optional[Callable[[Request], Optional[str]]] = None,
         current_authority: Optional[Callable[[str], VerifiedGrant]] = None,
         expected_principal_id: Optional[str] = None,
@@ -55,6 +62,13 @@ class GrantexAuth:
         self._jwks_uri = jwks_uri
         self._clock_tolerance = clock_tolerance
         self._audience = audience
+        self._issuer = issuer
+        self._issuer_did = issuer_did
+        self._bounded_jwks_fetch = bounded_jwks_fetch
+        self._legacy_claims = legacy_claims
+        self._algorithms = algorithms
+        self._proof_jkt = proof_jkt
+        self._require_proof_of_possession = require_proof_of_possession
         self._token_extractor = token_extractor
         self._current_authority = current_authority
         self._expected_principal_id = expected_principal_id
@@ -91,6 +105,13 @@ class GrantexAuth:
             jwks_uri=self._jwks_uri,
             clock_tolerance=self._clock_tolerance,
             audience=self._audience,
+            issuer=self._issuer,
+            issuer_did=self._issuer_did,
+            bounded_jwks_fetch=self._bounded_jwks_fetch,
+            legacy_claims=self._legacy_claims,
+            algorithms=self._algorithms,
+            proof_jkt=self._proof_jkt,
+            require_proof_of_possession=self._require_proof_of_possession,
             current_authority=self._current_authority,
             expected_principal_id=self._expected_principal_id,
             expected_agent_did=self._expected_agent_did,

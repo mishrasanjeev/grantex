@@ -13,7 +13,7 @@ export class WebhooksClient {
   }
 
   create(params: CreateWebhookParams): Promise<WebhookEndpointWithSecret> {
-    return this.#http.post('/v1/webhooks', params);
+    return this.#http.post('/v1/webhooks', params, { retry: false });
   }
 
   list(): Promise<ListWebhooksResponse> {

@@ -35,7 +35,7 @@ export class GrantsClient {
    * Create a delegated sub-agent grant (SPEC §9).
    */
   delegate(params: DelegateParams): Promise<{ grantToken: string; expiresAt: string; scopes: string[]; grantId: string }> {
-    return this.#http.post('/v1/grants/delegate', params);
+    return this.#http.post('/v1/grants/delegate', params, { retry: false });
   }
 
   /**

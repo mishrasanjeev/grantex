@@ -150,6 +150,12 @@ def verify_grant_token(
         raise GrantexTokenError(
             f"Grant token typ must be at+jwt, got {header.get('typ')!r}"
         )
+    if options.legacy_claims and "typ" in header and header.get("typ") is not None:
+        typ_val = header.get("typ")
+        if not isinstance(typ_val, str) or typ_val.lower() not in ("at+jwt", "jwt"):
+            raise GrantexTokenError(
+                f"Grant token typ {typ_val!r} is not allowed"
+            )
 
     bounded = bool(options.bounded_jwks_fetch)
     jwks_uri = options.jwks_uri
@@ -552,8 +558,13 @@ def _fetch_signing_key(
 
     try:
         if kty == "RSA":
-            return RSAAlgorithm.from_jwk(matched)
+            key = RSAAlgorithm.from_jwk(matched)
+            if getattr(key, "key_size", 2048) < 2048:
+                raise GrantexTokenError("RSA verification key must be at least 2048 bits")
+            return key
         return ECAlgorithm.from_jwk(matched)
+    except GrantexTokenError:
+        raise
     except Exception as exc:
         raise GrantexTokenError(
             f"Failed to construct {kty} key from JWK: {exc}"
@@ -641,6 +652,10 @@ def _depth_claim(record: Mapping[str, Any], name: str, label: str) -> int | None
         return None
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise GrantexTokenError(f"Grant token claim {label} must be a non-negative integer")
+    if value > _MAX_ACTOR_CHAIN_DEPTH:
+        raise GrantexTokenError(
+            f"Grant token claim {label} exceeds maximum delegation depth {_MAX_ACTOR_CHAIN_DEPTH}"
+        )
     return int(value)
 
 
@@ -669,7 +684,22 @@ def _build_payload(data: dict[str, Any], *, legacy_claims: bool = True) -> Grant
     claim and an alias that disagree raise :class:`GrantexTokenError`. A claim
     that is present with a null value is refused, never treated as absent."""
     used: list[str] = []
-    for name in (GRANT_CLAIM, "scope", "scp", "act", "cnf", "client_id", "aud", "authorization_details"):
+    for name in (
+        GRANT_CLAIM,
+        "scope",
+        "scp",
+        "agt",
+        "dev",
+        "grnt",
+        "parentAgt",
+        "parentGrnt",
+        "delegationDepth",
+        "act",
+        "cnf",
+        "client_id",
+        "aud",
+        "authorization_details",
+    ):
         _reject_null(data, name, name)
 
     def read(alias: str, standard: _T | None, legacy: Callable[[], _T | None]) -> _T | None:
@@ -792,6 +822,9 @@ def _build_payload(data: dict[str, Any], *, legacy_claims: bool = True) -> Grant
     client_id = data.get("client_id")
     if client_id is not None and (not isinstance(client_id, str) or not client_id):
         raise GrantexTokenError("Grant token claim client_id must be a non-empty string")
+    authorization_details = data.get("authorization_details")
+    if authorization_details is not None and not isinstance(authorization_details, list):
+        raise GrantexTokenError("Grant token claim authorization_details must be an array")
     aud = data.get("aud")
     if aud is not None and not isinstance(aud, str) and not (
         isinstance(aud, list) and all(isinstance(a, str) for a in aud)
@@ -812,7 +845,7 @@ def _build_payload(data: dict[str, Any], *, legacy_claims: bool = True) -> Grant
         parent_agt=parent_agent_did,
         parent_grnt=parent_grant_id,
         delegation_depth=delegation_depth,
-        authorization_details=data.get("authorization_details"),
+        authorization_details=authorization_details,
         act=act,
         cnf=cnf,
         aud=aud,

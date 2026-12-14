@@ -9,10 +9,24 @@
  * before it allows the call. The Python SDK implements the same rules
  * (`grantex.decisions`); the token profile is `spec/decision-grant.md`.
  */
-import { createRemoteJWKSet, decodeProtectedHeader, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
+import { compactVerify, createRemoteJWKSet, decodeProtectedHeader, type CompactVerifyGetKey, type JWTPayload, type JWTVerifyGetKey } from 'jose';
 import { createBoundedRemoteJWKSet } from '../jwks.js';
 import { DecisionSubReason } from '../denials.js';
 import { ActionValidationError, computeActionHash, isActionHash, parseDecisionAction, type DecisionAction } from './action.js';
+
+const MIN_RSA_MODULUS_BITS = 2048;
+
+function assertMinimumRsaKeySize(key: unknown): void {
+  if (typeof key !== 'object' || key === null) return;
+  const details = (key as { asymmetricKeyDetails?: { modulusLength?: number } }).asymmetricKeyDetails;
+  if (typeof details?.modulusLength === 'number' && details.modulusLength < MIN_RSA_MODULUS_BITS) {
+    throw new DecisionGrantError(DecisionSubReason.MALFORMED, `decision grant RSA key must be at least ${MIN_RSA_MODULUS_BITS} bits`);
+  }
+  const algorithm = (key as { algorithm?: { modulusLength?: number } }).algorithm;
+  if (typeof algorithm?.modulusLength === 'number' && algorithm.modulusLength < MIN_RSA_MODULUS_BITS) {
+    throw new DecisionGrantError(DecisionSubReason.MALFORMED, `decision grant RSA key must be at least ${MIN_RSA_MODULUS_BITS} bits`);
+  }
+}
 
 export const DECISION_GRANT_TYP = 'decision+jwt';
 export const DECISION_GRANT_AUDIENCE = 'urn:grantex:decision';
@@ -221,19 +235,35 @@ export async function verifyDecisionGrant(
 
   let payload: JWTPayload;
   try {
-    const verifyOptions = {
-      issuer: options.issuer,
-      audience: DECISION_GRANT_AUDIENCE,
-      algorithms,
-      typ: DECISION_GRANT_TYP,
-      requiredClaims: ['iss', 'aud', 'sub', 'jti', 'iat', 'exp'],
-      // Time is checked below against `now`, after the signature.
-      currentDate: new Date(0),
-    };
-    ({ payload } = typeof key === 'function'
-      ? await jwtVerify(token, key, verifyOptions)
-      : await jwtVerify(token, key, verifyOptions));
+    const verifyResult = typeof key === 'function'
+      ? await compactVerify(
+        token,
+        (async (protectedHeader, jws) => {
+          const resolved = await (key as CompactVerifyGetKey)(protectedHeader, jws);
+          if (protectedHeader.alg === 'RS256') assertMinimumRsaKeySize(resolved);
+          return resolved;
+        }) as CompactVerifyGetKey,
+        { algorithms },
+      )
+      : await (async () => {
+        if (header.alg === 'RS256') assertMinimumRsaKeySize(key);
+        return compactVerify(token, key, { algorithms });
+      })();
+    const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(verifyResult.payload));
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      throw new DecisionGrantError(DecisionSubReason.MALFORMED, 'decision grant payload must be a JSON object');
+    }
+    payload = parsed as JWTPayload;
+    if (payload.iss !== options.issuer) {
+      throw new DecisionGrantError(DecisionSubReason.MALFORMED, 'decision grant signature, issuer or audience is invalid: unexpected iss');
+    }
+    const aud = payload.aud;
+    const audOk = aud === DECISION_GRANT_AUDIENCE || (Array.isArray(aud) && aud.includes(DECISION_GRANT_AUDIENCE));
+    if (!audOk) {
+      throw new DecisionGrantError(DecisionSubReason.MALFORMED, 'decision grant signature, issuer or audience is invalid: unexpected aud');
+    }
   } catch (err) {
+    if (err instanceof DecisionGrantError) throw err;
     throw new DecisionGrantError(
       DecisionSubReason.MALFORMED,
       `decision grant signature, issuer or audience is invalid: ${err instanceof Error ? err.message : 'verification failed'}`,
@@ -276,6 +306,8 @@ export async function verifyDecisionGrant(
   }
   const iat = claimInt(payload, 'iat');
   const exp = claimInt(payload, 'exp');
+  const rawNbf = (payload as Record<string, unknown>)['nbf'];
+  const nbf = rawNbf !== undefined ? claimInt(payload, 'nbf') : undefined;
   if (exp <= iat || exp - iat > 86_400) {
     throw new DecisionGrantError(DecisionSubReason.MALFORMED, 'decision grant lifetime exceeds 24 hours');
   }
@@ -326,6 +358,9 @@ export async function verifyDecisionGrant(
   }
   const now = options.now ?? Math.floor(Date.now() / 1000);
   const tolerance = options.clockTolerance ?? 0;
+  if (nbf !== undefined && nbf > now + tolerance) {
+    throw new DecisionGrantError(DecisionSubReason.MALFORMED, 'decision grant is not yet valid');
+  }
   if (grant.iat > now + tolerance + 60) {
     throw new DecisionGrantError(DecisionSubReason.MALFORMED, 'decision grant is issued in the future');
   }

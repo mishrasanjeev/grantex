@@ -18,7 +18,7 @@ type WebhooksService struct {
 
 // Create registers a new webhook endpoint.
 func (s *WebhooksService) Create(ctx context.Context, params CreateWebhookParams) (*WebhookEndpointWithSecret, error) {
-	return unmarshal[WebhookEndpointWithSecret](s.http.post(ctx, "/v1/webhooks", params))
+	return unmarshal[WebhookEndpointWithSecret](s.http.postNoRetry(ctx, "/v1/webhooks", params))
 }
 
 // List retrieves all webhook endpoints.

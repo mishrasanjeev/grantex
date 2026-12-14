@@ -433,13 +433,17 @@ Implementations caching revocation state MUST NOT cache for longer than **5 minu
 
 ### 8.2 Hash Chain
 
-Each entry's `hash` is computed as:
+Each entry's `hash` is the lowercase hex SHA-256 of the UTF-8 JSON object:
 
-```
-SHA-256(entryId + agentId + grantId + action + status + timestamp + metadata_canonical + prevHash)
+```json
+{"id":"...","agentId":"...","agentDid":"...","grantId":"...","principalId":"...","developerId":"...","action":"...","metadata":<canonical_json>,"timestamp":"...","prevHash":"..."|null,"status":"..."}
 ```
 
-Fields are serialized as a canonical JSON object with keys sorted alphabetically. `prevHash` is `null` for the first entry in a chain. This makes any retrospective tampering detectable.
+where `metadata` is serialized as deterministic JSON with object keys sorted lexicographically at every nesting depth (RFC 8785 / canonical object ordering), and `prevHash` is `null` for the genesis entry of a developer's chain and the immediately preceding entry's `hash` for every subsequent entry.
+
+To keep chain ordering deterministic across multi-instance replicas:
+- Writers MUST serialize per-developer chain appends and advance entry timestamps and identifiers monotonically (`(timestamp, id)` strictly greater than the current head).
+- Storage SHOULD enforce append-only immutability (rejecting `UPDATE`, `DELETE`, and `TRUNCATE` on `audit_entries`) and verifiers MUST confirm that the first entry has `prevHash === null` before trusting the chain.
 
 ### 8.3 Log Action SDK Method
 
@@ -500,11 +504,13 @@ Content-Type: application/json
 ```
 
 The server MUST:
-1. Decode and validate the `parentGrantToken` (signature and expiry are not re-verified server-side; revocation state is checked via Redis)
-2. Reject with `400` if the parent grant has been revoked
-3. Reject with `400` if any requested scope is not present in the parent token's `scp` claim
-4. Reject with `404` if `subAgentId` does not belong to the authenticated developer
-5. Compute expiry as `min(parent token exp, now + expiresIn)`
+1. Verify `parentGrantToken` cryptographically against the server's active/verification keys (signature, algorithm, issuer, and `exp`), and confirm that the token belongs to the authenticated developer
+2. Reject with `400` if the parent grant (or its token `jti`) is revoked, suspended, expired, or not active, or if the parent grant is under an emergency-stop lockout
+3. Reject with `400` if `parentDepth + 1` exceeds the configured delegation depth limit (hard cap **10**)
+4. Reject with `400` if any requested scope is not present in the parent grant's active scopes (read from `scope` or legacy `scp` and confirmed against the persisted parent grant)
+5. Reject with `404` if `subAgentId` does not belong to the authenticated developer, and reject with `400` if `subAgentId` is not active
+6. Evaluate the configured policy backend against the delegated `(subAgentId, principalId, scopes, delegationDepth)` context and reject with `403` on a `deny` decision
+7. Compute expiry as `min(parent grant exp, now + expiresIn, now + maxGrantLifetimeSeconds)` and intersect audience (`aud`) with `subAgent`'s configured resource servers when present
 
 Response `201`:
 
@@ -521,7 +527,7 @@ The issued `grantToken` carries `act` (the parent's agent, with the parent token
 
 ### 9.2 Cascade Revocation
 
-Revoking a Grant via `DELETE /v1/grants/:id` MUST atomically revoke all descendant grants (grants whose `parent_grant_id` traces back to the revoked grant, at any depth). Implementations SHOULD use a recursive CTE or equivalent to traverse the delegation tree in a single database transaction.
+Revoking a Grant via `DELETE /v1/grants/:id` MUST atomically revoke both active and suspended grants and traverse all descendant grants (grants whose `parent_grant_id` traces back to the revoked grant, at any depth, including descendants beneath already-suspended or revoked intermediate nodes). Implementations SHOULD use a recursive CTE or equivalent to traverse the delegation tree in a single database transaction.
 
 ---
 
@@ -637,23 +643,27 @@ The Policy Engine evaluates rules against each authorization request before the 
 
 | Effect | Description |
 |--------|-------------|
-| `auto_approve` | Grant is issued immediately without showing the consent UI |
-| `auto_deny` | Authorization request is rejected immediately with a `403` response |
+| `allow` | Grant is issued immediately without showing the consent UI |
+| `deny` | Authorization request is rejected immediately with a `403` response |
 
 ### 11.3 Condition Fields
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `scopes` | string[] | Matches when the requested scopes are a subset of this list |
+| `priority` | integer | Higher priority rules are evaluated first (tie-broken by creation order) |
+| `scopes` | string[] | For `allow`, matches when every requested scope is covered; for `deny`, matches on any scope overlap |
 | `principalId` | string | Matches a specific Principal |
 | `agentId` | string | Matches a specific Agent |
-| `timeWindow` | object | Time-based constraint: `{ startHour, endHour, days[] }` where `days` is an array of ISO weekday integers (1=Monday, 7=Sunday) |
+| `timeOfDayStart` / `timeOfDayEnd` | string | Optional UTC `HH:MM` window (`[start, end)`, supports midnight wrap) |
 
 ### 11.4 Evaluation Order
 
-1. Deny rules are evaluated first. The first matching `auto_deny` rule wins.
-2. Allow rules are evaluated next. The first matching `auto_approve` rule issues the grant.
+Recommended (strict deny-before-allow, enabled in the reference server via `POLICY_DENY_BEFORE_ALLOW=true`):
+1. Matching `deny` rules are evaluated first (highest priority first). The first matching `deny` rule wins.
+2. Matching `allow` rules are evaluated next (highest priority first). The first matching `allow` rule issues the grant.
 3. If no rule matches, the consent UI is shown to the Principal.
+
+Compatibility mode (default in the reference server while `POLICY_DENY_BEFORE_ALLOW=false`): rules are evaluated strictly by descending `priority`, first match wins. External OPA and Cedar backends evaluate according to their configured policy sets.
 
 ### 11.5 Example Policy
 
@@ -662,15 +672,11 @@ Auto-deny payment requests outside business hours:
 ```json
 {
   "name": "block-off-hours-payments",
-  "effect": "auto_deny",
-  "conditions": {
-    "scopes": ["payments:initiate"],
-    "timeWindow": {
-      "startHour": 18,
-      "endHour": 9,
-      "days": [1, 2, 3, 4, 5]
-    }
-  }
+  "effect": "deny",
+  "priority": 100,
+  "scopes": ["payments:initiate"],
+  "timeOfDayStart": "18:00",
+  "timeOfDayEnd": "09:00"
 }
 ```
 
@@ -690,9 +696,11 @@ DELETE /v1/policies/:id     — Delete a policy rule
 
 ### 12.1 SCIM 2.0 User Provisioning
 
-Enterprises may sync users from their Identity Provider (Okta, Azure AD, etc.) into Grantex as Principals using the SCIM 2.0 protocol. The SCIM base path is `/scim/v2/`.
+Enterprises may sync users from their Identity Provider into Grantex as Principals using the SCIM 2.0 protocol. The SCIM base path is `/scim/v2/`.
 
 SCIM endpoints authenticate via a dedicated SCIM Bearer token, separate from developer API keys. This ensures that IdP provisioning credentials are isolated from application credentials.
+
+When a user is deactivated (`active: false`) or deleted via SCIM, the server MUST immediately revoke that user's active SSO sessions and refuse subsequent SSO logins for the deactivated record. Implementations SHOULD also support cascade-revoking the deactivated principal's grants (enabled in the reference server via `SCIM_DEPROVISION_REVOKES_GRANTS=true`).
 
 **SCIM token lifecycle:**
 
@@ -725,10 +733,10 @@ Authorization: Bearer <api_key>
 Content-Type: application/json
 
 {
-  "provider": "okta",
+  "issuerUrl": "https://idp.example",
   "clientId": "...",
   "clientSecret": "...",
-  "discoveryUrl": "https://dev-123.okta.com/.well-known/openid-configuration"
+  "redirectUri": "https://api.example/sso/callback"
 }
 ```
 
@@ -736,7 +744,7 @@ Content-Type: application/json
 
 1. Direct users to `GET /sso/login` — the auth service redirects to the IdP with a generated `state` and `nonce`.
 2. The IdP authenticates the user and redirects to `GET /sso/callback`.
-3. The callback validates the `state` (CSRF protection) and `nonce` (replay protection), then creates or updates the Principal record.
+3. The callback validates the discovery document `issuer` against the configured `issuerUrl`, verifies the ID token signature (refreshing JWKS on key rotation), validates `state` (CSRF protection) and `nonce` (replay protection), checks that any provisioned SCIM record is active, and creates or updates the Principal session.
 
 ---
 
@@ -766,7 +774,7 @@ After token issuance, the auth service emits an anomaly signal asynchronously. A
 
 ### 13.5 Acknowledge Workflow
 
-Developers review and acknowledge anomalies to update the baseline and suppress repeat alerts:
+Developers review and acknowledge alerts via `PATCH /v1/anomalies/:id/acknowledge` (or resolve them via `PATCH /v1/anomalies/:id/resolve`) to preserve audit history without deleting resolved records:
 
 ```http
 PATCH /v1/anomalies/:id/acknowledge
@@ -782,18 +790,18 @@ Content-Type: application/json
 
 ## 14. Security Considerations
 
-- Tokens MUST be signed with RS256 or ES256. Symmetric algorithms (HS256) are NOT permitted.
+- Tokens MUST be signed with RS256 or ES256. Symmetric algorithms (HS256) are NOT permitted. RSA keys MUST have a modulus of at least 2048 bits (RFC 7518 §3.3).
 - Implementations MUST explicitly reject JWTs with `alg: none`. Both `alg: none` and HS256 MUST be rejected by all verifiers.
 - Verifiers MUST NOT use a key for an algorithm other than the one it is published for, and MUST NOT fall back to another key when `kid` does not match: an RS256 token naming an EC key, or an ES256 token naming an RSA key, is rejected.
 - Token replay MUST be detectable via `jti` tracking.
 - Consent UIs MUST validate `state` parameter to prevent CSRF.
 - Redirect URIs MUST be pre-registered and exactly matched.
 - Services SHOULD implement online revocation checks for high-stakes operations.
-- Audit logs MUST be append-only at the API level (no update or delete endpoints).
+- Audit logs MUST be append-only at the API and storage layers (no update or delete endpoints, with database-level immutability enforcement).
 - SCIM endpoints MUST authenticate with a dedicated SCIM Bearer token, separate from developer API keys.
 - SSO callbacks MUST validate OIDC `state` and `nonce` parameters to prevent CSRF and replay attacks.
-- Policy engine MUST evaluate deny rules before allow rules to ensure restrictive policies are not bypassed.
-- Anomaly signals MUST NOT be used to synchronously block token issuance; the detection pipeline is advisory and asynchronous.
+- Policy engines SHOULD evaluate `deny` rules before `allow` rules (`POLICY_DENY_BEFORE_ALLOW=true`) so restrictive policies cannot be bypassed by higher-priority allow rules.
+- Detection signals MUST NOT be used to synchronously block token issuance; the detection pipeline is advisory and asynchronous.
 - Consent UIs MUST display: agent name, developer name, all requested scopes with human-readable descriptions, token expiry, and a prominent deny/cancel action.
 
 ---

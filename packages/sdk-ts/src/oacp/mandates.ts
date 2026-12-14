@@ -322,7 +322,22 @@ export async function verifyOacpMandate(mandate: unknown, options: VerifyOacpMan
   } else {
     try {
       const token = await options.statusListFetcher(uri);
-      status = readOacpStatus({ token, uri, idx, jwks, issuer: options.issuer, now: new Date(nowS * 1000) }).status;
+      try {
+        status = readOacpStatus({ token, uri, idx, jwks, issuer: options.issuer, now: new Date(nowS * 1000) }).status;
+      } catch (firstErr) {
+        if (typeof options.jwks === 'function') {
+          try {
+            jwks = await loadJwks(options.jwks, true);
+            status = readOacpStatus({ token, uri, idx, jwks, issuer: options.issuer, now: new Date(nowS * 1000) }).status;
+          } catch {
+            (options.statusListFetcher as { invalidate?: (target: string) => void }).invalidate?.(uri);
+            throw firstErr;
+          }
+        } else {
+          (options.statusListFetcher as { invalidate?: (target: string) => void }).invalidate?.(uri);
+          throw firstErr;
+        }
+      }
     } catch (err) {
       return refuse('revocation_status_unavailable', `The status list cannot be read: ${(err as Error).message}`);
     }

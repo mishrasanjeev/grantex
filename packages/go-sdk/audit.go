@@ -12,7 +12,7 @@ type AuditService struct {
 
 // Log creates an audit log entry.
 func (s *AuditService) Log(ctx context.Context, params LogAuditParams) (*AuditEntry, error) {
-	return unmarshal[AuditEntry](s.http.post(ctx, "/v1/audit/log", params))
+	return unmarshal[AuditEntry](s.http.postNoRetry(ctx, "/v1/audit/log", params))
 }
 
 // List retrieves audit log entries with optional filters.
@@ -44,5 +44,5 @@ func (s *AuditService) Get(ctx context.Context, entryID string) (*AuditEntry, er
 
 // Checkpoint signs the current audit-chain head for external witnessing.
 func (s *AuditService) Checkpoint(ctx context.Context) (*AuditCheckpoint, error) {
-	return unmarshal[AuditCheckpoint](s.http.post(ctx, "/v1/audit/checkpoints", nil))
+	return unmarshal[AuditCheckpoint](s.http.postNoRetry(ctx, "/v1/audit/checkpoints", nil))
 }

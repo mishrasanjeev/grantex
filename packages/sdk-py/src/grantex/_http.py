@@ -26,12 +26,25 @@ def _parse_rate_limit_headers(headers: httpx.Headers) -> RateLimit | None:
     if limit is None or remaining is None or reset is None:
         return None
 
+    try:
+        limit_val = int(limit)
+        remaining_val = int(remaining)
+        reset_val = int(reset)
+    except ValueError:
+        return None
+
+    retry_after_val: int | None = None
     retry_after_raw = headers.get("retry-after")
+    if retry_after_raw is not None:
+        parsed_ra = _parse_retry_after(headers)
+        if parsed_ra is not None:
+            retry_after_val = int(parsed_ra)
+
     return RateLimit(
-        limit=int(limit),
-        remaining=int(remaining),
-        reset=int(reset),
-        retry_after=int(retry_after_raw) if retry_after_raw is not None else None,
+        limit=limit_val,
+        remaining=remaining_val,
+        reset=reset_val,
+        retry_after=retry_after_val,
     )
 
 
@@ -55,6 +68,7 @@ class HttpClient:
                 "Accept": "application/json",
             },
             timeout=timeout,
+            follow_redirects=False,
         )
 
     @property
@@ -115,10 +129,13 @@ class HttpClient:
             kwargs["headers"] = headers
 
         last_error: Exception | None = None
+        pending_retry_after: float | None = None
 
         for attempt in range(max_retries + 1):
             if attempt > 0:
-                time.sleep(self._retry_delay(attempt - 1))
+                delay = self._retry_delay(attempt - 1, retry_after=pending_retry_after)
+                pending_retry_after = None
+                time.sleep(delay)
 
             try:
                 response = self._client.request(method, url, **kwargs)
@@ -138,7 +155,8 @@ class HttpClient:
                 raise last_error from exc
 
             request_id: str | None = response.headers.get("x-request-id")
-            self._last_rate_limit = _parse_rate_limit_headers(response.headers)
+            rate_limit = _parse_rate_limit_headers(response.headers)
+            self._last_rate_limit = rate_limit
 
             if not response.is_success:
                 body_data: Any = None
@@ -149,9 +167,7 @@ class HttpClient:
 
                 # Retry on transient status codes
                 if response.status_code in _RETRYABLE_STATUS_CODES and attempt < max_retries:
-                    retry_after = _parse_retry_after(response.headers)
-                    if retry_after is not None:
-                        self._pending_retry_after = retry_after
+                    pending_retry_after = _parse_retry_after(response.headers)
                     continue
 
                 message = _extract_error_message(body_data, response.status_code)
@@ -162,11 +178,11 @@ class HttpClient:
                 if response.status_code in (401, 403):
                     raise GrantexAuthError(
                         message, response.status_code, body_data, request_id, error_code,
-                        self._last_rate_limit,
+                        rate_limit,
                     )
                 raise GrantexApiError(
                     message, response.status_code, body_data, request_id, error_code,
-                    self._last_rate_limit,
+                    rate_limit,
                 )
 
             if response.status_code == 204:
@@ -181,9 +197,11 @@ class HttpClient:
 
     _pending_retry_after: float | None = None
 
-    def _retry_delay(self, attempt: int) -> float:
+    def _retry_delay(self, attempt: int, *, retry_after: float | None = None) -> float:
         """Calculate retry delay with exponential backoff and jitter."""
-        # If a Retry-After header was parsed, use it
+        if retry_after is not None:
+            return min(max(0.0, retry_after), _RETRY_AFTER_MAX_DELAY)
+        # Back-compat fallback for tests mutating _pending_retry_after directly.
         if self._pending_retry_after is not None:
             delay = self._pending_retry_after
             self._pending_retry_after = None

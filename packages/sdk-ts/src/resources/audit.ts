@@ -15,7 +15,7 @@ export class AuditClient {
   }
 
   log(params: LogAuditParams): Promise<AuditEntry> {
-    return this.#http.post<AuditEntry>('/v1/audit/log', params);
+    return this.#http.post<AuditEntry>('/v1/audit/log', params, { retry: false });
   }
 
   list(params?: ListAuditParams): Promise<ListAuditResponse> {
@@ -29,7 +29,7 @@ export class AuditClient {
   }
 
   checkpoint(): Promise<AuditCheckpoint> {
-    return this.#http.post<AuditCheckpoint>('/v1/audit/checkpoints');
+    return this.#http.post<AuditCheckpoint>('/v1/audit/checkpoints', undefined, { retry: false });
   }
 }
 

@@ -382,7 +382,22 @@ export async function verifyOacpArtifact(
   let status: number;
   try {
     const token = await options.statusListFetcher(uri);
-    status = readOacpStatus({ token, uri, idx: idx as number, jwks, issuer: options.issuer, now: new Date(now) }).status;
+    try {
+      status = readOacpStatus({ token, uri, idx: idx as number, jwks, issuer: options.issuer, now: new Date(now) }).status;
+    } catch (firstErr) {
+      if (typeof options.jwks === 'function') {
+        try {
+          jwks = await loadJwks(options.jwks, true);
+          status = readOacpStatus({ token, uri, idx: idx as number, jwks, issuer: options.issuer, now: new Date(now) }).status;
+        } catch {
+          (options.statusListFetcher as { invalidate?: (target: string) => void }).invalidate?.(uri);
+          throw firstErr;
+        }
+      } else {
+        (options.statusListFetcher as { invalidate?: (target: string) => void }).invalidate?.(uri);
+        throw firstErr;
+      }
+    }
   } catch (err) {
     return refuse('revocation_status_unavailable', `The status list cannot be read: ${(err as Error).message}`);
   }

@@ -69,5 +69,5 @@ func (s *GrantsService) Revoke(ctx context.Context, grantID string) error {
 
 // Delegate creates a delegated grant for a sub-agent.
 func (s *GrantsService) Delegate(ctx context.Context, params DelegateParams) (*DelegateResponse, error) {
-	return unmarshal[DelegateResponse](s.http.post(ctx, "/v1/grants/delegate", params))
+	return unmarshal[DelegateResponse](s.http.postNoRetry(ctx, "/v1/grants/delegate", params))
 }

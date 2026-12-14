@@ -270,6 +270,16 @@ class _CachedToken:
     until: float
 
 
+_OACP_STATUS_LIST_CACHE_MAX_ENTRIES = 256
+_ENCODED_PATH_TRAVERSAL = re.compile(r"%2[ef]|%5c", re.IGNORECASE)
+
+
+def _matches_allowed_prefix(url: str, prefix: str) -> bool:
+    if prefix.endswith("/"):
+        return url.startswith(prefix)
+    return url == prefix or url.startswith(f"{prefix}/")
+
+
 class OacpStatusListFetcher:
     """A status-list source restricted to configured URI prefixes.
 
@@ -297,15 +307,25 @@ class OacpStatusListFetcher:
         """Drops every cached list."""
         self._cache.clear()
 
+    def invalidate(self, uri: str) -> None:
+        """Drops a single cached list entry (e.g. after verification fails)."""
+        try:
+            normalized = normalize_https_url(uri, self._allow_loopback_http, "status list URI")
+            self._cache.pop(normalized, None)
+        except ValueError:
+            self._cache.pop(uri, None)
+
     async def __call__(self, uri: str) -> str:
         url = normalize_https_url(uri, self._allow_loopback_http, "status list URI")
         if "?" in uri or "#" in uri or "@" in urlsplit(uri).netloc:
             raise ValueError("status list URI must not carry a query, fragment or credentials")
-        # A dot segment (RFC 3986 §5.2.4, also percent-encoded) would let a URI
-        # that starts with an allowed prefix resolve outside it.
-        if any(segment in (".", "..") for segment in unquote(urlsplit(url).path).split("/")):
-            raise ValueError("status list URI must not carry dot segments")
-        if not any(url.startswith(prefix) for prefix in self.prefixes):
+        # A dot segment (RFC 3986 §5.2.4, also percent-encoded) or encoded path
+        # separator would let a URI starting with an allowed prefix resolve outside it.
+        if _ENCODED_PATH_TRAVERSAL.search(uri) or any(
+            segment in (".", "..") for segment in unquote(urlsplit(url).path).split("/")
+        ):
+            raise ValueError("status list URI must not carry dot segments or encoded path separators")
+        if not any(_matches_allowed_prefix(url, prefix) for prefix in self.prefixes):
             raise ValueError("status list URI is outside the configured issuer prefixes")
         hit = self._cache.get(url)
         if hit is not None and hit.until > time.monotonic():
@@ -318,7 +338,10 @@ class OacpStatusListFetcher:
         )
         token = text.strip(JS_WHITESPACE)
         ttl = _unverified_ttl_seconds(token)
-        if ttl is not None and self._max_cache_seconds > 0:
+        if ttl is not None and ttl > 0 and self._max_cache_seconds > 0:
+            if url not in self._cache and len(self._cache) >= _OACP_STATUS_LIST_CACHE_MAX_ENTRIES:
+                oldest = next(iter(self._cache))
+                self._cache.pop(oldest, None)
             self._cache[url] = _CachedToken(
                 token=token, until=time.monotonic() + min(ttl, self._max_cache_seconds)
             )

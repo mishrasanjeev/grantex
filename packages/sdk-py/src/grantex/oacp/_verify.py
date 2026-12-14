@@ -375,9 +375,28 @@ async def verify_oacp_artifact(
         return refuse("revocation_status_unavailable", "No status list fetcher is configured.")
     try:
         token = await status_list_fetcher(uri)
-        status = _read_status(
-            token=token, uri=uri, idx=int(idx), jwks=key_set, issuer=issuer, now_ms=now_ms
-        ).status
+        try:
+            status = _read_status(
+                token=token, uri=uri, idx=int(idx), jwks=key_set, issuer=issuer, now_ms=now_ms
+            ).status
+        except Exception as first_exc:
+            if callable(jwks):
+                try:
+                    refreshed = await _load_jwks(jwks, True)
+                    key_set = refreshed
+                    status = _read_status(
+                        token=token, uri=uri, idx=int(idx), jwks=key_set, issuer=issuer, now_ms=now_ms
+                    ).status
+                except Exception:
+                    invalidate = getattr(status_list_fetcher, "invalidate", None)
+                    if callable(invalidate):
+                        invalidate(uri)
+                    raise first_exc from None
+            else:
+                invalidate = getattr(status_list_fetcher, "invalidate", None)
+                if callable(invalidate):
+                    invalidate(uri)
+                raise first_exc from None
     except Exception as exc:
         return refuse("revocation_status_unavailable", f"The status list cannot be read: {exc}")
     if status == OACP_TOKEN_STATUS.INVALID:

@@ -13,7 +13,9 @@ import (
 	"math"
 	"net/url"
 	"reflect"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -74,6 +76,11 @@ const (
 	// out-of-band refresh, so a flood of forged kids cannot become a flood of
 	// requests against the issuer.
 	jwksUnknownKidCooldown = 30 * time.Second
+	// jwksCacheMaxEntries caps registered remote JWKS URLs to prevent
+	// unbounded memory and background refresh goroutine growth.
+	jwksCacheMaxEntries = 64
+	// minRSAModulusBits enforces RFC 7518 §3.3 minimum RSA key size.
+	minRSAModulusBits = 2048
 )
 
 // A process-wide jwk.Cache replaces the per-call jwk.Fetch: every
@@ -87,6 +94,7 @@ var (
 
 	jwksRefreshMu   sync.Mutex
 	jwksLastRefresh = map[string]time.Time{}
+	jwksCacheOrder  []string
 )
 
 func getJwksCache() *jwk.Cache {
@@ -102,10 +110,19 @@ func fetchJwks(ctx context.Context, jwksURI string) (jwk.Set, error) {
 	cache := getJwksCache()
 	jwksRefreshMu.Lock()
 	if !cache.IsRegistered(jwksURI) {
+		for len(jwksCacheOrder) >= jwksCacheMaxEntries {
+			oldest := jwksCacheOrder[0]
+			jwksCacheOrder = jwksCacheOrder[1:]
+			if oldest != jwksURI {
+				_ = cache.Unregister(oldest)
+				delete(jwksLastRefresh, oldest)
+			}
+		}
 		if err := cache.Register(jwksURI, jwk.WithMinRefreshInterval(jwksMinRefreshInterval)); err != nil {
 			jwksRefreshMu.Unlock()
 			return nil, err
 		}
+		jwksCacheOrder = append(jwksCacheOrder, jwksURI)
 		jwksLastRefresh[jwksURI] = time.Now()
 	}
 	jwksRefreshMu.Unlock()
@@ -246,6 +263,9 @@ func publicKeyForAlgorithm(key jwk.Key, alg string) (interface{}, error) {
 		if !ok {
 			return nil, fmt.Errorf("RS256 requires an RSA public key; key %s is %T", key.KeyID(), rawKey)
 		}
+		if pub.N == nil || pub.N.BitLen() < minRSAModulusBits {
+			return nil, fmt.Errorf("RS256 requires an RSA key of at least %d bits", minRSAModulusBits)
+		}
 		return pub, nil
 	case "ES256":
 		pub, ok := rawKey.(*ecdsa.PublicKey)
@@ -259,6 +279,36 @@ func publicKeyForAlgorithm(key jwk.Key, alg string) (interface{}, error) {
 	default:
 		return nil, fmt.Errorf("unsupported algorithm %s", alg)
 	}
+}
+
+// lookupSingleKeyByID finds the unique key in set matching kid (or rejects if
+// multiple keys share the same kid for the requested algorithm).
+func lookupSingleKeyByID(set jwk.Set, kid, alg string) (jwk.Key, bool, error) {
+	var matches []jwk.Key
+	for i := 0; i < set.Len(); i++ {
+		k, ok := set.Key(i)
+		if !ok || k.KeyID() != kid {
+			continue
+		}
+		if published := k.Algorithm().String(); published != "" && published != alg {
+			continue
+		}
+		if use := k.KeyUsage(); use != "" && use != "sig" {
+			continue
+		}
+		matches = append(matches, k)
+	}
+	if len(matches) == 0 {
+		// Fall back to LookupKeyID so algorithm/use mismatch surfaces a clear error.
+		if key, found := set.LookupKeyID(kid); found {
+			return key, true, nil
+		}
+		return nil, false, nil
+	}
+	if len(matches) > 1 {
+		return nil, false, fmt.Errorf("JWKS contains multiple keys with kid %q", kid)
+	}
+	return matches[0], true, nil
 }
 
 // VerifyGrantToken performs local JWT verification using JWKS retrieved from JwksURI.
@@ -300,15 +350,22 @@ func VerifyGrantToken(ctx context.Context, token string, opts VerifyOptions) (*V
 
 	parsed, err := jwt.Parse(token, func(t *jwt.Token) (interface{}, error) {
 		kid, ok := t.Header["kid"].(string)
-		if !ok {
+		if !ok || kid == "" {
 			return nil, fmt.Errorf("missing kid header")
 		}
 
-		key, found := set.LookupKeyID(kid)
+		alg := t.Method.Alg()
+		key, found, dupErr := lookupSingleKeyByID(set, kid, alg)
+		if dupErr != nil {
+			return nil, dupErr
+		}
 		if !found {
 			// The issuer may have rotated keys since the cached fetch.
 			if refreshed, ok := refreshJwksForUnknownKid(ctx, jwksURI); ok {
-				key, found = refreshed.LookupKeyID(kid)
+				key, found, dupErr = lookupSingleKeyByID(refreshed, kid, alg)
+				if dupErr != nil {
+					return nil, dupErr
+				}
 			}
 		}
 		if !found {
@@ -317,7 +374,7 @@ func VerifyGrantToken(ctx context.Context, token string, opts VerifyOptions) (*V
 
 		// WithValidMethods has already limited the algorithm; the key must
 		// also be of the type that algorithm requires.
-		return publicKeyForAlgorithm(key, t.Method.Alg())
+		return publicKeyForAlgorithm(key, alg)
 	}, parserOpts...)
 
 	if err != nil {
@@ -331,6 +388,11 @@ func VerifyGrantToken(ctx context.Context, token string, opts VerifyOptions) (*V
 	if opts.StandardClaimsOnly {
 		if typ, _ := parsed.Header["typ"].(string); typ != "at+jwt" {
 			return nil, &TokenError{Message: fmt.Sprintf("token typ must be at+jwt, got %q", typ)}
+		}
+	} else if rawTyp, present := parsed.Header["typ"]; present && rawTyp != nil {
+		typ, ok := rawTyp.(string)
+		if !ok || (!strings.EqualFold(typ, "at+jwt") && !strings.EqualFold(typ, "jwt")) {
+			return nil, &TokenError{Message: fmt.Sprintf("token typ %v is not allowed", rawTyp)}
 		}
 	}
 
@@ -423,6 +485,9 @@ func depthClaim(record map[string]interface{}, name, label string) (*int, error)
 	if !ok || number < 0 || number != math.Trunc(number) || number > float64(math.MaxInt32) {
 		return nil, claimError("grant token claim %s must be a non-negative integer", label)
 	}
+	if number > float64(maxActorChainDepth) {
+		return nil, claimError("grant token claim %s exceeds maximum delegation depth %d", label, maxActorChainDepth)
+	}
 	depth := int(number)
 	return &depth, nil
 }
@@ -506,7 +571,11 @@ func parseWebAuthnGrantEvidence(raw interface{}) (*WebAuthnGrantEvidence, error)
 // standard claim and an alias that disagree are refused.
 func normalizeGrantClaims(claims jwt.MapClaims, legacy bool) (*VerifiedGrant, error) {
 	// A claim present with a null value is refused, never treated as absent.
-	for _, name := range []string{GrantClaim, "scope", "scp", "act", "cnf", "client_id", "aud", "authorization_details"} {
+	for _, name := range []string{
+		GrantClaim, "scope", "scp", "agt", "dev", "grnt",
+		"parentAgt", "parentGrnt", "delegationDepth",
+		"act", "cnf", "client_id", "aud", "authorization_details",
+	} {
 		if raw, present := claims[name]; present && raw == nil {
 			return nil, claimError("grant token claim %s must not be null", name)
 		}
@@ -754,18 +823,102 @@ func normalizeGrantClaims(claims jwt.MapClaims, legacy bool) (*VerifiedGrant, er
 	return grant, nil
 }
 
+var (
+	didWebDNSLabel     = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+	didWebNumericLabel = regexp.MustCompile(`^(?:[0-9]+|0[xX][0-9A-Fa-f]*)$`)
+	didWebPathSegment  = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	didWebPort         = regexp.MustCompile(`^[1-9][0-9]{0,4}$`)
+	didWebLocalDomains = []string{"localhost", "local", "home.arpa", "internal"}
+)
+
+// resolveDidWebIssuer validates a did:web identifier following the same rules
+// as the TypeScript and Python SDKs (did:web §2.3, §2.5.2, §3.5) and returns
+// its JWKS URI and expected issuer.
+func resolveDidWebIssuer(issuerDID string) (string, string, error) {
+	refuse := func(reason string) (string, string, error) {
+		return "", "", &TokenError{Message: fmt.Sprintf("issuerDid %q cannot be used: %s", issuerDID, reason)}
+	}
+	if !strings.HasPrefix(issuerDID, "did:web:") {
+		return refuse("it must be a did:web identifier")
+	}
+	identifier := strings.TrimPrefix(issuerDID, "did:web:")
+	if identifier == "" {
+		return refuse("issuerDid must contain a did:web identifier")
+	}
+	for i := 0; i < len(identifier); i++ {
+		if identifier[i] > 0x7f {
+			return refuse("a DID is written in ASCII; give an internationalized domain name in its A-label (xn--) form")
+		}
+	}
+	lowerID := strings.ToLower(identifier)
+	if strings.Contains(identifier, "@") || strings.Contains(lowerID, "%40") {
+		return refuse("a did:web identifier carries no user information")
+	}
+	parts := strings.Split(identifier, ":")
+	hostPart := parts[0]
+	pathSegments := parts[1:]
+	if strings.HasPrefix(hostPart, "[") || strings.HasPrefix(strings.ToLower(hostPart), "%5b") {
+		return refuse("the host must be a domain name, not an IP address")
+	}
+	host := hostPart
+	port := ""
+	if idx := strings.Index(strings.ToLower(hostPart), "%3a"); idx >= 0 {
+		host = hostPart[:idx]
+		port = hostPart[idx+3:]
+		p, err := strconv.Atoi(port)
+		if !didWebPort.MatchString(port) || err != nil || p > 65535 {
+			return refuse(fmt.Sprintf("the port %q must be a number from 1 to 65535", port))
+		}
+	}
+	labels := strings.Split(host, ".")
+	if len(host) > 253 {
+		return refuse(fmt.Sprintf("the host %q is not a valid domain name", host))
+	}
+	for _, label := range labels {
+		if !didWebDNSLabel.MatchString(label) {
+			return refuse(fmt.Sprintf("the host %q is not a valid domain name", host))
+		}
+	}
+	if didWebNumericLabel.MatchString(labels[len(labels)-1]) {
+		return refuse("the host must be a domain name, not an IP address")
+	}
+	lowered := strings.ToLower(host)
+	for _, local := range didWebLocalDomains {
+		if lowered == local || strings.HasSuffix(lowered, "."+local) {
+			return refuse(fmt.Sprintf("the host %q is local to a machine or private network", host))
+		}
+	}
+	if len(labels) < 2 {
+		return refuse(fmt.Sprintf("the host %q must be a fully qualified domain name", host))
+	}
+	var pathBuilder strings.Builder
+	for _, segment := range pathSegments {
+		if segment == "." || segment == ".." || !didWebPathSegment.MatchString(segment) {
+			return refuse(fmt.Sprintf("the path segment %q is not allowed", segment))
+		}
+		pathBuilder.WriteByte('/')
+		pathBuilder.WriteString(segment)
+	}
+	issuer := "https://" + host
+	if port != "" {
+		issuer += ":" + port
+	}
+	issuer += pathBuilder.String()
+	return issuer + "/.well-known/jwks.json", issuer, nil
+}
+
 func resolveVerificationEndpoints(opts VerifyOptions) (string, string, error) {
 	jwksURI := opts.JwksURI
 	expectedIssuer := opts.Issuer
 
 	if strings.HasPrefix(opts.IssuerDID, "did:web:") {
-		domain := strings.ReplaceAll(strings.TrimPrefix(opts.IssuerDID, "did:web:"), ":", "/")
-		if domain == "" {
-			return "", "", &TokenError{Message: "issuerDid must contain a did:web identifier"}
+		resolvedJWKS, resolvedIssuer, err := resolveDidWebIssuer(opts.IssuerDID)
+		if err != nil {
+			return "", "", err
 		}
-		jwksURI = "https://" + domain + "/.well-known/jwks.json"
+		jwksURI = resolvedJWKS
 		if expectedIssuer == "" {
-			expectedIssuer = "https://" + domain
+			expectedIssuer = resolvedIssuer
 		}
 	}
 

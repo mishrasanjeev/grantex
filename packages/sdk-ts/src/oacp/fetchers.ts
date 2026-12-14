@@ -147,13 +147,33 @@ function unverifiedTtlSeconds(token: string): number | null {
   }
 }
 
+const OACP_STATUS_LIST_CACHE_MAX_ENTRIES = 256;
+
+function matchesAllowedPrefix(href: string, prefix: string): boolean {
+  if (prefix.endsWith('/')) return href.startsWith(prefix);
+  return href === prefix || href.startsWith(`${prefix}/`);
+}
+
+function hasEncodedPathTraversal(rawUri: string, pathname: string): boolean {
+  if (/%2[ef]|%5c/i.test(rawUri)) return true;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return true;
+  }
+  return decoded.split('/').some((segment) => segment === '.' || segment === '..');
+}
+
 /**
  * A status-list source restricted to `allowedPrefixes`. It caches each list
  * for no longer than the list's `ttl` (draft-ietf-oauth-status-list §13.7);
  * the verifier still checks the signature and freshness of every copy, so a
  * cached list never outlives its `exp`.
  */
-export function createOacpStatusListFetcher(options: OacpStatusListFetcherOptions): OacpStatusListFetcher & { clear(): void } {
+export function createOacpStatusListFetcher(
+  options: OacpStatusListFetcherOptions,
+): OacpStatusListFetcher & { clear(): void; invalidate(uri: string): void } {
   const allowLoopbackHttp = options.allowLoopbackHttp === true;
   const prefixes = options.allowedPrefixes.map((prefix) => requireHttps(prefix, allowLoopbackHttp, 'allowed prefix').href);
   if (prefixes.length === 0) throw new Error('createOacpStatusListFetcher needs at least one allowed prefix');
@@ -165,7 +185,10 @@ export function createOacpStatusListFetcher(options: OacpStatusListFetcherOption
     if (url.search !== '' || url.hash !== '' || url.username !== '' || url.password !== '') {
       throw new Error('status list URI must not carry a query, fragment or credentials');
     }
-    if (!prefixes.some((prefix) => url.href.startsWith(prefix))) {
+    if (hasEncodedPathTraversal(uri, url.pathname)) {
+      throw new Error('status list URI must not carry dot segments or encoded path separators');
+    }
+    if (!prefixes.some((prefix) => matchesAllowedPrefix(url.href, prefix))) {
       throw new Error('status list URI is outside the configured issuer prefixes');
     }
     const hit = cache.get(url.href);
@@ -173,12 +196,24 @@ export function createOacpStatusListFetcher(options: OacpStatusListFetcherOption
     const token = (await boundedText(fetchImpl, url.href, OACP_STATUS_LIST_MAX_BYTES, (type) =>
       mediaType(type) === STATUS_LIST_TOKEN_MEDIA_TYPE)).trim();
     const ttl = unverifiedTtlSeconds(token);
-    if (ttl !== null && maxCacheSeconds > 0) {
+    if (ttl !== null && ttl > 0 && maxCacheSeconds > 0) {
+      if (!cache.has(url.href) && cache.size >= OACP_STATUS_LIST_CACHE_MAX_ENTRIES) {
+        const oldest = cache.keys().next().value as string | undefined;
+        if (oldest !== undefined) cache.delete(oldest);
+      }
       cache.set(url.href, { token, until: Date.now() + Math.min(ttl, maxCacheSeconds) * 1000 });
     } else {
       cache.delete(url.href);
     }
     return token;
   };
-  return Object.assign(fetcher, { clear: () => cache.clear() });
+  const invalidate = (uri: string): void => {
+    try {
+      const normalized = requireHttps(uri, allowLoopbackHttp, 'status list URI').href;
+      cache.delete(normalized);
+    } catch {
+      cache.delete(uri);
+    }
+  };
+  return Object.assign(fetcher, { clear: () => cache.clear(), invalidate });
 }

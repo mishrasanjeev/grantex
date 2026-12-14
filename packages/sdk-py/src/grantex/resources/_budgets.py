@@ -20,7 +20,7 @@ class BudgetsClient:
 
     def allocate(self, params: AllocateBudgetParams) -> BudgetAllocation:
         """Allocate a spending budget for a grant."""
-        data = self._http.post("/v1/budget/allocate", params.to_dict())
+        data = self._http.post("/v1/budget/allocate", params.to_dict(), retry=False)
         return BudgetAllocation.from_dict(data)
 
     def debit(self, params: DebitBudgetParams) -> DebitBudgetResponse:
