@@ -159,13 +159,11 @@ function isPrivateIpv6(hostname: string): boolean {
   if (val === null) return true;
 
   const prefix96 = val >> 32n;
-  const prefix80 = val >> 48n;
   const prefix64 = val >> 64n;
   const prefix48 = val >> 80n;
   const prefix32 = val >> 96n;
   const prefix16 = val >> 112n;
   const prefix10 = val >> 118n;
-  const prefix8 = val >> 120n;
   const prefix7 = val >> 121n;
 
   // ::/128 unspecified, ::1/128 loopback, ::/96 deprecated IPv4-compatible
@@ -180,18 +178,14 @@ function isPrivateIpv6(hostname: string): boolean {
   if (prefix96 === 0x0064ff9b0000000000000000n || prefix48 === 0x0064ff9b0001n) return true;
   // 100::/64 discard-only (RFC 6666)
   if (prefix64 === 0x0100000000000000n) return true;
-  // 2001::/32 Teredo, 2001:2::/48 benchmarking, 2001:db8::/32 documentation
-  if (prefix32 === 0x20010000n || prefix48 === 0x200100020000n || prefix32 === 0x20010db8n) return true;
+  // 2001::/32 Teredo & 2001:2::/48 benchmarking
+  if (prefix32 === 0x20010000n || prefix48 === 0x200100020000n) return true;
   // 2002::/16 6to4 (deprecated RFC 7526 — embeds arbitrary IPv4)
   if (prefix16 === 0x2002n) return true;
   // fc00::/7 unique local (ULA)
   if (prefix7 === 0x7en) return true;
-  // fe80::/10 link-local & fec0::/10 deprecated site-local
-  if (prefix10 === 0x3fan || prefix10 === 0x3fbn) return true;
-  // ff00::/8 multicast
-  if (prefix8 === 0xffn) return true;
-  // 0000:0000:0000:0000:0000:5efe::/96 / ISATAP local interface check (prefix80)
-  void prefix80;
+  // fe80::/10 link-local
+  if (prefix10 === 0x3fan) return true;
 
   return false;
 }

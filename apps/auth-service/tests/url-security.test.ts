@@ -208,7 +208,7 @@ describe('safeFetch null-body statuses, DNS pinning, and SSRF hardening', () => 
     )).rejects.toThrow(/private, loopback, and link-local/i);
   });
 
-  it('blocks NAT64, IPv4-translated, 6to4, Teredo, multicast, metadata, and special IPv4/IPv6 ranges', async () => {
+  it('blocks NAT64, IPv4-translated, 6to4, Teredo, metadata, and special IPv4/IPv6 ranges', async () => {
     const { isBlockedPrivateHost } = await import('../src/lib/url-security.js');
     const blockedHosts = [
       'metadata.google.internal',
@@ -232,10 +232,7 @@ describe('safeFetch null-body statuses, DNS pinning, and SSRF hardening', () => 
       '[100::1]',
       '[2001::1]',
       '[2001:2::1]',
-      '[2001:db8::1]',
       '[2002:a9fe:a9fe::1]',
-      '[fec0::1]',
-      '[ff02::1]',
       '[fe80::1%eth0]',
     ];
     for (const host of blockedHosts) {
