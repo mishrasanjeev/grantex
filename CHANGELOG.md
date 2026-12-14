@@ -6,6 +6,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Infrastructure & Security - GCP IAM split, Cloud Run deploys, CI supply-chain, Helm, Nginx, and Grafana
+- Harden `.github/workflows/deploy.yml` with `concurrency:`,
+  `persist-credentials: false`, immutable OCI image digest deployment,
+  `--memory=512Mi`, `TRUST_PROXY=1`, `ED25519_STABLE_KID=true`, explicit
+  `CORS_ALLOWED_ORIGINS=https://grantex.dev,https://portal.grantex.dev`, and
+  post-deploy `/livez` + `/health` smoke verification.
+- Scan both `amd64` and `arm64` OCI archives from shared BuildKit caches prior to
+  multi-arch manifest publishing (`scripts/scan-container.sh`,
+  `.github/workflows/publish-auth-service-image.yml`), run scheduled OWASP ZAP
+  Full Scan against an ephemeral local `auth-service` instead of live production
+  (`.github/workflows/security-scan.yml`), and add least-privilege top-level
+  `permissions: { contents: read }` to `.github/workflows/ci.yml` and
+  `security-scan.yml`.
+- Split GCP runtime (`grantex-auth-sa`) and CI deployer
+  (`grantex-ci-deployer-sa`) service accounts, pin WIF to `refs/heads/main`,
+  enforce Cloud SQL `ENCRYPTED_ONLY` and Memorystore AUTH/TLS, configure
+  `--memory=512Mi --min-instances=1 --no-cpu-throttling --vpc-egress=private-ranges-only`,
+  and wire persistent `ED25519_PRIVATE_KEY` + `ED25519_STABLE_KID=true` and
+  `MCP_PUBLIC_BASE_URL=https://api.grantex.dev` (`deploy/gcp/setup.sh`,
+  `deploy/gcp/setup-wif.sh`, `docs/runbooks/gcp-iam-split-and-scaling.md`).
+- Fix Helm chart HPA (`averageUtilization`), ServiceMonitor Bearer auth,
+  `startupProbe` / `/livez` liveness / `preStop`, conditional `replicas`, and
+  missing `otel-configmap.yaml` + `dashboards/` (`deploy/helm/grantex/`).
+- Harden `deploy/nginx/nginx.conf` (exact `= /v1/token` / `= /v1/authorize`
+  rate limits, SSE/WS proxying, `403` on `/metrics`, `$server_name` HTTPS
+  redirect, modern TLS 1.2/1.3 ciphers), fix PromQL aggregations and label
+  names in `deploy/grafana/` dashboards, and bind `docker-compose.yml` DB/Redis
+  ports to `127.0.0.1` with `COMMERCE_LOCAL_LOAD_TEST: "false"`.
+
 ### Security & Reliability - Runtime scaling, rate-limiting, graceful shutdown, SSE multiplexing, and cache bounds
 - Replace boolean `TRUST_PROXY` parsing with hop-count support (`1..8`, translated
   into Fastify v5 `(_address, hop) => hop < maxHops`) so Cloud Run / reverse-proxy

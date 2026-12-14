@@ -338,7 +338,7 @@ describe('Commerce M6C security and rate-limit hardening', () => {
     expect(cartPayment).toContain('isLocalPublicBaseUrl');
     expect(cartPayment).toContain('isLocalLoadTestClientAddress(request.ip)');
     expect(cartPayment).toContain('isLocalLoadTestClientAddress(key)');
-    expect(compose).toContain('COMMERCE_LOCAL_LOAD_TEST: "true"');
+    expect(compose).toContain('COMMERCE_LOCAL_LOAD_TEST: "false"');
     expect(compose).toContain('COMMERCE_LIVE_MODE_ENABLED: "false"');
     expect(compose).toContain('PLURAL_LIVE_ENABLED: "false"');
     expect(compose).toContain('PUBLIC_BASE_URL: http://localhost:3001');

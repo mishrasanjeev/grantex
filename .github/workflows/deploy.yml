@@ -21,6 +21,10 @@ permissions:
   contents: read
   id-token: write  # Required for Workload Identity Federation
 
+concurrency:
+  group: deploy-cloud-run-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   PROJECT_ID: grantex-prod
   REGION: us-central1
@@ -36,6 +40,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Authenticate to GCP (Workload Identity Federation)
         id: auth
@@ -56,6 +62,7 @@ jobs:
         run: gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
 
       - name: Build and push image
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: apps/auth-service
@@ -67,21 +74,37 @@ jobs:
           cache-from: type=registry,ref=${{ env.IMAGE_BASE }}:latest
           cache-to: type=inline
 
-      - name: Deploy to Cloud Run
+      - name: Deploy to Cloud Run (immutable digest)
         id: deploy
         uses: google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d # v3
         with:
           service: ${{ env.CR_SERVICE }}
-          image: ${{ env.IMAGE_BASE }}:${{ github.sha }}
+          image: ${{ env.IMAGE_BASE }}@${{ steps.build.outputs.digest }}
           region: ${{ env.REGION }}
           project_id: ${{ env.PROJECT_ID }}
-          # Remove legacy seed keys that may still exist on the Cloud Run
-          # service; production configuration rejects them at startup.
-          # These are Secret Manager-backed variables on the existing service,
-          # so --remove-env-vars alone cannot remove them.
-          flags: '--max-instances=5 --update-env-vars=SSO_HUMAN_ENFORCEMENT_ENABLED=true,EVENT_STREAM_READY_ENABLED=true --remove-env-vars=SEED_API_KEY,SEED_SANDBOX_KEY --remove-secrets=SEED_API_KEY,SEED_SANDBOX_KEY'
+          # Use ^@^ delimiter so comma-separated CORS_ALLOWED_ORIGINS is passed verbatim.
+          # Remove legacy seed keys that may still exist on the Cloud Run service;
+          # production configuration rejects them at startup.
+          flags: '--memory=512Mi --max-instances=5 --update-env-vars=^@^SSO_HUMAN_ENFORCEMENT_ENABLED=true@EVENT_STREAM_READY_ENABLED=true@TRUST_PROXY=1@ED25519_STABLE_KID=true@CORS_ALLOWED_ORIGINS=https://grantex.dev,https://portal.grantex.dev --remove-env-vars=SEED_API_KEY,SEED_SANDBOX_KEY --remove-secrets=SEED_API_KEY,SEED_SANDBOX_KEY'
 
-      - name: Print deployed URL
+      - name: Verify live revision health
+        env:
+          DEPLOY_URL: ${{ steps.deploy.outputs.url }}
         run: |
-          echo "Deployed to: ${{ steps.deploy.outputs.url }}"
-          echo "Image: ${{ env.IMAGE_BASE }}:${{ github.sha }}"
+          set -euo pipefail
+          for path in /livez /health; do
+            ok=0
+            for attempt in $(seq 1 12); do
+              if curl -fsS --max-time 10 "${DEPLOY_URL}${path}" > /dev/null; then
+                ok=1
+                break
+              fi
+              sleep 3
+            done
+            if [ "$ok" -ne 1 ]; then
+              echo "Post-deploy check failed for ${DEPLOY_URL}${path}" >&2
+              exit 1
+            fi
+          done
+          echo "Deployed to: ${DEPLOY_URL}"
+          echo "Image: ${{ env.IMAGE_BASE }}@${{ steps.build.outputs.digest }}"

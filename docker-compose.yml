@@ -6,17 +6,9 @@ services:
       POSTGRES_USER: grantex
       POSTGRES_PASSWORD: grantex
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./apps/auth-service/src/db/migrations/001_initial.sql:/docker-entrypoint-initdb.d/001_initial.sql:ro
-      - ./apps/auth-service/src/db/migrations/002_spec_compliance.sql:/docker-entrypoint-initdb.d/002_spec_compliance.sql:ro
-      - ./apps/auth-service/src/db/migrations/003_sandbox.sql:/docker-entrypoint-initdb.d/003_sandbox.sql:ro
-      - ./apps/auth-service/src/db/migrations/004_webhooks.sql:/docker-entrypoint-initdb.d/004_webhooks.sql:ro
-      - ./apps/auth-service/src/db/migrations/005_billing.sql:/docker-entrypoint-initdb.d/005_billing.sql:ro
-      - ./apps/auth-service/src/db/migrations/006_policies.sql:/docker-entrypoint-initdb.d/006_policies.sql:ro
-      - ./apps/auth-service/src/db/migrations/007_anomalies.sql:/docker-entrypoint-initdb.d/007_anomalies.sql:ro
-      - ./apps/auth-service/src/db/migrations/008_scim_sso.sql:/docker-entrypoint-initdb.d/008_scim_sso.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U grantex"]
       interval: 5s
@@ -26,7 +18,7 @@ services:
   redis:
     image: redis:7-alpine@sha256:ff02b58f971e7d7d156a1267e283fcbbeee91773b6aa36c49dac28ecfe28eadf
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -52,7 +44,7 @@ services:
       VAULT_ENCRYPTION_KEY: 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
       COMMERCE_V1_ENABLED: "true"
       COMMERCE_ALLOW_AUTO_TENANT: "true"
-      COMMERCE_LOCAL_LOAD_TEST: "true"
+      COMMERCE_LOCAL_LOAD_TEST: "false"
       PLURAL_SANDBOX_ENABLED: "true"
       PLURAL_LIVE_ENABLED: "false"
       COMMERCE_LIVE_MODE_ENABLED: "false"

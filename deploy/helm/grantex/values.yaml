@@ -70,7 +70,7 @@ config:
   # Comma-separated browser origins allowed to call the API. Replace this
   # placeholder with the exact production origins used by your deployment.
   corsAllowedOrigins: "https://your-domain.example.com"
-  # Disabled by default. Set to a fixed hop count (1-16) or a comma-separated
+  # Disabled by default. Set to a fixed hop count (1-8) or a comma-separated
   # IP/CIDR allowlist only when network policy restricts direct pod access.
   trustProxy: ""
 
@@ -98,9 +98,16 @@ vaultEncryptionKey: ""
 # enabled) METRICS_API_KEY. When set, generated Secret values are ignored.
 existingSecret: ""
 
+startupProbe:
+  httpGet:
+    path: /livez
+    port: http
+  periodSeconds: 5
+  failureThreshold: 12
+
 livenessProbe:
   httpGet:
-    path: /health
+    path: /livez
     port: http
   initialDelaySeconds: 10
   periodSeconds: 15

@@ -63,17 +63,32 @@ jobs:
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
-      # Scan the image that will be published before anything is pushed.
+      # Build both target architectures into a deterministic local BuildKit
+      # cache and scan every architecture before pushing anything to GHCR so
+      # arm64 is never published unscanned and the push reuses scanned layers.
       - name: Build amd64 image for scanning
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: apps/auth-service
           platforms: linux/amd64
           load: true
-          tags: grantex-auth-service:scan
+          tags: grantex-auth-service:scan-amd64
+          cache-to: type=local,dest=/tmp/.buildx-cache-amd64,mode=max
 
-      - name: Scan image
-        run: bash scripts/scan-container.sh image grantex-auth-service:scan auth-service.cdx.json
+      - name: Scan amd64 image
+        run: bash scripts/scan-container.sh image grantex-auth-service:scan-amd64 auth-service.cdx.json
+
+      - name: Build arm64 Docker archive for scanning
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: apps/auth-service
+          platforms: linux/arm64
+          tags: grantex-auth-service:scan-arm64
+          outputs: type=docker,dest=/tmp/auth-service-arm64.tar
+          cache-to: type=local,dest=/tmp/.buildx-cache-arm64,mode=max
+
+      - name: Scan arm64 image
+        run: bash scripts/scan-container.sh archive /tmp/auth-service-arm64.tar
 
       - name: Image tags
         id: meta
@@ -93,15 +108,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build multi-arch image (push on main and tags)
+      - name: Push scanned multi-arch image (main and tags)
         id: build
+        if: github.event_name != 'pull_request'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: apps/auth-service
           platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name != 'pull_request' }}
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          cache-from: |
+            type=local,src=/tmp/.buildx-cache-amd64
+            type=local,src=/tmp/.buildx-cache-arm64
           provenance: mode=max
           sbom: true
 
