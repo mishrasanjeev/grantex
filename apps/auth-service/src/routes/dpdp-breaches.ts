@@ -447,7 +447,7 @@ export async function dpdpBreachRoutes(app: FastifyInstance): Promise<void> {
       let initialAt = input.initialAt ?? (current['board_initial_intimation_sent_at'] as Date | null);
       let reportAt = input.reportAt ?? (current['board_detailed_report_sent_at'] as Date | null);
       if (input.status === 'initial_intimated' && !initialAt) initialAt = new Date(now);
-      if (input.status === 'reported') {
+      if (input.status === 'reported' || input.reportAt != null) {
         const missing = (Object.keys(REPORT_FIELDS) as ReportField[]).filter((field) => !report[field]);
         if (missing.length > 0) {
           outcome = {

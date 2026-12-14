@@ -6,6 +6,12 @@ import { authHeader, buildTestApp, mockRedis, seedAuth, sqlMock } from './helper
 vi.mock('../src/lib/vault-crypto.js', () => ({
   encrypt: vi.fn((val: string) => `encrypted:${val}`),
   decrypt: vi.fn((val: string) => val.replace('encrypted:', '')),
+  encryptWithContext: vi.fn((val: string, ctx: string) => `ctx1:${ctx}:${val}`),
+  decryptWithContext: vi.fn((val: string, ctx: string) => {
+    const prefix = `ctx1:${ctx}:`;
+    if (!val.startsWith(prefix)) throw new Error('Context mismatch');
+    return val.slice(prefix.length);
+  }),
 }));
 
 let app: FastifyInstance;

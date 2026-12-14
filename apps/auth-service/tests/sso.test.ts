@@ -1194,7 +1194,7 @@ describe('GET /sso/login (LDAP)', () => {
     const body = res.json();
     expect(body.protocol).toBe('ldap');
     expect(body.connectionId).toBe('sso_CONN03');
-    expect(body.ldapUrl).toBe('ldap://ldap.corp.com:389');
+    expect(body.ldapUrl).toBeUndefined();
   });
 });
 

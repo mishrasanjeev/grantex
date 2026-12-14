@@ -56,7 +56,7 @@ export async function commerceTenantsRoutes(app: FastifyInstance): Promise<void>
         INSERT INTO commerce_tenants (id, display_name, metadata)
         VALUES (
           ${id}, ${body.display_name as string},
-          ${JSON.stringify(isPlainObject(body.metadata) ? body.metadata : {})}::jsonb
+          ${tx.json((isPlainObject(body.metadata) ? body.metadata : {}) as postgres.JSONValue)}
         )
         RETURNING id, display_name, status, metadata, created_at, updated_at
       `;

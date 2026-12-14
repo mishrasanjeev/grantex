@@ -24,7 +24,10 @@ import type postgres from 'postgres';
 import { logger, type AppLogger } from '../lib/logger.js';
 import { eventBridgeSettings } from '../lib/event-bridge/settings.js';
 
+import { withWorkerLock } from '../lib/worker-lock.js';
+
 const PRUNE_INTERVAL_MS = 60 * 60_000;
+const PRUNE_BATCH_LIMIT = 5_000;
 /** The skew `verifySecurityEventToken` allows, in seconds. */
 const CLOCK_SKEW_SECONDS = 60;
 
@@ -38,13 +41,14 @@ export async function pruneEventBridgeReceiptsOnce(
   if (!settings.enabled) return 0;
   try {
     // The window is read from the source the receipt belongs to, so raising a
-    // source's tolerance automatically keeps its receipts longer.
+    // source's tolerance automatically keeps its receipts longer. Bounded per
+    // pass so large backlogs never hold long table locks.
     const rows = await sql<{ deleted: string }[]>`
-      WITH removed AS (
-        DELETE FROM event_bridge_receipts r
-         USING event_bridge_sources s
-         WHERE s.id = r.source_id
-           AND r.received_at < NOW()
+      WITH due AS (
+        SELECT r.ctid
+          FROM event_bridge_receipts r
+          JOIN event_bridge_sources s ON s.id = r.source_id
+         WHERE r.received_at < NOW()
              - GREATEST(
                  make_interval(hours => ${settings.receiptRetentionHours}),
                  make_interval(secs => GREATEST(
@@ -52,6 +56,12 @@ export async function pruneEventBridgeReceiptsOnce(
                    s.max_age_seconds + 2 * ${CLOCK_SKEW_SECONDS}
                  ))
                )
+         LIMIT ${PRUNE_BATCH_LIMIT}
+      ),
+      removed AS (
+        DELETE FROM event_bridge_receipts r
+         USING due
+         WHERE r.ctid = due.ctid
         RETURNING r.event_id
       )
       SELECT COUNT(*)::text AS deleted FROM removed`;
@@ -72,8 +82,11 @@ export function startEventBridgeReceiptPruneWorker(
   intervalMs: number = PRUNE_INTERVAL_MS,
 ): void {
   if (timer) return;
-  void pruneEventBridgeReceiptsOnce(sql, log);
-  timer = setInterval(() => void pruneEventBridgeReceiptsOnce(sql, log), intervalMs);
+  const runLocked = () => {
+    void withWorkerLock('event-bridge-receipt-prune', 300, () => pruneEventBridgeReceiptsOnce(sql, log));
+  };
+  runLocked();
+  timer = setInterval(runLocked, intervalMs);
   timer.unref?.();
 }
 

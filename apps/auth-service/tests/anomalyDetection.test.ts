@@ -55,6 +55,8 @@ describe('startAnomalyDetectionWorker', () => {
     sqlMock.mockResolvedValueOnce([]);
     // off_hours: none
     sqlMock.mockResolvedValueOnce([]);
+    // Advisory lock
+    sqlMock.mockResolvedValueOnce([]);
     // DELETE existing anomalies
     sqlMock.mockResolvedValueOnce([]);
     // INSERT anomaly row
@@ -63,8 +65,8 @@ describe('startAnomalyDetectionWorker', () => {
     const timer = startAnomalyDetectionWorker(sqlMock as never, 60_000);
     await vi.advanceTimersByTimeAsync(0);
 
-    // 1 (developers) + 4 (detection queries) + 1 (delete) + 1 (insert) = 7
-    expect(sqlMock).toHaveBeenCalledTimes(7);
+    // 1 (developers) + 4 (detection queries) + 1 (lock) + 1 (delete) + 1 (insert) = 8
+    expect(sqlMock).toHaveBeenCalledTimes(8);
 
     clearInterval(timer);
   });
@@ -79,6 +81,8 @@ describe('startAnomalyDetectionWorker', () => {
     sqlMock.mockResolvedValueOnce([]);
     // off_hours: none
     sqlMock.mockResolvedValueOnce([]);
+    // Advisory lock
+    sqlMock.mockResolvedValueOnce([]);
     // DELETE existing anomalies
     sqlMock.mockResolvedValueOnce([]);
     // INSERT anomaly row
@@ -87,7 +91,7 @@ describe('startAnomalyDetectionWorker', () => {
     const timer = startAnomalyDetectionWorker(sqlMock as never, 60_000);
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(sqlMock).toHaveBeenCalledTimes(7);
+    expect(sqlMock).toHaveBeenCalledTimes(8);
 
     clearInterval(timer);
   });
@@ -102,6 +106,8 @@ describe('startAnomalyDetectionWorker', () => {
     sqlMock.mockResolvedValueOnce([{ agent_id: 'ag_3', principal_id: 'user_new' }]);
     // off_hours: none
     sqlMock.mockResolvedValueOnce([]);
+    // Advisory lock
+    sqlMock.mockResolvedValueOnce([]);
     // DELETE existing anomalies
     sqlMock.mockResolvedValueOnce([]);
     // INSERT anomaly row
@@ -110,7 +116,7 @@ describe('startAnomalyDetectionWorker', () => {
     const timer = startAnomalyDetectionWorker(sqlMock as never, 60_000);
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(sqlMock).toHaveBeenCalledTimes(7);
+    expect(sqlMock).toHaveBeenCalledTimes(8);
 
     clearInterval(timer);
   });
@@ -125,6 +131,8 @@ describe('startAnomalyDetectionWorker', () => {
     sqlMock.mockResolvedValueOnce([]);
     // off_hours: return a row
     sqlMock.mockResolvedValueOnce([{ agent_id: 'ag_4', count: '15' }]);
+    // Advisory lock
+    sqlMock.mockResolvedValueOnce([]);
     // DELETE existing anomalies
     sqlMock.mockResolvedValueOnce([]);
     // INSERT anomaly row
@@ -133,7 +141,7 @@ describe('startAnomalyDetectionWorker', () => {
     const timer = startAnomalyDetectionWorker(sqlMock as never, 60_000);
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(sqlMock).toHaveBeenCalledTimes(7);
+    expect(sqlMock).toHaveBeenCalledTimes(8);
 
     clearInterval(timer);
   });
@@ -166,6 +174,8 @@ describe('startAnomalyDetectionWorker', () => {
     sqlMock.mockResolvedValueOnce([{ agent_id: 'ag_3', principal_id: 'user_new' }]);
     // off_hours: 1 row
     sqlMock.mockResolvedValueOnce([{ agent_id: 'ag_4', count: '20' }]);
+    // Advisory lock
+    sqlMock.mockResolvedValueOnce([]);
     // DELETE existing anomalies
     sqlMock.mockResolvedValueOnce([]);
     // INSERT 4 anomaly rows
@@ -177,8 +187,8 @@ describe('startAnomalyDetectionWorker', () => {
     const timer = startAnomalyDetectionWorker(sqlMock as never, 60_000);
     await vi.advanceTimersByTimeAsync(0);
 
-    // 1 (developers) + 4 (detection) + 1 (delete) + 4 (inserts) = 10
-    expect(sqlMock).toHaveBeenCalledTimes(10);
+    // 1 (developers) + 4 (detection) + 1 (lock) + 1 (delete) + 4 (inserts) = 11
+    expect(sqlMock).toHaveBeenCalledTimes(11);
 
     clearInterval(timer);
   });

@@ -1561,7 +1561,25 @@ export async function dpdpRoutes(app: FastifyInstance): Promise<void> {
           ORDER BY submitted_at DESC, id DESC
           LIMIT 1
         `;
-        if (previous[0] && pending.length === 0) {
+        const principalJson = JSON.stringify(principalId);
+        let hasRemainingExpandedWork = false;
+        if (previous[0] && pending.length === 0 && expanded) {
+          const [unredactedGrievances] = await tx`
+            SELECT 1 AS found FROM dpdp_grievances
+            WHERE developer_id = ${developerId} AND data_principal_id = ${principalId}
+              AND (description <> ${ERASED_TEXT_MARKER} OR (resolution IS NOT NULL AND resolution <> ${ERASED_TEXT_MARKER}))
+            LIMIT 1
+          `;
+          const [remainingExports] = await tx`
+            SELECT 1 AS found FROM dpdp_exports
+            WHERE developer_id = ${developerId}
+              AND (data_principal_id = ${principalId}
+                   OR (data IS NOT NULL AND position(${principalJson} IN data::text) > 0))
+            LIMIT 1
+          `;
+          hasRemainingExpandedWork = Boolean(unredactedGrievances || remainingExports);
+        }
+        if (previous[0] && pending.length === 0 && !hasRemainingExpandedWork) {
           outcome = 'existing';
           requestRow = previous[0];
           return;
@@ -1587,9 +1605,12 @@ export async function dpdpRoutes(app: FastifyInstance): Promise<void> {
         const grievances = expanded
           ? await tx`
               UPDATE dpdp_grievances
-              SET description = ${ERASED_TEXT_MARKER}, evidence = ${json(tx, { redacted: true })}, updated_at = NOW()
+              SET description = ${ERASED_TEXT_MARKER},
+                  resolution = CASE WHEN resolution IS NOT NULL THEN ${ERASED_TEXT_MARKER} ELSE NULL END,
+                  evidence = ${json(tx, { redacted: true })},
+                  updated_at = NOW()
               WHERE developer_id = ${developerId} AND data_principal_id = ${principalId}
-                AND description <> ${ERASED_TEXT_MARKER}
+                AND (description <> ${ERASED_TEXT_MARKER} OR (resolution IS NOT NULL AND resolution <> ${ERASED_TEXT_MARKER}))
               RETURNING id
             `
           : [];
@@ -1600,7 +1621,6 @@ export async function dpdpRoutes(app: FastifyInstance): Promise<void> {
         // Stored exports filtered to the principal, or carrying the principal
         // id anywhere in their data (matched as a whole JSON string): deleted
         // under DPDP_ERASURE_EXPANDED=true, otherwise counted as retained.
-        const principalJson = JSON.stringify(principalId);
         const exports = expanded
           ? await tx`
               DELETE FROM dpdp_exports

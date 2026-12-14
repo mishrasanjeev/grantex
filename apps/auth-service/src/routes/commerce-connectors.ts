@@ -1479,9 +1479,9 @@ async function insertDryRunResult(
       ${result.variants_detected}, ${result.would_create_count},
       ${result.would_update_count}, ${result.would_archive_count},
       ${result.blocked_count}, ${result.warning_count},
-      ${JSON.stringify(result.normalized_preview)}::jsonb,
-      ${JSON.stringify(result.blockers)}::jsonb,
-      ${JSON.stringify(result.warnings)}::jsonb,
+      ${sql.json(result.normalized_preview as unknown as postgres.JSONValue)},
+      ${sql.json(result.blockers as unknown as postgres.JSONValue)},
+      ${sql.json(result.warnings as unknown as postgres.JSONValue)},
       ${requestedAuditEventId}, ${resultAuditEventId}, ${result.generated_at}
     )
     RETURNING id, tenant_id, merchant_id, connector_type, source_label, status,
@@ -1867,7 +1867,7 @@ async function insertDryRunReviewRequest(
       ${newCommerceConnectorDryRunReviewId()}, ${input.tenantId},
       ${input.merchantId}, ${input.dryRun.id}, 'pending_operator_review',
       ${input.actor.kind}, ${input.actor.id}, ${input.dryRun.status},
-      ${input.dryRun.generated_at}, ${JSON.stringify(evidenceSummary)}::jsonb,
+      ${input.dryRun.generated_at}, ${tx.json(evidenceSummary as unknown as postgres.JSONValue)},
       ${audit.id}, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE, FALSE
     )
     RETURNING id, tenant_id, merchant_id, dry_run_id, status, decision,
@@ -1954,8 +1954,8 @@ async function insertDryRunRemediationRequest(
       ${newCommerceConnectorDryRunRemediationId()}, ${input.tenantId},
       ${input.merchantId}, ${input.dryRun.id}, ${input.review.id},
       ${input.review.status}, 'remediation_requested', ${input.publicSafeNote},
-      ${JSON.stringify(blockerSummary)}::jsonb,
-      ${JSON.stringify(warningSummary)}::jsonb,
+      ${tx.json(blockerSummary as unknown as postgres.JSONValue)},
+      ${tx.json(warningSummary as unknown as postgres.JSONValue)},
       ${input.actor.kind}, ${input.actor.id}, ${audit.id},
       TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE, FALSE
     )
@@ -2430,10 +2430,10 @@ export async function commerceConnectorRoutes(app: FastifyInstance): Promise<voi
         ) VALUES (
           ${newCommerceConnectorId()}, ${tenantId}, ${merchantId}, ${body.connectorKey},
           ${body.connectorType}, ${body.displayName}, ${body.status},
-          ${runtimeModeFor(body.connectorType)}, ${JSON.stringify(body.sourceDomains)}::jsonb,
+          ${runtimeModeFor(body.connectorType)}, ${tx.json(body.sourceDomains as unknown as postgres.JSONValue)},
           ${body.sourcePriority}, ${body.syncStatus}, ${body.healthState},
           ${body.lastSyncAt}, ${body.lastSuccessfulSyncAt}, ${body.staleAfterSeconds},
-          ${JSON.stringify(body.conflictBlockers)}::jsonb, ${body.webhookSourceKey}
+          ${tx.json(body.conflictBlockers as unknown as postgres.JSONValue)}, ${body.webhookSourceKey}
         )
         RETURNING id, tenant_id, merchant_id, connector_key, connector_type,
                   display_name, status, runtime_mode, source_domains,
@@ -3303,14 +3303,14 @@ export async function commerceConnectorRoutes(app: FastifyInstance): Promise<voi
         UPDATE commerce_connectors
            SET display_name = CASE WHEN ${Object.prototype.hasOwnProperty.call(rawBody, 'display_name')}::boolean THEN ${rawBody['display_name'] as string | null}::text ELSE display_name END,
                status = CASE WHEN ${Object.prototype.hasOwnProperty.call(rawBody, 'status')}::boolean THEN ${rawBody['status'] as string | null}::text ELSE status END,
-               source_domains = CASE WHEN ${sourceDomains !== null}::boolean THEN ${JSON.stringify(sourceDomains ?? [])}::jsonb ELSE source_domains END,
+               source_domains = CASE WHEN ${sourceDomains !== null}::boolean THEN ${tx.json((sourceDomains ?? []) as unknown as postgres.JSONValue)} ELSE source_domains END,
                source_priority = CASE WHEN ${sourcePriority !== null}::boolean THEN ${sourcePriority}::integer ELSE source_priority END,
                sync_status = CASE WHEN ${Object.prototype.hasOwnProperty.call(rawBody, 'sync_status')}::boolean THEN ${rawBody['sync_status'] as string | null}::text ELSE sync_status END,
                health_state = CASE WHEN ${Object.prototype.hasOwnProperty.call(rawBody, 'health_state')}::boolean THEN ${rawBody['health_state'] as string | null}::text ELSE health_state END,
                last_sync_at = CASE WHEN ${hasLastSyncAt}::boolean THEN ${lastSyncAt}::timestamptz ELSE last_sync_at END,
                last_successful_sync_at = CASE WHEN ${hasLastSuccessfulSyncAt}::boolean THEN ${lastSuccessfulSyncAt}::timestamptz ELSE last_successful_sync_at END,
                stale_after_seconds = CASE WHEN ${staleAfterSeconds !== null}::boolean THEN ${staleAfterSeconds}::integer ELSE stale_after_seconds END,
-               conflict_blockers = CASE WHEN ${conflictBlockers !== null}::boolean THEN ${JSON.stringify(conflictBlockers ?? [])}::jsonb ELSE conflict_blockers END,
+               conflict_blockers = CASE WHEN ${conflictBlockers !== null}::boolean THEN ${tx.json((conflictBlockers ?? []) as unknown as postgres.JSONValue)} ELSE conflict_blockers END,
                webhook_source_key = CASE WHEN ${hasWebhookSourceKey}::boolean THEN ${webhookSourceKey}::text ELSE webhook_source_key END,
                updated_at = NOW()
          WHERE tenant_id = ${tenantId}

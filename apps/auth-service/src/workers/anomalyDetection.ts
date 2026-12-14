@@ -1,6 +1,7 @@
 import type postgres from 'postgres';
 import { ulid } from 'ulid';
 import { anomaliesDetectedTotal } from '../lib/metrics.js';
+import { withWorkerLock } from '../lib/worker-lock.js';
 
 type AnomalyType = 'rate_spike' | 'high_failure_rate' | 'new_principal' | 'off_hours_activity';
 type AnomalySeverity = 'low' | 'medium' | 'high';
@@ -141,32 +142,40 @@ async function detectForDeveloper(
     anomaliesDetectedTotal.inc({ type: a.type, severity: a.severity });
   }
 
-  // Clear existing unacknowledged anomalies for this developer
-  await sql`
-    DELETE FROM anomalies
-    WHERE developer_id = ${developerId} AND acknowledged_at IS NULL
-  `;
-
-  for (const a of anomalies) {
-    await sql`
-      INSERT INTO anomalies
-        (id, developer_id, type, severity, agent_id, principal_id, description, metadata)
-      VALUES
-        (${a.id}, ${a.developer_id}, ${a.type}, ${a.severity},
-         ${a.agent_id}, ${a.principal_id}, ${a.description}, ${JSON.stringify(a.metadata)})
+  // Clear existing open (unacknowledged AND unresolved) anomalies atomically.
+  await sql.begin(async (_tx) => {
+    const tx = _tx as unknown as import('../db/client.js').TxSql;
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`anomalies:${developerId}`}, 31))`;
+    await tx`
+      DELETE FROM anomalies
+      WHERE developer_id = ${developerId}
+        AND acknowledged_at IS NULL
+        AND resolved_at IS NULL
     `;
-  }
+
+    for (const a of anomalies) {
+      await tx`
+        INSERT INTO anomalies
+          (id, developer_id, type, severity, agent_id, principal_id, description, metadata)
+        VALUES
+          (${a.id}, ${a.developer_id}, ${a.type}, ${a.severity},
+           ${a.agent_id}, ${a.principal_id}, ${a.description}, ${tx.json(a.metadata as never)})
+      `;
+    }
+  });
 }
 
 /**
  * Run anomaly detection across all developers.
  */
 async function runDetection(sql: ReturnType<typeof postgres>): Promise<void> {
-  const developers = await sql<{ id: string }[]>`SELECT id FROM developers`;
+  await withWorkerLock('anomaly-detection', 300, async () => {
+    const developers = await sql<{ id: string }[]>`SELECT id FROM developers`;
 
-  for (const dev of developers) {
-    await detectForDeveloper(sql, dev.id);
-  }
+    for (const dev of developers) {
+      await detectForDeveloper(sql, dev.id);
+    }
+  });
 }
 
 let _intervalHandle: NodeJS.Timeout | null = null;

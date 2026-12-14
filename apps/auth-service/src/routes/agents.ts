@@ -525,54 +525,71 @@ export async function agentsRoutes(app: FastifyInstance): Promise<void> {
     // Serialize deletion with wallet authorization and preserve append-only
     // financial evidence. Agents with payment history must be suspended and
     // their grants revoked instead of being hard-deleted.
-    await sql.begin(async (_tx) => {
-      const tx = _tx as unknown as TxSql;
-      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${developerId}:${agentId}`}, 13))`;
-      // Serialize against inserts whose foreign keys reference this agent.
-      await tx`SELECT id FROM agents WHERE id = ${agentId} AND developer_id = ${developerId} FOR UPDATE`;
-      const walletHistory = await tx`
-        SELECT 1 FROM wallet_payment_reservations
-        WHERE agent_id = ${agentId} AND developer_id = ${developerId}
-        LIMIT 1
-      `;
-      if (walletHistory[0]) {
-        hasFinancialHistory = true;
-        return;
-      }
-      const credentialHistory = await tx`
-        SELECT 1 FROM verifiable_credentials vc
-        JOIN grants g ON g.id = vc.grant_id
-        WHERE g.agent_id = ${agentId} AND g.developer_id = ${developerId}
-        LIMIT 1
-      `;
-      if (credentialHistory[0]) {
-        hasCredentialHistory = true;
-        return;
-      }
-      const grantSubquery = tx`SELECT id FROM grants WHERE agent_id = ${agentId} AND developer_id = ${developerId}`;
-      if (config.agentConsentRetentionGuardEnabled) {
-        // The agent row lock also serializes foreign-key inserts of bundles
-        // and grants. Retain every bundle status and its synced audit history.
-        const consentHistory = await tx`
-          SELECT 1 FROM consent_bundles
-          WHERE developer_id = ${developerId}
-            AND (agent_id = ${agentId} OR grant_id IN (${grantSubquery}))
+    try {
+      await sql.begin(async (_tx) => {
+        const tx = _tx as unknown as TxSql;
+        await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${developerId}:${agentId}`}, 13))`;
+        // Serialize against inserts whose foreign keys reference this agent.
+        await tx`SELECT id FROM agents WHERE id = ${agentId} AND developer_id = ${developerId} FOR UPDATE`;
+        const walletHistory = await tx`
+          SELECT 1 FROM wallet_payment_reservations
+          WHERE agent_id = ${agentId} AND developer_id = ${developerId}
           LIMIT 1
         `;
-        if (consentHistory[0]) {
-          hasConsentHistory = true;
+        if (walletHistory[0]) {
+          hasFinancialHistory = true;
           return;
         }
+        const credentialHistory = await tx`
+          SELECT 1 FROM verifiable_credentials vc
+          JOIN grants g ON g.id = vc.grant_id
+          WHERE g.agent_id = ${agentId} AND g.developer_id = ${developerId}
+          LIMIT 1
+        `;
+        if (credentialHistory[0]) {
+          hasCredentialHistory = true;
+          return;
+        }
+        const grantSubquery = tx`SELECT id FROM grants WHERE agent_id = ${agentId} AND developer_id = ${developerId}`;
+        if (config.agentConsentRetentionGuardEnabled) {
+          // The agent row lock also serializes foreign-key inserts of bundles
+          // and grants. Retain every bundle status and its synced audit history.
+          const consentHistory = await tx`
+            SELECT 1 FROM consent_bundles
+            WHERE developer_id = ${developerId}
+              AND (agent_id = ${agentId} OR grant_id IN (${grantSubquery}))
+            LIMIT 1
+          `;
+          if (consentHistory[0]) {
+            hasConsentHistory = true;
+            return;
+          }
+        }
+        await tx`DELETE FROM budget_transactions WHERE grant_id IN (${grantSubquery})`;
+        await tx`DELETE FROM budget_allocations WHERE grant_id IN (${grantSubquery})`;
+        await tx`DELETE FROM refresh_tokens WHERE grant_id IN (${grantSubquery})`;
+        await tx`DELETE FROM grant_tokens WHERE grant_id IN (${grantSubquery})`;
+        await tx`DELETE FROM grants WHERE agent_id = ${agentId} AND developer_id = ${developerId}`;
+        await tx`DELETE FROM auth_requests WHERE agent_id = ${agentId} AND developer_id = ${developerId}`;
+        await tx`DELETE FROM oauth_par_requests WHERE client_id = ${agentId} AND developer_id = ${developerId}`;
+        await tx`DELETE FROM agents WHERE id = ${agentId} AND developer_id = ${developerId}`;
+      });
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23503') {
+        const pgErr = error as { table_name?: unknown; constraint_name?: unknown };
+        const isConsentBundleFk =
+          pgErr.table_name === 'consent_bundles'
+          || (typeof pgErr.constraint_name === 'string' && pgErr.constraint_name.includes('consent_bundles'));
+        if (!isConsentBundleFk || config.agentConsentRetentionGuardEnabled) {
+          return reply.status(409).send({
+            message: 'Agent is referenced by retained records and cannot be deleted; suspend or retire the agent instead',
+            code: 'AGENT_IN_USE',
+            requestId: request.id,
+          });
+        }
       }
-      await tx`DELETE FROM budget_transactions WHERE grant_id IN (${grantSubquery})`;
-      await tx`DELETE FROM budget_allocations WHERE grant_id IN (${grantSubquery})`;
-      await tx`DELETE FROM refresh_tokens WHERE grant_id IN (${grantSubquery})`;
-      await tx`DELETE FROM grant_tokens WHERE grant_id IN (${grantSubquery})`;
-      await tx`DELETE FROM grants WHERE agent_id = ${agentId} AND developer_id = ${developerId}`;
-      await tx`DELETE FROM auth_requests WHERE agent_id = ${agentId} AND developer_id = ${developerId}`;
-      await tx`DELETE FROM oauth_par_requests WHERE client_id = ${agentId} AND developer_id = ${developerId}`;
-      await tx`DELETE FROM agents WHERE id = ${agentId} AND developer_id = ${developerId}`;
-    });
+      throw error;
+    }
 
     if (hasFinancialHistory) {
       return reply.status(409).send({

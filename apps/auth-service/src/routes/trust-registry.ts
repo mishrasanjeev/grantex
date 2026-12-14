@@ -281,7 +281,8 @@ export async function trustRegistryRoutes(app: FastifyInstance): Promise<void> {
     '/v1/trust-registry/verify-dns',
     { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
     async (request, reply) => {
-      const { domain } = request.body;
+      const body = (request.body ?? {}) as Partial<{ domain: string }>;
+      const domain = typeof body.domain === 'string' ? body.domain.trim() : '';
 
       if (!domain) {
         return reply.status(400).send({
@@ -292,15 +293,24 @@ export async function trustRegistryRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const orgDID = `did:web:${domain}`;
+      const developerId = request.developer.id;
       const sql = getSql();
 
       // Check the row before resolving DNS so registrations with a one-time
-      // challenge cannot fall back to the predictable legacy proof.
+      // challenge cannot fall back to the predictable legacy proof, and another
+      // tenant cannot mutate an organization it does not own.
       const existing = await sql`
-        SELECT id, verification_token_hash
+        SELECT id, developer_id, verification_token_hash
         FROM trust_registry
         WHERE organization_did = ${orgDID}
       `;
+      if (existing[0] && existing[0]['developer_id'] && existing[0]['developer_id'] !== developerId) {
+        return reply.status(403).send({
+          message: 'Not authorized to verify this organization',
+          code: 'FORBIDDEN',
+          requestId: request.id,
+        });
+      }
       const expectedTokenHash = existing[0]
         ? (existing[0]['verification_token_hash'] as string | null)
         : null;
@@ -319,22 +329,23 @@ export async function trustRegistryRoutes(app: FastifyInstance): Promise<void> {
       const now = new Date();
 
       if (existing[0]) {
-        // Update existing record
+        // Update existing record and claim legacy unowned rows on verified proof
         await sql`
           UPDATE trust_registry
           SET verification_method = 'dns-txt',
               trust_level = 'verified',
               verified_at = ${now},
               verification_token_hash = NULL,
+              developer_id = COALESCE(developer_id, ${developerId}),
               updated_at = ${now}
           WHERE organization_did = ${orgDID}
         `;
       } else {
-        // Create new record
+        // Create new record owned by the verifying developer
         const id = `treg_${ulid()}`;
         await sql`
-          INSERT INTO trust_registry (id, organization_did, domain, verification_method, trust_level, verified_at)
-          VALUES (${id}, ${orgDID}, ${domain}, 'dns-txt', 'verified', ${now})
+          INSERT INTO trust_registry (id, organization_did, domain, developer_id, verification_method, trust_level, verified_at)
+          VALUES (${id}, ${orgDID}, ${domain}, ${developerId}, 'dns-txt', 'verified', ${now})
         `;
       }
 
@@ -396,7 +407,9 @@ export async function trustRegistryRoutes(app: FastifyInstance): Promise<void> {
         });
       }
 
-      const searchPattern = q?.trim() ? `%${q.trim()}%` : null;
+      const trimmedQuery = q?.trim() ?? '';
+      const escapedQuery = trimmedQuery.replace(/[\\%_]/g, '\\$&');
+      const searchPattern = escapedQuery ? `%${escapedQuery}%` : null;
       const verifiedFilter = verified === undefined ? null : verified;
       const badgeFilter = badge?.trim() || null;
       const categoryFilter = category?.trim() || null;
@@ -569,7 +582,7 @@ export async function trustRegistryRoutes(app: FastifyInstance): Promise<void> {
     '/v1/registry/orgs',
     { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
     async (request, reply) => {
-      const { did, name, description, website, contact, requestVerification, verificationMethod } = request.body;
+      const { did, name, description, website, contact, requestVerification, verificationMethod } = request.body ?? {};
       const developerId = request.developer.id;
 
       if (!did || !name) {

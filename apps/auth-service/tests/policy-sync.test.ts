@@ -11,6 +11,8 @@ beforeAll(async () => {
 describe('POST /v1/policies/sync', () => {
   it('uploads a policy bundle', async () => {
     seedAuth();
+    // Advisory lock
+    sqlMock.mockResolvedValueOnce([]);
     // Deactivate previous
     sqlMock.mockResolvedValueOnce([]);
     // Insert bundle
@@ -63,6 +65,7 @@ describe('POST /v1/policies/sync', () => {
 
   it('uploads cedar bundle', async () => {
     seedAuth();
+    sqlMock.mockResolvedValueOnce([]);
     sqlMock.mockResolvedValueOnce([]);
     sqlMock.mockResolvedValueOnce([]);
 

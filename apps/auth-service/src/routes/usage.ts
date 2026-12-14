@@ -23,7 +23,8 @@ export async function usageRoutes(app: FastifyInstance): Promise<void> {
   // GET /v1/usage/history — daily breakdown from PostgreSQL
   app.get<{ Querystring: { days?: string } }>('/v1/usage/history', async (request, reply) => {
     const developerId = request.developer.id;
-    const days = Math.min(parseInt(request.query.days ?? '30', 10) || 30, 90);
+    const parsedDays = parseInt(request.query.days ?? '30', 10);
+    const days = Number.isFinite(parsedDays) ? Math.min(Math.max(parsedDays, 1), 90) : 30;
 
     const sql = getSql();
     const rows = await sql`

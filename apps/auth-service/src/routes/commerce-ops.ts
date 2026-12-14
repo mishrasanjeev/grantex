@@ -718,11 +718,11 @@ export async function commerceOpsRoutes(app: FastifyInstance): Promise<void> {
              SET status = ${targetStatus},
                  provider_raw_status = ${parsed.status ?? parsed.event_type},
                  provider_metadata = COALESCE(provider_metadata, '{}'::jsonb)
-                   || ${JSON.stringify({
+                   || ${tx.json({
                      last_webhook_event_id: parsed.event_id,
                      last_webhook_event_type: parsed.event_type,
                      replayed_webhook_event_id: event.id,
-                   })}::jsonb,
+                   } as postgres.JSONValue)},
                  updated_at = NOW()
            WHERE id = ${paymentIntent.id}
              AND tenant_id = ${paymentIntent.tenant_id}
