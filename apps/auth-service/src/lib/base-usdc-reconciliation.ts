@@ -55,7 +55,7 @@ export async function reconcileBaseReservation(sql: Sql, owner: { developerId: s
       entry_type, amount, available_after, reserved_after, reservation_id, metadata)
       VALUES (${newWalletLedgerEntryId()}, ${String(row['wallet_id'])}, ${owner.developerId}, ${owner.principalId},
         ${settled ? 'settlement' : 'expiry_release'}, ${amount}, ${String(wallet[0]['available_amount'])},
-        ${String(wallet[0]['reserved_amount'])}, ${id}, ${JSON.stringify({ network: row['network'], transaction: hash, finalized: true })})`;
+        ${String(wallet[0]['reserved_amount'])}, ${id}, ${tx.json({ network: row['network'] ?? null, transaction: hash, finalized: true } as postgres.JSONValue)})`;
     result = { reservationId: id, status: outcome.status, transaction: hash };
   });
   return result;

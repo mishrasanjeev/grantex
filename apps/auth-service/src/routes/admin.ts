@@ -127,19 +127,24 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       if (!checkAdmin(request, reply)) return;
 
       const { id } = request.params;
-      const { plan } = request.body;
+      const body = (request.body ?? {}) as Partial<{ plan: string }>;
+      const plan = body.plan;
 
       if (!plan || !['free', 'pro', 'enterprise'].includes(plan)) {
         return reply.status(400).send({ message: "plan must be 'free', 'pro', or 'enterprise'", code: 'BAD_REQUEST', requestId: request.id });
       }
 
       const sql = getSql();
+      const devRows = await sql`SELECT id FROM developers WHERE id = ${id} LIMIT 1`;
+      if (!devRows[0]) {
+        return reply.status(404).send({ message: 'Developer not found', code: 'NOT_FOUND', requestId: request.id });
+      }
 
-      // Upsert subscription
+      // Upsert subscription and ensure status is active when admin sets plan
       await sql`
         INSERT INTO subscriptions (id, developer_id, plan, status, created_at, updated_at)
         VALUES (${`sub_admin_${id}`}, ${id}, ${plan}, 'active', NOW(), NOW())
-        ON CONFLICT (developer_id) DO UPDATE SET plan = ${plan}, updated_at = NOW()
+        ON CONFLICT (developer_id) DO UPDATE SET plan = ${plan}, status = 'active', updated_at = NOW()
       `;
 
       return reply.send({ developerId: id, plan });

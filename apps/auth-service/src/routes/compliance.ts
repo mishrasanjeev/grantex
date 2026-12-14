@@ -85,14 +85,27 @@ export function verifyChain(
   return { valid: true, checkedEntries: entries.length, firstBrokenAt: null, reason: null };
 }
 
+function parseOptionalIsoTimestamp(value: string | undefined, field: string): { ok: true; value: string | null } | { ok: false; message: string } {
+  if (value === undefined || value === '') return { ok: true, value: null };
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) {
+    return { ok: false, message: `${field} must be a valid ISO-8601 timestamp` };
+  }
+  return { ok: true, value };
+}
+
 export async function complianceRoutes(app: FastifyInstance): Promise<void> {
   // GET /v1/compliance/summary
   app.get('/v1/compliance/summary', async (request, reply) => {
     const sql = getSql();
     const query = request.query as Record<string, string>;
     const developerId = request.developer.id;
-    const since = query['since'] ?? null;
-    const until = query['until'] ?? null;
+    const sinceRes = parseOptionalIsoTimestamp(query['since'], 'since');
+    if (!sinceRes.ok) return reply.status(400).send({ message: sinceRes.message, code: 'BAD_REQUEST', requestId: request.id });
+    const untilRes = parseOptionalIsoTimestamp(query['until'], 'until');
+    if (!untilRes.ok) return reply.status(400).send({ message: untilRes.message, code: 'BAD_REQUEST', requestId: request.id });
+    const since = sinceRes.value;
+    const until = untilRes.value;
 
     const [agentRows, grantRows, auditRows, policyRows, subRows] = await Promise.all([
       sql`
@@ -175,8 +188,12 @@ export async function complianceRoutes(app: FastifyInstance): Promise<void> {
     const sql = getSql();
     const query = request.query as Record<string, string>;
     const developerId = request.developer.id;
-    const since = query['since'] ?? null;
-    const until = query['until'] ?? null;
+    const sinceRes = parseOptionalIsoTimestamp(query['since'], 'since');
+    if (!sinceRes.ok) return reply.status(400).send({ message: sinceRes.message, code: 'BAD_REQUEST', requestId: request.id });
+    const untilRes = parseOptionalIsoTimestamp(query['until'], 'until');
+    if (!untilRes.ok) return reply.status(400).send({ message: untilRes.message, code: 'BAD_REQUEST', requestId: request.id });
+    const since = sinceRes.value;
+    const until = untilRes.value;
     const status = query['status'] ?? null;
 
     const rows = await sql`
@@ -188,6 +205,7 @@ export async function complianceRoutes(app: FastifyInstance): Promise<void> {
         AND (${until}::timestamptz IS NULL OR issued_at <= ${until}::timestamptz)
         AND (${status}::text IS NULL OR status = ${status ?? ''})
       ORDER BY issued_at DESC
+      LIMIT 10000
     `;
 
     const grants = rows.map((r) => ({
@@ -215,8 +233,12 @@ export async function complianceRoutes(app: FastifyInstance): Promise<void> {
     const sql = getSql();
     const query = request.query as Record<string, string>;
     const developerId = request.developer.id;
-    const since = query['since'] ?? null;
-    const until = query['until'] ?? null;
+    const sinceRes = parseOptionalIsoTimestamp(query['since'], 'since');
+    if (!sinceRes.ok) return reply.status(400).send({ message: sinceRes.message, code: 'BAD_REQUEST', requestId: request.id });
+    const untilRes = parseOptionalIsoTimestamp(query['until'], 'until');
+    if (!untilRes.ok) return reply.status(400).send({ message: untilRes.message, code: 'BAD_REQUEST', requestId: request.id });
+    const since = sinceRes.value;
+    const until = untilRes.value;
     const framework: Framework = (query['framework'] as Framework | undefined) ?? 'all';
 
     const [
@@ -256,7 +278,7 @@ export async function complianceRoutes(app: FastifyInstance): Promise<void> {
       `,
       sql`SELECT COUNT(*) AS total FROM policies WHERE developer_id = ${developerId}`,
       sql`SELECT plan, status FROM subscriptions WHERE developer_id = ${developerId}`,
-      // ── Full data exports (3 queries) ──
+      // ── Bounded data exports (3 queries) ──
       sql`
         SELECT id, agent_id, principal_id, developer_id, scopes, status,
                issued_at, expires_at, revoked_at, delegation_depth
@@ -265,6 +287,7 @@ export async function complianceRoutes(app: FastifyInstance): Promise<void> {
           AND (${since}::timestamptz IS NULL OR issued_at >= ${since}::timestamptz)
           AND (${until}::timestamptz IS NULL OR issued_at <= ${until}::timestamptz)
         ORDER BY issued_at DESC
+        LIMIT 10000
       `,
       sql`
         SELECT id, agent_id, agent_did, grant_id, principal_id, developer_id,
@@ -277,6 +300,7 @@ export async function complianceRoutes(app: FastifyInstance): Promise<void> {
         -- ordering on timestamp alone leaves same-millisecond entries in an
         -- arbitrary order and the chain fails to verify.
         ORDER BY timestamp ASC, id ASC
+        LIMIT 10000
       `,
       sql`
         SELECT id, name, effect, priority, agent_id, principal_id, scopes,
@@ -284,6 +308,7 @@ export async function complianceRoutes(app: FastifyInstance): Promise<void> {
         FROM policies
         WHERE developer_id = ${developerId}
         ORDER BY priority DESC, created_at ASC
+        LIMIT 10000
       `,
     ]);
 
@@ -371,8 +396,12 @@ export async function complianceRoutes(app: FastifyInstance): Promise<void> {
     const sql = getSql();
     const query = request.query as Record<string, string>;
     const developerId = request.developer.id;
-    const since = query['since'] ?? null;
-    const until = query['until'] ?? null;
+    const sinceRes = parseOptionalIsoTimestamp(query['since'], 'since');
+    if (!sinceRes.ok) return reply.status(400).send({ message: sinceRes.message, code: 'BAD_REQUEST', requestId: request.id });
+    const untilRes = parseOptionalIsoTimestamp(query['until'], 'until');
+    if (!untilRes.ok) return reply.status(400).send({ message: untilRes.message, code: 'BAD_REQUEST', requestId: request.id });
+    const since = sinceRes.value;
+    const until = untilRes.value;
     const agentId = query['agentId'] ?? null;
     const status = query['status'] ?? null;
 
@@ -386,6 +415,7 @@ export async function complianceRoutes(app: FastifyInstance): Promise<void> {
         AND (${agentId}::text IS NULL OR agent_id = ${agentId ?? ''})
         AND (${status}::text IS NULL OR status = ${status ?? ''})
       ORDER BY timestamp ASC, id ASC
+      LIMIT 10000
     `;
 
     const entries = rows.map(toAuditEntryResponse);

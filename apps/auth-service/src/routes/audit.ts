@@ -148,8 +148,11 @@ export async function auditRoutes(app: FastifyInstance): Promise<void> {
     const principalId = query['principalId'] ?? null;
     const action = query['action'] ?? null;
 
+    const rawLimit = Number(query['limit'] ?? 5000);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 5000) : 5000;
+
     const predicates = ['developer_id = $1'];
-    const parameters: string[] = [developerId];
+    const parameters: Array<string | number> = [developerId];
     for (const [column, value] of [
       ['agent_id', agentId],
       ['grant_id', grantId],
@@ -161,6 +164,7 @@ export async function auditRoutes(app: FastifyInstance): Promise<void> {
         predicates.push(`${column} = $${parameters.length}`);
       }
     }
+    parameters.push(limit);
 
     const rows = await sql.unsafe(`
       SELECT id, agent_id, agent_did, grant_id, principal_id, developer_id, action, metadata, hash, previous_hash, timestamp, status, purpose
@@ -170,6 +174,7 @@ export async function auditRoutes(app: FastifyInstance): Promise<void> {
       -- Ordering on timestamp alone leaves same-millisecond entries in an
       -- arbitrary order, so the hash chain fails to verify on read-back.
       ORDER BY timestamp ASC, id ASC
+      LIMIT $${parameters.length}
     `, parameters);
 
     return reply.send({ entries: rows.map(toAuditEntryResponse) });

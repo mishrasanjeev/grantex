@@ -26,6 +26,7 @@ const MOCK_POLICY = {
 describe('POST /v1/policies', () => {
   it('creates a policy and returns 201', async () => {
     seedAuth();
+    sqlMock.mockResolvedValueOnce([]);                  // advisory lock
     sqlMock.mockResolvedValueOnce([]);                  // subscription lookup → free plan
     sqlMock.mockResolvedValueOnce([{ count: '0' }]);    // policy count → 0
     sqlMock.mockResolvedValueOnce([MOCK_POLICY]);
@@ -46,6 +47,7 @@ describe('POST /v1/policies', () => {
 
   it('returns 402 when plan policy limit is reached', async () => {
     seedAuth();
+    sqlMock.mockResolvedValueOnce([]);                  // advisory lock
     sqlMock.mockResolvedValueOnce([{ plan: 'free' }]);  // subscription → free plan
     sqlMock.mockResolvedValueOnce([{ count: '50' }]);   // policy count → at limit
 

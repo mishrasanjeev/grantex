@@ -31,6 +31,7 @@
 import type postgres from 'postgres';
 import { logger, type AppLogger } from '../lib/logger.js';
 import { recheckIssuerStatus } from '../lib/registry/attestations.js';
+import { withWorkerLock } from '../lib/worker-lock.js';
 
 type Sql = ReturnType<typeof postgres>;
 
@@ -109,9 +110,11 @@ export function startRegistryIssuerStatusRecheckWorker(
   timer = setInterval(() => {
     if (running) return;
     running = true;
-    void recheckIssuerStatusesOnce(sql, log).finally(() => {
-      running = false;
-    });
+    void withWorkerLock('registry-issuer-status-recheck', Math.max(30, Math.floor(intervalMs / 1000)), () =>
+      recheckIssuerStatusesOnce(sql, log))
+      .finally(() => {
+        running = false;
+      });
   }, intervalMs);
   timer.unref?.();
 }

@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { getSql } from '../db/client.js';
+import { getSql, type TxSql } from '../db/client.js';
 import { newPolicyId } from '../lib/ids.js';
 import { PLAN_LIMITS, resolveEffectivePlan } from '../lib/plans.js';
 
@@ -53,7 +53,7 @@ export async function policiesRoutes(app: FastifyInstance): Promise<void> {
       scopes,
       timeOfDayStart,
       timeOfDayEnd,
-    } = request.body;
+    } = (request.body ?? {}) as Partial<PolicyBody>;
 
     if (!name || !effect || !['allow', 'deny'].includes(effect)) {
       return reply.status(400).send({
@@ -63,43 +63,63 @@ export async function policiesRoutes(app: FastifyInstance): Promise<void> {
       });
     }
 
+    if ((timeOfDayStart && !timeOfDayEnd) || (!timeOfDayStart && timeOfDayEnd)) {
+      return reply.status(400).send({
+        message: 'timeOfDayStart and timeOfDayEnd must both be specified together',
+        code: 'BAD_REQUEST',
+        requestId: request.id,
+      });
+    }
+
     const sql = getSql();
     const developerId = request.developer.id;
+    const id = newPolicyId();
+    let limitExceeded: { plan: string; limit: number } | undefined;
+    let createdRow: Record<string, unknown> | undefined;
 
-    // Enforce plan policy limit
-    const subRows = await sql<{ plan: string; status?: string }[]>`
-      SELECT plan, status FROM subscriptions WHERE developer_id = ${developerId}
-    `;
-    const currentPlan = resolveEffectivePlan(subRows[0]);
-    const policyLimit = PLAN_LIMITS[currentPlan].policies;
+    // Serialize count-and-insert per developer so concurrent requests cannot exceed plan limits.
+    await sql.begin(async (_tx) => {
+      const tx = _tx as unknown as TxSql;
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${developerId}, 15))`;
 
-    const countRows = await sql<{ count: string }[]>`
-      SELECT COUNT(*) AS count FROM policies WHERE developer_id = ${developerId}
-    `;
-    const policyCount = parseInt(countRows[0]?.count ?? '0', 10);
+      const subRows = await tx<{ plan: string; status?: string }[]>`
+        SELECT plan, status FROM subscriptions WHERE developer_id = ${developerId}
+      `;
+      const currentPlan = resolveEffectivePlan(subRows[0]);
+      const policyLimit = PLAN_LIMITS[currentPlan].policies;
 
-    if (policyCount >= policyLimit) {
+      const countRows = await tx<{ count: string }[]>`
+        SELECT COUNT(*) AS count FROM policies WHERE developer_id = ${developerId}
+      `;
+      const policyCount = parseInt(countRows[0]?.count ?? '0', 10);
+
+      if (policyCount >= policyLimit) {
+        limitExceeded = { plan: currentPlan, limit: policyLimit };
+        return;
+      }
+
+      const rows = await tx`
+        INSERT INTO policies
+          (id, developer_id, name, effect, priority, agent_id, principal_id,
+           scopes, time_of_day_start, time_of_day_end)
+        VALUES
+          (${id}, ${developerId}, ${name}, ${effect}, ${priority},
+           ${agentId ?? null}, ${principalId ?? null}, ${scopes ?? null},
+           ${timeOfDayStart ?? null}, ${timeOfDayEnd ?? null})
+        RETURNING *
+      `;
+      createdRow = rows[0] as Record<string, unknown> | undefined;
+    });
+
+    if (limitExceeded) {
       return reply.status(402).send({
-        message: `Plan limit reached: ${currentPlan} plan allows ${policyLimit} policies. Upgrade at /v1/billing/checkout`,
+        message: `Plan limit reached: ${limitExceeded.plan} plan allows ${limitExceeded.limit} policies. Upgrade at /v1/billing/checkout`,
         code: 'PLAN_LIMIT_EXCEEDED',
         requestId: request.id,
       });
     }
 
-    const id = newPolicyId();
-
-    const rows = await sql`
-      INSERT INTO policies
-        (id, developer_id, name, effect, priority, agent_id, principal_id,
-         scopes, time_of_day_start, time_of_day_end)
-      VALUES
-        (${id}, ${developerId}, ${name}, ${effect}, ${priority},
-         ${agentId ?? null}, ${principalId ?? null}, ${scopes ?? null},
-         ${timeOfDayStart ?? null}, ${timeOfDayEnd ?? null})
-      RETURNING *
-    `;
-
-    return reply.status(201).send(toResponse(rows[0] as Record<string, unknown>));
+    return reply.status(201).send(toResponse(createdRow!));
   });
 
   // GET /v1/policies — list policies
@@ -147,7 +167,7 @@ export async function policiesRoutes(app: FastifyInstance): Promise<void> {
         scopes,
         timeOfDayStart,
         timeOfDayEnd,
-      } = request.body;
+      } = (request.body ?? {}) as UpdatePolicyBody;
 
       if (effect !== undefined && !['allow', 'deny'].includes(effect)) {
         return reply.status(400).send({

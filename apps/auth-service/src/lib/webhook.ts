@@ -1,6 +1,26 @@
 import { createHmac } from 'node:crypto';
 import { ulid } from 'ulid';
 import { getSql } from '../db/client.js';
+import { config } from '../config.js';
+import { encryptWithContext, decryptWithContext } from './vault-crypto.js';
+
+function webhookSecretContext(developerId: string, webhookId: string): string {
+  return `webhook:${developerId}:${webhookId}`;
+}
+
+/** Encrypt a webhook signing secret at rest when VAULT_ENCRYPTION_KEY is configured. */
+export function encryptWebhookSecret(developerId: string, webhookId: string, secret: string): string {
+  if (!config.vaultEncryptionKey) return secret;
+  return encryptWithContext(secret, webhookSecretContext(developerId, webhookId));
+}
+
+/** Dual-read webhook secret: decrypt ctx1: ciphertexts, pass through legacy plaintext rows. */
+export function decryptWebhookSecret(developerId: string, webhookId: string, storedSecret: string): string {
+  if (storedSecret.startsWith('ctx1:')) {
+    return decryptWithContext(storedSecret, webhookSecretContext(developerId, webhookId));
+  }
+  return storedSecret;
+}
 
 /**
  * Legacy signature: HMAC over the payload alone.
@@ -51,7 +71,8 @@ export async function enqueueWebhookDeliveries(
   const payloadStr = JSON.stringify(event);
 
   for (const row of rows) {
-    const sig = signWebhookPayload(row.secret, payloadStr);
+    const rawSecret = decryptWebhookSecret(developerId, row.id, row.secret);
+    const sig = signWebhookPayload(rawSecret, payloadStr);
     const deliveryId = `whd_${ulid()}`;
 
     await sql`

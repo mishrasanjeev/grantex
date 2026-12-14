@@ -1,8 +1,12 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { getSql, type TxSql } from '../db/client.js';
 import { sendEmail, verificationEmailHtml } from '../lib/email.js';
 import { config } from '../config.js';
+
+function hashVerificationToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
 
 export async function verifyEmailRoutes(app: FastifyInstance): Promise<void> {
   // POST /v1/signup/verify — send verification email
@@ -28,13 +32,14 @@ export async function verifyEmailRoutes(app: FastifyInstance): Promise<void> {
 
     const sql = getSql();
     const token = randomUUID();
+    const tokenHash = hashVerificationToken(token);
     const expiresAt = new Date(Date.now() + 24 * 3600 * 1000); // 24 hours
 
     const id = `emv_${randomUUID().replace(/-/g, '').slice(0, 20)}`;
 
     await sql`
       INSERT INTO email_verifications (id, developer_id, token, email, expires_at)
-      VALUES (${id}, ${developerId}, ${token}, ${email}, ${expiresAt})
+      VALUES (${id}, ${developerId}, ${tokenHash}, ${email}, ${expiresAt})
     `;
 
     // Send email (best-effort)
@@ -59,12 +64,14 @@ export async function verifyEmailRoutes(app: FastifyInstance): Promise<void> {
     config: { skipAuth: true },
   }, async (request, reply) => {
     const { token } = request.params;
+    const tokenHash = hashVerificationToken(token);
     const sql = getSql();
 
     const rows = await sql`
       SELECT id, developer_id, email, expires_at, verified_at
       FROM email_verifications
-      WHERE token = ${token}
+      WHERE token = ${tokenHash} OR token = ${token}
+      LIMIT 1
     `;
 
     const row = rows[0];

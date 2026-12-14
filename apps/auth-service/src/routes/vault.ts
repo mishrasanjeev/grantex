@@ -1,12 +1,24 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import type postgres from 'postgres';
 import { getSql } from '../db/client.js';
 import { newVaultCredentialId, newVaultCredentialReferenceId } from '../lib/ids.js';
 import { getRedis } from '../redis/client.js';
-import { encrypt, decrypt } from '../lib/vault-crypto.js';
+import { encryptWithContext, decryptWithContext, decrypt } from '../lib/vault-crypto.js';
 import { checkActiveGrantToken } from '../lib/active-grant-token.js';
 import { config } from '../config.js';
 import { DpopError, verifyDpopProof } from '../lib/dpop.js';
 import { emitEvent } from '../lib/events.js';
+
+function vaultSecretContext(developerId: string, principalId: string, service: string, field: 'access' | 'refresh'): string {
+  return `vault:${developerId}:${principalId}:${service}:${field}`;
+}
+
+function decryptVaultSecret(ciphertext: string, context: string): string {
+  if (ciphertext.startsWith('ctx1:')) {
+    return decryptWithContext(ciphertext, context);
+  }
+  return decrypt(ciphertext);
+}
 
 interface StoreCredentialBody {
   principalId: string;
@@ -66,7 +78,7 @@ function canExchangeCredential(scopes: string[], service: string): boolean {
 export async function vaultRoutes(app: FastifyInstance): Promise<void> {
   // POST /v1/vault/credentials — store encrypted credential
   app.post<{ Body: StoreCredentialBody }>('/v1/vault/credentials', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
-    const { principalId, service, credentialType, accessToken, refreshToken, tokenExpiresAt, metadata } = request.body;
+    const { principalId, service, credentialType, accessToken, refreshToken, tokenExpiresAt, metadata } = (request.body ?? {}) as Partial<StoreCredentialBody>;
 
     if (!principalId || !service || !accessToken) {
       return reply.status(400).send({
@@ -87,22 +99,24 @@ export async function vaultRoutes(app: FastifyInstance): Promise<void> {
     const developerId = request.developer.id;
     const id = newVaultCredentialId();
 
-    const encryptedAccess = encrypt(accessToken);
-    const encryptedRefresh = refreshToken ? encrypt(refreshToken) : null;
+    const encryptedAccess = encryptWithContext(accessToken, vaultSecretContext(developerId, principalId, service, 'access'));
+    const encryptedRefresh = refreshToken
+      ? encryptWithContext(refreshToken, vaultSecretContext(developerId, principalId, service, 'refresh'))
+      : null;
 
     const rows = await sql`
       INSERT INTO vault_credentials (id, developer_id, principal_id, service, credential_type, access_token, refresh_token, token_expires_at, metadata)
       VALUES (
         ${id}, ${developerId}, ${principalId}, ${service},
         ${credentialType ?? 'oauth2'}, ${encryptedAccess}, ${encryptedRefresh},
-        ${tokenExpiresAt ?? null}, ${JSON.stringify(metadata ?? {})}
+        ${tokenExpiresAt ?? null}, ${sql.json((metadata ?? {}) as postgres.JSONValue)}
       )
       ON CONFLICT (developer_id, principal_id, service) DO UPDATE SET
         access_token = ${encryptedAccess},
         refresh_token = ${encryptedRefresh},
         credential_type = ${credentialType ?? 'oauth2'},
         token_expires_at = ${tokenExpiresAt ?? null},
-        metadata = ${JSON.stringify(metadata ?? {})},
+        metadata = ${sql.json((metadata ?? {}) as postgres.JSONValue)},
         updated_at = NOW()
       RETURNING id, principal_id, service, credential_type, created_at
     `;
@@ -132,6 +146,8 @@ export async function vaultRoutes(app: FastifyInstance): Promise<void> {
 
     const principalId = query['principalId'] ?? null;
     const service = query['service'] ?? null;
+    const rawLimit = Number(query['limit'] ?? 500);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 1000) : 500;
 
     const rows = await sql`
       SELECT id, principal_id, service, credential_type, token_expires_at, metadata, created_at, updated_at
@@ -140,6 +156,7 @@ export async function vaultRoutes(app: FastifyInstance): Promise<void> {
         AND (${principalId}::text IS NULL OR principal_id = ${principalId ?? ''})
         AND (${service}::text IS NULL OR service = ${service ?? ''})
       ORDER BY created_at DESC
+      LIMIT ${limit}
     `;
 
     return reply.send({ credentials: rows.map(toCredentialResponse) });
@@ -244,7 +261,8 @@ export async function vaultRoutes(app: FastifyInstance): Promise<void> {
         }
       }
 
-      const { service } = request.body;
+      const exchangeBody = (request.body ?? {}) as Partial<ExchangeCredentialBody>;
+      const service = typeof exchangeBody.service === 'string' ? exchangeBody.service : '';
       if (!service) {
         return reply.status(400).send({
           message: 'service is required',
@@ -266,7 +284,7 @@ export async function vaultRoutes(app: FastifyInstance): Promise<void> {
           requestId: request.id,
         });
       }
-      const delivery = request.body.delivery ?? 'token';
+      const delivery = exchangeBody.delivery ?? 'token';
       if (delivery !== 'token' && delivery !== 'reference') {
         return reply.status(400).send({
           message: 'delivery must be "token" or "reference"',
@@ -337,7 +355,10 @@ export async function vaultRoutes(app: FastifyInstance): Promise<void> {
         });
       }
 
-      const accessToken = decrypt(cred['access_token'] as string);
+      const accessToken = decryptVaultSecret(
+        cred['access_token'] as string,
+        vaultSecretContext(claims.dev, claims.sub, service, 'access'),
+      );
 
       emitEvent(claims.dev, 'vault.credential.exchanged', {
         credentialId: cred['id'],
@@ -429,7 +450,10 @@ export async function vaultRoutes(app: FastifyInstance): Promise<void> {
         });
       }
 
-      const accessToken = decrypt(ref['access_token'] as string);
+      const accessToken = decryptVaultSecret(
+        ref['access_token'] as string,
+        vaultSecretContext(developerId, ref['principal_id'] as string, ref['service'] as string, 'access'),
+      );
       await sql`
         UPDATE vault_credential_references
         SET resolved_count = resolved_count + 1, last_resolved_at = NOW()

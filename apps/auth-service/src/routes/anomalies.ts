@@ -1,9 +1,36 @@
 import type { FastifyInstance } from 'fastify';
+import type postgres from 'postgres';
 import { getSql } from '../db/client.js';
 import { newAnomalyId, newAnomalyRuleId, newAnomalyChannelId, newIrregularityPolicyChangeId } from '../lib/ids.js';
 import { emitEvent } from '../lib/events.js';
 import { revokeAgentGrantsCascade } from '../lib/revoke.js';
 import { config } from '../config.js';
+import { validateOutboundUrl } from '../lib/url-security.js';
+
+const SENSITIVE_CHANNEL_KEYS = new Set([
+  'webhookurl',
+  'url',
+  'secret',
+  'token',
+  'apikey',
+  'password',
+  'signingsecret',
+  'authorization',
+  'headers',
+]);
+
+function redactChannelConfig(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (SENSITIVE_CHANNEL_KEYS.has(key.toLowerCase()) && value !== null && value !== undefined && value !== '') {
+      out[key] = '[REDACTED]';
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
 
 type AnomalyType = 'rate_spike' | 'high_failure_rate' | 'new_principal' | 'off_hours_activity';
 type AnomalySeverity = 'low' | 'medium' | 'high' | 'critical';
@@ -267,10 +294,12 @@ export async function anomaliesRoutes(app: FastifyInstance): Promise<void> {
       });
     }
 
-    // Clear existing unacknowledged anomalies for this developer
+    // Clear existing unacknowledged, unresolved anomalies for this developer
     await sql`
       DELETE FROM anomalies
-      WHERE developer_id = ${developerId} AND acknowledged_at IS NULL
+      WHERE developer_id = ${developerId}
+        AND acknowledged_at IS NULL
+        AND resolved_at IS NULL
     `;
 
     // Persist new anomalies (one INSERT per anomaly for simplicity)
@@ -280,7 +309,7 @@ export async function anomaliesRoutes(app: FastifyInstance): Promise<void> {
           (id, developer_id, type, severity, agent_id, principal_id, description, metadata)
         VALUES
           (${a.id}, ${a.developer_id}, ${a.type}, ${a.severity},
-           ${a.agent_id}, ${a.principal_id}, ${a.description}, ${JSON.stringify(a.metadata)})
+           ${a.agent_id}, ${a.principal_id}, ${a.description}, ${sql.json(a.metadata as postgres.JSONValue)})
       `;
       if (config.irregularityResponsePolicyEnabled) {
         await emitEvent(developerId, 'anomaly.detected', {
@@ -356,6 +385,8 @@ export async function anomaliesRoutes(app: FastifyInstance): Promise<void> {
     const query = request.query as Record<string, string>;
     const developerId = request.developer.id;
     const unacknowledgedOnly = query['unacknowledged'] === 'true';
+    const rawLimit = Number(query['limit'] ?? 500);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 1000) : 500;
 
     const rows = await sql.unsafe(`
       SELECT id, type, severity, agent_id, principal_id, description, metadata,
@@ -363,7 +394,8 @@ export async function anomaliesRoutes(app: FastifyInstance): Promise<void> {
       FROM anomalies
       WHERE developer_id = $1${unacknowledgedOnly ? ' AND acknowledged_at IS NULL' : ''}
       ORDER BY detected_at DESC
-    `, [developerId]);
+      LIMIT $2
+    `, [developerId, limit]);
 
     const anomalies = (rows as Array<Record<string, unknown>>).map(toResponse);
     return reply.send({ anomalies, total: anomalies.length });
@@ -508,6 +540,7 @@ export async function anomaliesRoutes(app: FastifyInstance): Promise<void> {
       const rows = await sql`
         UPDATE anomalies
         SET status = 'resolved',
+            acknowledged_at = COALESCE(acknowledged_at, NOW()),
             resolved_at = NOW(),
             resolution_note = COALESCE(${note}, resolution_note)
         WHERE id = ${alertId}
@@ -623,7 +656,7 @@ export async function anomaliesRoutes(app: FastifyInstance): Promise<void> {
     await sql`
       INSERT INTO anomaly_rules (id, developer_id, rule_id, name, description, condition, severity, alert_channels)
       VALUES (${id}, ${developerId}, ${ruleId}, ${name}, ${description},
-              ${JSON.stringify(condition)}, ${severity}, ${alertChannels})
+              ${sql.json(condition as postgres.JSONValue)}, ${severity}, ${alertChannels})
     `;
 
     return reply.status(201).send({
@@ -755,7 +788,7 @@ export async function anomaliesRoutes(app: FastifyInstance): Promise<void> {
 
     const type = body['type'] as string | undefined;
     const name = body['name'] as string | undefined;
-    const config = body['config'] as Record<string, unknown> | undefined;
+    const channelConfig = body['config'] as Record<string, unknown> | undefined;
     const severities = (body['severities'] as string[] | undefined) ?? ['critical', 'high'];
 
     if (!type || !VALID_CHANNEL_TYPES.includes(type)) {
@@ -774,7 +807,7 @@ export async function anomaliesRoutes(app: FastifyInstance): Promise<void> {
       });
     }
 
-    if (!config || typeof config !== 'object') {
+    if (!channelConfig || typeof channelConfig !== 'object' || Array.isArray(channelConfig)) {
       return reply.status(400).send({
         message: 'config is required and must be an object',
         code: 'BAD_REQUEST',
@@ -782,18 +815,44 @@ export async function anomaliesRoutes(app: FastifyInstance): Promise<void> {
       });
     }
 
+    for (const urlField of ['webhookUrl', 'url'] as const) {
+      const candidate = channelConfig[urlField];
+      if (candidate !== undefined) {
+        if (typeof candidate !== 'string' || candidate.length === 0) {
+          return reply.status(400).send({
+            message: `Invalid channel ${urlField}`,
+            code: 'BAD_REQUEST',
+            requestId: request.id,
+          });
+        }
+        try {
+          validateOutboundUrl(candidate, {
+            allowedProtocols: ['https:', 'http:'],
+            allowInsecureHttp: config.allowInsecureWebhookUrls,
+            allowPrivateHosts: config.allowPrivateWebhookHosts,
+          });
+        } catch (err) {
+          return reply.status(400).send({
+            message: `Invalid channel ${urlField}: ${err instanceof Error ? err.message : 'invalid URL'}`,
+            code: 'BAD_REQUEST',
+            requestId: request.id,
+          });
+        }
+      }
+    }
+
     const id = newAnomalyChannelId();
 
     await sql`
       INSERT INTO anomaly_channels (id, developer_id, type, name, config, severities)
-      VALUES (${id}, ${developerId}, ${type}, ${name}, ${JSON.stringify(config)}, ${severities})
+      VALUES (${id}, ${developerId}, ${type}, ${name}, ${sql.json(channelConfig as postgres.JSONValue)}, ${severities})
     `;
 
     return reply.status(201).send({
       id,
       type,
       name,
-      config,
+      config: channelConfig,
       severities,
       enabled: true,
     });
@@ -815,7 +874,7 @@ export async function anomaliesRoutes(app: FastifyInstance): Promise<void> {
       id: r['id'],
       type: r['type'],
       name: r['name'],
-      config: r['config'],
+      config: redactChannelConfig(r['config']),
       severities: r['severities'] ?? [],
       enabled: r['enabled'] ?? true,
       createdAt: r['created_at'],

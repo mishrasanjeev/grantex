@@ -6,6 +6,44 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Security & Reliability - JSONB integrity, coordinated workers, registry, DPDP, SSO, and secret storage
+- Add migration `146_jsonb_enterprise_integrity.sql` repairing legacy
+  double-encoded JSONB string payloads across 13 tables, adding partial unique
+  indexes for active policy bundles (`uq_policy_bundles_active_per_dev_format`)
+  and verified/per-tenant custom domains (`uq_custom_domains_verified_domain`,
+  `uq_custom_domains_dev_domain`), and adding a conditional unique index on
+  SCIM `external_id` per developer (`uq_scim_users_developer_external_id`).
+- Replace remaining double-encoded `${JSON.stringify(...)}::jsonb` writes with
+  canonical `sql.json(...)` across SCIM, vault, irregularities, commerce
+  tenants/policy/ops/connectors, and Base USDC reconciliation.
+- Coordinate all five previously uncoordinated background workers
+  (`anomalyDetection`, `usageRollup`, `eventBridgeReceiptPrune`,
+  `registryIssuerStatusRecheck`, `commercePaymentReconciliation`) via
+  transactional PostgreSQL advisory locks (`lib/worker-lock.ts`), preserve
+  resolved irregularity alerts (`AND resolved_at IS NULL` +
+  `acknowledged_at = COALESCE(acknowledged_at, NOW())`), and prevent billing
+  counter regressions in `usageRollup` via `GREATEST(...)`.
+- Enforce Token Status List revocation finality in `writeIssuerStatus` and
+  `recheckIssuerStatus`, re-verify accredited issuer status and signing key
+  state inside the ingestion/refresh transaction (`lib/registry/attestations.ts`),
+  and paginate `cascadeBoundGrants` past 500 bound grants
+  (`lib/registry/status-reconciliation.ts`).
+- Enforce DPDP Rules 2025 r.7(2)(b) checks whenever `status === 'reported'` or
+  `boardDetailedReportSentAt` is set (`routes/dpdp-breaches.ts`), check for new
+  unredacted grievances/exports on re-erasure and redact `resolution`
+  (`routes/dpdp.ts`).
+- Enforce tenant ownership on `POST /v1/trust-registry/verify-dns`, persist
+  `developer_id` on verified entries, escape `ILIKE` wildcards, return
+  `409 AGENT_IN_USE` on FK violations during `DELETE /v1/agents/:id`, add
+  `validateOutboundUrl` SSRF checks and secret redaction to irregularity
+  notification channels, encrypt webhook secrets and vault credentials with
+  context-bound AAD (dual-reading legacy values), hash verification email
+  tokens with SHA-256 (dual-reading legacy tokens), validate OIDC
+  `discovery.issuer === issuerUrl` with cooldown-guarded JWKS refresh on
+  unknown `kid`, omit `ldapUrl` from public `GET /sso/login`, and bound
+  unbounded listing queries and null request bodies across audit, compliance,
+  usage, policies, policy sync, vault, SCIM, and admin endpoints.
+
 ### Security - OACP mandates, ACP allowances, arbiter isolation, UCP suspension, and prepaid wallets
 - Add migration `145_oacp_mandate_arbiter_integrity.sql` switching
   `commerce_arbiter_decisions` primary key to `(tenant_id, decision_id)`,

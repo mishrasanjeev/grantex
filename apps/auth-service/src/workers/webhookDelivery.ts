@@ -2,10 +2,12 @@ import type postgres from 'postgres';
 import { webhookDeliveriesTotal } from '../lib/metrics.js';
 import { config } from '../config.js';
 import { safeFetch } from '../lib/url-security.js';
-import { signTimestampedWebhookPayload } from '../lib/webhook.js';
+import { decryptWebhookSecret, signTimestampedWebhookPayload } from '../lib/webhook.js';
 
 interface PendingDelivery {
   id: string;
+  webhook_id?: string;
+  developer_id?: string;
   url: string;
   payload: string;
   signature: string;
@@ -47,7 +49,8 @@ async function processDeliveries(sql: ReturnType<typeof postgres>): Promise<void
     FROM due
     LEFT JOIN webhooks ON webhooks.id = due.webhook_id
     WHERE delivery.id = due.id
-    RETURNING delivery.id, delivery.url, delivery.payload, delivery.signature,
+    RETURNING delivery.id, delivery.webhook_id, delivery.developer_id,
+              delivery.url, delivery.payload, delivery.signature,
               webhooks.secret, delivery.attempts, delivery.max_attempts
   `;
 
@@ -77,8 +80,13 @@ async function processDelivery(
     // Inside the try so a failure here is recorded against this delivery rather
     // than rejecting out of the batch and stalling every other row in it.
     const timestamp = Math.floor(Date.now() / 1000).toString();
-    const timestampedSignature = row.secret
-      ? signTimestampedWebhookPayload(row.secret, timestamp, row.payload)
+    const rawSecret = row.secret
+      ? (row.developer_id && row.webhook_id
+          ? decryptWebhookSecret(row.developer_id, row.webhook_id, row.secret)
+          : row.secret)
+      : null;
+    const timestampedSignature = rawSecret
+      ? signTimestampedWebhookPayload(rawSecret, timestamp, row.payload)
       : null;
 
     const res = await safeFetch(row.url, {

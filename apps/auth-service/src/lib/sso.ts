@@ -159,6 +159,11 @@ export async function discoverOidcProvider(issuerUrl: string): Promise<OidcDisco
   }
 
   const doc = (await res.json()) as OidcDiscoveryDocument;
+  // OIDC Discovery 1.0 §4.3: the returned issuer value MUST match the Issuer URL.
+  const normalizeIssuer = (v: string) => v.trim().replace(/\/+$/, '');
+  if (typeof doc.issuer !== 'string' || normalizeIssuer(doc.issuer) !== normalizeIssuer(issuerUrl)) {
+    throw new Error(`OIDC discovery issuer mismatch for ${issuerUrl}`);
+  }
   discoveryCache.set(issuerUrl, { doc, fetchedAt: Date.now() });
   return doc;
 }
@@ -172,6 +177,7 @@ export function clearDiscoveryCache(): void {
 
 const jwksCache = new Map<string, { keySet: jose.JSONWebKeySet; fetchedAt: number }>();
 const JWKS_TTL_MS = 3600_000;
+const JWKS_REFRESH_COOLDOWN_MS = 30_000;
 
 /**
  * Signature algorithms accepted on an IdP ID token. Every asymmetric family an
@@ -185,10 +191,26 @@ const ID_TOKEN_ALGORITHMS = [
   'EdDSA',
 ];
 
+async function fetchJwks(jwksUri: string): Promise<{ keySet: jose.JSONWebKeySet; fetchedAt: number }> {
+  const res = await safeFetch(jwksUri, {}, {
+    allowedProtocols: ['https:', 'http:'],
+    allowInsecureHttp: config.allowInsecureSsoUrls,
+    allowPrivateHosts: config.allowPrivateSsoHosts,
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch JWKS from ${jwksUri}: ${res.status}`);
+  }
+  const keySet = (await res.json()) as jose.JSONWebKeySet;
+  const entry = { keySet, fetchedAt: Date.now() };
+  jwksCache.set(jwksUri, entry);
+  return entry;
+}
+
 /**
  * Verify an OIDC ID token's signature using the IdP's JWKS, and return the
  * payload claims. Rejects if the token is expired, malformed, or the
- * signature doesn't match.
+ * signature doesn't match. On key rotation (`JWKSNoMatchingKey`), refreshes
+ * the cached JWKS once if the cache entry is older than the cooldown window.
  */
 export async function verifyIdToken(
   idToken: string,
@@ -198,37 +220,40 @@ export async function verifyIdToken(
   const discovery = await discoverOidcProvider(issuerUrl);
   const jwksUri = discovery.jwks_uri;
 
-  // Fetch or use cached JWKS
   let jwks = jwksCache.get(jwksUri);
-  if (!jwks || Date.now() - jwks.fetchedAt > JWKS_TTL_MS) {
-    const res = await safeFetch(jwksUri, {}, {
-      allowedProtocols: ['https:', 'http:'],
-      allowInsecureHttp: config.allowInsecureSsoUrls,
-      allowPrivateHosts: config.allowPrivateSsoHosts,
-    });
-    if (!res.ok) {
-      throw new Error(`Failed to fetch JWKS from ${jwksUri}: ${res.status}`);
-    }
-    const keySet = (await res.json()) as jose.JSONWebKeySet;
-    jwks = { keySet, fetchedAt: Date.now() };
-    jwksCache.set(jwksUri, jwks);
+  const usedCache = Boolean(jwks && Date.now() - jwks.fetchedAt <= JWKS_TTL_MS);
+  if (!usedCache) {
+    jwks = await fetchJwks(jwksUri);
   }
 
-  const JWKS = jose.createLocalJWKSet(jwks.keySet);
+  const verifyWith = async (keySet: jose.JSONWebKeySet): Promise<IdTokenClaims> => {
+    const JWKS = jose.createLocalJWKSet(keySet);
+    const { payload } = await jose.jwtVerify(idToken, JWKS, {
+      issuer: discovery.issuer,
+      audience: clientId,
+      // Restrict to asymmetric signatures. Without an allowlist the accepted
+      // algorithm is whatever the token header asks for, which is the input an
+      // algorithm-confusion attack controls. jose will not hand an RSA public key
+      // to HMAC today, so this is defence in depth rather than a live hole — but
+      // it makes the guarantee explicit and matches the RS256 pin the SDK's
+      // verifyGrantToken already applies.
+      algorithms: ID_TOKEN_ALGORITHMS,
+    });
+    return payload as unknown as IdTokenClaims;
+  };
 
-  const { payload } = await jose.jwtVerify(idToken, JWKS, {
-    issuer: discovery.issuer,
-    audience: clientId,
-    // Restrict to asymmetric signatures. Without an allowlist the accepted
-    // algorithm is whatever the token header asks for, which is the input an
-    // algorithm-confusion attack controls. jose will not hand an RSA public key
-    // to HMAC today, so this is defence in depth rather than a live hole — but
-    // it makes the guarantee explicit and matches the RS256 pin the SDK's
-    // verifyGrantToken already applies.
-    algorithms: ID_TOKEN_ALGORITHMS,
-  });
-
-  return payload as unknown as IdTokenClaims;
+  try {
+    return await verifyWith(jwks!.keySet);
+  } catch (err) {
+    const code = typeof err === 'object' && err !== null && 'code' in err ? String(err.code) : '';
+    const canRefresh = usedCache
+      && jwks !== undefined
+      && Date.now() - jwks.fetchedAt >= JWKS_REFRESH_COOLDOWN_MS
+      && (code === 'ERR_JWKS_NO_MATCHING_KEY' || code === 'ERR_JWS_SIGNATURE_VERIFICATION_FAILED');
+    if (!canRefresh) throw err;
+    const refreshed = await fetchJwks(jwksUri);
+    return await verifyWith(refreshed.keySet);
+  }
 }
 
 /** Clear JWKS cache (useful in tests). */

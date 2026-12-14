@@ -453,36 +453,43 @@ async function cascadeBoundGrants(sql: Sql, scope: DecisionScope & { issuerEntit
   const counts = { revoked: 0, suspended: 0, resumed: 0 };
 
   for (const action of ['revoke', 'suspend'] as const) {
-    const rows = await q<{ grant_id: string; developer_id: string }[]>`
-      SELECT b.grant_id, b.developer_id
-      FROM registry_acceptance_entries e
-      JOIN grant_passport_bindings b
-        ON b.acceptance_list_uri = ${prefix} || e.list_id AND b.acceptance_list_idx = e.idx
-      JOIN grants g ON g.id = b.grant_id AND g.developer_id = b.developer_id
-      WHERE e.status = ${action === 'revoke' ? 1 : 2}
-        AND g.status = ANY(${action === 'revoke' ? ['active', 'suspended'] : ['active']})
-        AND g.expires_at > ${now}
-        AND (${issuer}::text IS NULL OR b.issuer_entity_id = ${issuer})
-      ORDER BY b.grant_id
-      LIMIT ${DECISION_BATCH}`;
-    for (const [developerId, rootGrantIds] of byDeveloper(rows)) {
-      const outcome = await cascadeGrantAction(sql, {
-        developerId,
-        rootGrantIds,
-        action,
-        cause: 'registry',
-        reason: action === 'revoke'
-          ? 'the registry no longer accepts the bound Agent Passport'
-          : 'the registry has suspended its acceptance of the bound Agent Passport',
-      });
-      const n = outcome.affected.length;
-      if (action === 'revoke') counts.revoked += n;
-      else counts.suspended += n;
-      registryCascadeGrantsTotal.inc({ action: action === 'revoke' ? 'revoked' : 'suspended' }, n);
-      if (n > 0) {
-        log.warn({ worker: 'registry-status-reconciliation', developerId, action, grants: n },
-          'bound grants follow the registry\'s acceptance of their passport');
+    let afterGrantId = '';
+    for (;;) {
+      const rows = await q<{ grant_id: string; developer_id: string }[]>`
+        SELECT b.grant_id, b.developer_id
+        FROM registry_acceptance_entries e
+        JOIN grant_passport_bindings b
+          ON b.acceptance_list_uri = ${prefix} || e.list_id AND b.acceptance_list_idx = e.idx
+        JOIN grants g ON g.id = b.grant_id AND g.developer_id = b.developer_id
+        WHERE e.status = ${action === 'revoke' ? 1 : 2}
+          AND g.status = ANY(${action === 'revoke' ? ['active', 'suspended'] : ['active']})
+          AND g.expires_at > ${now}
+          AND (${issuer}::text IS NULL OR b.issuer_entity_id = ${issuer})
+          AND b.grant_id > ${afterGrantId}
+        ORDER BY b.grant_id
+        LIMIT ${DECISION_BATCH}`;
+      if (rows.length === 0) break;
+      for (const [developerId, rootGrantIds] of byDeveloper(rows)) {
+        const outcome = await cascadeGrantAction(sql, {
+          developerId,
+          rootGrantIds,
+          action,
+          cause: 'registry',
+          reason: action === 'revoke'
+            ? 'the registry no longer accepts the bound Agent Passport'
+            : 'the registry has suspended its acceptance of the bound Agent Passport',
+        });
+        const n = outcome.affected.length;
+        if (action === 'revoke') counts.revoked += n;
+        else counts.suspended += n;
+        registryCascadeGrantsTotal.inc({ action: action === 'revoke' ? 'revoked' : 'suspended' }, n);
+        if (n > 0) {
+          log.warn({ worker: 'registry-status-reconciliation', developerId, action, grants: n },
+            'bound grants follow the registry\'s acceptance of their passport');
+        }
       }
+      if (rows.length < DECISION_BATCH) break;
+      afterGrantId = rows[rows.length - 1]!.grant_id;
     }
   }
 

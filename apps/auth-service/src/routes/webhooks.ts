@@ -6,6 +6,7 @@ import { PLAN_LIMITS, resolveEffectivePlan } from '../lib/plans.js';
 import { config } from '../config.js';
 import { validateOutboundUrl } from '../lib/url-security.js';
 import { EVENT_TYPES } from '../lib/events.js';
+import { encryptWebhookSecret } from '../lib/webhook.js';
 
 // Derived from what the platform actually publishes, so a developer can
 // subscribe to every event that can be delivered — and cannot subscribe to one
@@ -68,6 +69,7 @@ export async function webhooksRoutes(app: FastifyInstance): Promise<void> {
 
     const id = newWebhookId();
     const secret = randomBytes(24).toString('hex');
+    const storedSecret = encryptWebhookSecret(developerId, id, secret);
     let limitExceeded: { plan: string; limit: number } | undefined;
 
     // Serialize the count-and-insert sequence per developer. Without a lock,
@@ -94,7 +96,7 @@ export async function webhooksRoutes(app: FastifyInstance): Promise<void> {
 
       await tx`
         INSERT INTO webhooks (id, developer_id, url, events, secret)
-        VALUES (${id}, ${developerId}, ${url}, ${events}, ${secret})
+        VALUES (${id}, ${developerId}, ${url}, ${events}, ${storedSecret})
       `;
     });
 

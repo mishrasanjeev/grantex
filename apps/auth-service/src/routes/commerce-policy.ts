@@ -372,7 +372,7 @@ export async function commercePolicyRoutes(app: FastifyInstance): Promise<void> 
           ${tenantId},
           ${merchantId},
           ${version},
-          ${JSON.stringify(rules)}::jsonb,
+          ${tx.json(rules as unknown as postgres.JSONValue)},
           ${'draft'},
           ${actorId(request.commerceCaller)}
         )

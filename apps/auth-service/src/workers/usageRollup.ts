@@ -7,6 +7,7 @@
 
 import type postgres from 'postgres';
 import type { Redis } from 'ioredis';
+import { withWorkerLock } from '../lib/worker-lock.js';
 
 interface UsageCounters {
   token_exchanges: number;
@@ -43,10 +44,10 @@ async function rollupDeveloper(
       ${counters.token_exchanges}, ${counters.authorizations}, ${counters.verifications}, ${total}
     )
     ON CONFLICT (developer_id, date) DO UPDATE SET
-      token_exchanges = ${counters.token_exchanges},
-      authorizations = ${counters.authorizations},
-      verifications = ${counters.verifications},
-      total_requests = ${total},
+      token_exchanges = GREATEST(usage_daily.token_exchanges, EXCLUDED.token_exchanges),
+      authorizations = GREATEST(usage_daily.authorizations, EXCLUDED.authorizations),
+      verifications = GREATEST(usage_daily.verifications, EXCLUDED.verifications),
+      total_requests = GREATEST(usage_daily.total_requests, EXCLUDED.total_requests),
       updated_at = NOW()
   `;
 }
@@ -103,7 +104,7 @@ export function startUsageRollupWorker(
     if (running) return;
     running = true;
     try {
-      await processUsageRollup(sql, redis, newUsageDailyId);
+      await withWorkerLock('usage-rollup', 300, () => processUsageRollup(sql, redis, newUsageDailyId));
     } catch {
       // Log but don't crash
     } finally {

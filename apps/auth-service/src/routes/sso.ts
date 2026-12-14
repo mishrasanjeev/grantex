@@ -883,11 +883,10 @@ export async function ssoRoutes(app: FastifyInstance): Promise<void> {
         }
       }
 
-      // LDAP: no redirect flow — return connection info for direct credential submission
+      // LDAP: no redirect flow — omit internal ldapUrl from unauthenticated login discovery
       return reply.send({
         protocol: 'ldap',
         connectionId: conn.id,
-        ldapUrl: conn.ldap_url,
         message: 'LDAP connections require direct credential submission to POST /sso/callback/ldap',
       });
     },

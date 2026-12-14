@@ -42,11 +42,13 @@ export async function syncPolicyBundle(
   const sha256 = createHash('sha256').update(content).digest('hex');
   const id = newPolicyBundleId();
 
-  // Deactivation and replacement must be atomic. If the insert fails after a
-  // standalone UPDATE, the developer is left with no active policy bundle.
+  // Deactivation and replacement must be atomic and serialized per
+  // (developer_id, format) so concurrent uploads cannot violate the partial
+  // unique index on active bundles.
   await sql.begin(async (_tx) => {
     const tx = _tx as unknown as TxSql;
     if (activate) {
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${developerId}:${format}`}, 14))`;
       await tx`
         UPDATE policy_bundles SET active = FALSE
         WHERE developer_id = ${developerId} AND format = ${format} AND active = TRUE

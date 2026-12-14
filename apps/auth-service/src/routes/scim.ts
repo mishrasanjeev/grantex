@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import type postgres from 'postgres';
 import { getSql, type TxSql } from '../db/client.js';
 import { config } from '../config.js';
 import { hashApiKey } from '../lib/hash.js';
@@ -154,8 +155,10 @@ export async function scimRoutes(app: FastifyInstance): Promise<void> {
     if (!developerId) return;
 
     const query = request.query as Record<string, string>;
-    const startIndex = Math.max(1, Number(query['startIndex'] ?? 1));
-    const count = Math.min(200, Math.max(1, Number(query['count'] ?? 100)));
+    const rawStartIndex = Number(query['startIndex'] ?? 1);
+    const startIndex = Number.isFinite(rawStartIndex) ? Math.max(1, Math.trunc(rawStartIndex)) : 1;
+    const rawCount = Number(query['count'] ?? 100);
+    const count = Number.isFinite(rawCount) ? Math.min(200, Math.max(1, Math.trunc(rawCount))) : 100;
     const offset = startIndex - 1;
 
     const sql = getSql();
@@ -206,7 +209,7 @@ export async function scimRoutes(app: FastifyInstance): Promise<void> {
       VALUES (
         ${id}, ${developerId},
         ${externalId ?? null}, ${userName}, ${displayName ?? null},
-        ${active}, ${JSON.stringify(emails)}
+        ${active}, ${sql.json(emails as unknown as postgres.JSONValue)}
       )
       RETURNING id, external_id, user_name, display_name, active, emails, created_at, updated_at
     `;
@@ -260,7 +263,7 @@ export async function scimRoutes(app: FastifyInstance): Promise<void> {
             display_name = ${displayName ?? null},
             external_id  = ${externalId ?? null},
             active       = ${active},
-            emails       = ${JSON.stringify(emails)},
+            emails       = ${tx.json(emails as unknown as postgres.JSONValue)},
             updated_at   = NOW()
         WHERE id = ${request.params.id} AND developer_id = ${developerId}
         RETURNING id, external_id, user_name, display_name, active, emails, created_at, updated_at

@@ -231,6 +231,7 @@ interface Subject {
 
 export interface VerifiedAttestation {
   compact: string;
+  kid: string;
   claims: AttestationClaims;
   issuer: IssuerRecord;
   subject: Subject;
@@ -387,7 +388,33 @@ export async function verifyAttestation(sql: Sql, compact: unknown, now: Date = 
   // isAccreditedFor has just read it; a record that vanished since is a refusal.
   if (!issuer) throw new AttestationError('issuer_not_accredited', 'issuer_not_accredited', 'the issuer is not in the registry');
   const issuerStatusFreshUntil = await checkIssuerStatusList(sql, issuer, claims.statusListUri, claims.statusListIdx, now);
-  return { compact: compact as string, claims, issuer, subject, issuerStatusFreshUntil };
+  return { compact: compact as string, kid, claims, issuer, subject, issuerStatusFreshUntil };
+}
+
+/**
+ * Re-verify inside the write transaction that the issuer is still accredited
+ * for the attestation type and that the signing key `kid` has not been revoked
+ * while the status list was being fetched over the network.
+ */
+async function recheckIssuerAndKeyInTx(tx: TxSql, verified: VerifiedAttestation, now: Date): Promise<void> {
+  const txSql = tx as unknown as Sql;
+  const at = new Date(Math.max(now.getTime(), Date.now()));
+  const stillInForce = await issuerReadStillInForce(tx, verified.issuer.id, verified.kid, at);
+  const accreditation = await isAccreditedFor(txSql, verified.claims.iss, verified.claims.type, at);
+  if (!accreditation.accredited) {
+    throw new AttestationError(
+      accreditation.code,
+      accreditation.code,
+      `the issuer is not accredited for ${verified.claims.type} now`,
+    );
+  }
+  if (!stillInForce) {
+    throw new AttestationError(
+      'passport_invalid_signature',
+      'key_revoked',
+      'the issuer key that signed this attestation is no longer active',
+    );
+  }
 }
 
 // --- Writes ------------------------------------------------------------------------------
@@ -486,6 +513,7 @@ export async function ingestAttestation(
       throw new AttestationError('attestation_conflict', 'id_reused',
         'the issuer already registered a different attestation with this id');
     }
+    await recheckIssuerAndKeyInTx(tx, verified, now);
     // The key may have changed since it was read outside the transaction.
     if (verified.subject.kind === 'agent') {
       await checkAttestedKey(tx, verified.subject.agentId!, verified.claims.keyThumbprint!, now, true);
@@ -634,6 +662,7 @@ export async function refreshAttestation(
     if (clash.length > 0) {
       throw new AttestationError('attestation_conflict', 'id_reused', 'the issuer already registered an attestation with this id');
     }
+    await recheckIssuerAndKeyInTx(tx, verified, now);
     if (verified.subject.kind === 'agent') {
       await checkAttestedKey(tx, verified.subject.agentId!, claims.keyThumbprint!, now, true);
     }
@@ -677,6 +706,10 @@ export async function recheckIssuerStatus(sql: Sql, id: string, now: Date = new 
   return sql.begin(async (tx) => {
     const head = await lockAuditChain(tx, REGISTRY_AUDIT_CHAIN);
     const current = requireRecord(await selectRecord(tx, id, true));
+    if (current.issuerStatus === 'revoked' && status !== 'revoked') {
+      // INVALID is final (draft-ietf-oauth-status-list-21 §7.1): never resurrect a revoked attestation.
+      return 'revoked';
+    }
     await writeIssuerStatus(tx, head, current, status, read.freshUntil, now);
     return status;
   }) as Promise<IssuerStatus>;
@@ -691,6 +724,11 @@ async function writeIssuerStatus(
   freshUntil: Date,
   now: Date,
 ): Promise<AuditChainHead> {
+  // INVALID is final (draft-ietf-oauth-status-list-21 §7.1): a stale or
+  // modified status list must never resurrect a revoked attestation.
+  if (current.issuerStatus === 'revoked' && status !== 'revoked') {
+    return head;
+  }
   await tx`
     UPDATE registry_attestations
     SET issuer_status = ${status}, issuer_status_checked_at = ${now},
