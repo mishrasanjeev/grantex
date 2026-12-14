@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { setSafeFetchForTests } from '../src/lib/url-security.js';
 
 // Unmock the real implementation
 vi.unmock('../src/lib/email.js');
@@ -14,7 +15,6 @@ const { mockConfig, mockFetch } = vi.hoisted(() => {
 });
 
 vi.mock('../src/config.js', () => ({ config: mockConfig }));
-vi.stubGlobal('fetch', mockFetch);
 
 import { sendEmail, verificationEmailHtml } from '../src/lib/email.js';
 
@@ -22,6 +22,11 @@ beforeEach(() => {
   mockConfig.emailApiKey = null;
   mockConfig.emailFrom = 'Grantex <sanjeev@orchestrum.in>';
   mockFetch.mockReset();
+  setSafeFetchForTests(async (url, init) => mockFetch(url, init));
+});
+
+afterEach(() => {
+  setSafeFetchForTests(null);
 });
 
 describe('sendEmail', () => {
@@ -33,7 +38,7 @@ describe('sendEmail', () => {
     ).rejects.toThrow('Email not configured: RESEND_API_KEY is required');
   });
 
-  it('calls fetch with correct params', async () => {
+  it('calls safeFetch with correct params and timeout signal', async () => {
     mockConfig.emailApiKey = 'test-resend-key';
     mockFetch.mockResolvedValueOnce({ ok: true });
 
@@ -55,20 +60,27 @@ describe('sendEmail', () => {
         subject: 'Welcome',
         html: '<p>Hello</p>',
       }),
+      signal: expect.any(AbortSignal),
     });
   });
 
-  it('throws when response not ok', async () => {
+  it('throws when response not ok and bounds error body length', async () => {
     mockConfig.emailApiKey = 'test-resend-key';
     mockFetch.mockResolvedValueOnce({
       ok: false,
       status: 422,
-      text: vi.fn().mockResolvedValue('Invalid email address'),
+      text: vi.fn().mockResolvedValue('x'.repeat(2048)),
     });
 
-    await expect(
-      sendEmail({ to: 'bad@', subject: 'Test', html: '<p>Hi</p>' }),
-    ).rejects.toThrow('Email send failed (422): Invalid email address');
+    let caught: Error | null = null;
+    try {
+      await sendEmail({ to: 'bad@', subject: 'Test', html: '<p>Hi</p>' });
+    } catch (err) {
+      caught = err as Error;
+    }
+    expect(caught).not.toBeNull();
+    expect(caught!.message.startsWith('Email send failed (422): ')).toBe(true);
+    expect(caught!.message.length).toBeLessThanOrEqual('Email send failed (422): '.length + 1024);
   });
 });
 

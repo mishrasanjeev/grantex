@@ -160,3 +160,119 @@ describe('safeFetch request framing', () => {
     expect(seen.body).toBe('{"a":1}');
   });
 });
+
+describe('safeFetch null-body statuses, DNS pinning, and SSRF hardening', () => {
+  it('returns valid Response without crashing on HTTP 204, 205, and 304', async () => {
+    for (const statusCode of [204, 205, 304]) {
+      const { port } = await startServer((_req, res) => {
+        res.writeHead(statusCode);
+        res.end();
+      });
+
+      const response = await safeFetch(
+        `http://outbound.test:${port}/empty-${statusCode}`,
+        { method: 'POST', body: '{}' },
+        localPolicy,
+        localResolver,
+      );
+
+      expect(response.status).toBe(statusCode);
+      expect(await response.text()).toBe('');
+    }
+  });
+
+  it('re-runs pinned DNS lookup on every request instead of reusing keep-alive sockets', async () => {
+    const { port } = await startServer((_req, res) => {
+      res.writeHead(200, { Connection: 'keep-alive' });
+      res.end('ok');
+    });
+
+    let lookups = 0;
+    const countingResolver = async () => {
+      lookups += 1;
+      return [{ address: '127.0.0.1', family: 4 as const }];
+    };
+
+    const r1 = await safeFetch(`http://pin-check.test:${port}/1`, {}, localPolicy, countingResolver);
+    const r2 = await safeFetch(`http://pin-check.test:${port}/2`, {}, localPolicy, countingResolver);
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    expect(lookups).toBe(2);
+
+    // A subsequent request whose DNS flips to a private IP under strict policy must fail.
+    await expect(safeFetch(
+      `http://pin-check.test:${port}/3`,
+      {},
+      { allowedProtocols: ['http:'], allowInsecureHttp: true, allowPrivateHosts: false },
+      countingResolver,
+    )).rejects.toThrow(/private, loopback, and link-local/i);
+  });
+
+  it('blocks NAT64, IPv4-translated, 6to4, Teredo, metadata, and special IPv4/IPv6 ranges', async () => {
+    const { isBlockedPrivateHost } = await import('../src/lib/url-security.js');
+    const blockedHosts = [
+      'metadata.google.internal',
+      'sub.metadata.google.internal',
+      'metadata.goog',
+      '192.0.0.1',
+      '198.18.0.1',
+      '198.19.255.254',
+      '224.0.0.1',
+      '240.0.0.1',
+      '255.255.255.255',
+      '[64:ff9b::169.254.169.254]',
+      '[64:ff9b::a9fe:a9fe]',
+      '[64:ff9b:1::1]',
+      '[::ffff:0:127.0.0.1]',
+      '[::ffff:0:7f00:1]',
+      '[::127.0.0.1]',
+      '[::7f00:1]',
+      '[0:0:0:0:0:0:0:1]',
+      '[0000:0000:0000:0000:0000:ffff:a9fe:a9fe]',
+      '[100::1]',
+      '[2001::1]',
+      '[2001:2::1]',
+      '[2002:a9fe:a9fe::1]',
+      '[fe80::1%eth0]',
+    ];
+    for (const host of blockedHosts) {
+      expect(isBlockedPrivateHost(host), `expected ${host} to be blocked`).toBe(true);
+    }
+
+    const publicHosts = [
+      '8.8.8.8',
+      '1.1.1.1',
+      '[::ffff:8.8.8.8]',
+      '[2606:4700:4700::1111]',
+      'api.resend.com',
+    ];
+    for (const host of publicHosts) {
+      expect(isBlockedPrivateHost(host), `expected ${host} to be allowed`).toBe(false);
+    }
+  });
+
+  it('resolves public IPv6 literal URLs without bracket DNS errors', async () => {
+    const { resolvePinnedOutboundTarget } = await import('../src/lib/url-security.js');
+    const target = await resolvePinnedOutboundTarget(
+      'https://[2606:4700:4700::1111]/health',
+      { allowedProtocols: ['https:'], allowInsecureHttp: false, allowPrivateHosts: false },
+    );
+    expect(target.address).toBe('2606:4700:4700::1111');
+    expect(target.family).toBe(6);
+  });
+
+  it('aborts promptly when caller AbortSignal times out', async () => {
+    const { port } = await startServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.write('partial');
+      // Never ends — simulates a slow-drip response
+    });
+
+    await expect(safeFetch(
+      `http://slow-drip.test:${port}/hang`,
+      { signal: AbortSignal.timeout(100) },
+      localPolicy,
+      localResolver,
+    )).rejects.toThrow(/timeout|aborted/i);
+  });
+});

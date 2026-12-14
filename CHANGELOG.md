@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Security - Outbound HTTP stability and SSRF hardening
+- Handle null-body HTTP statuses (`204`, `205`, `304`) and reject invalid status
+  codes cleanly inside `safeFetch`, preventing unhandled `Response` constructor
+  exceptions from crashing the auth service on webhook or OIDC responses.
+- Disable keep-alive socket reuse (`agent: false`) in `safeFetch` so pinned DNS
+  resolution runs on every request, enforce a 30 s total wall-clock timeout,
+  normalize IPv6 literals for 128-bit range checks (blocking NAT64, IPv4-translated,
+  6to4, Teredo, multicast, special-use IPv4, zone IDs and cloud metadata hosts),
+  and fix public IPv6 literal resolution.
+- Route Resend email delivery and Plural provider requests through `safeFetch`
+  with explicit timeouts and URL validation, and bound custom-domain DNS TXT
+  verification with a 5 s timeout.
+
 ### Security - Go 1.26.12 toolchain, auth image digest and coordinated dependency batch
 - Build, test, audit and release workflows move to Go 1.26.12 (GO-2026-7051,
   GO-2026-7052 in `net/http` and `golang.org/x/net`); `packages/go-sdk`,
