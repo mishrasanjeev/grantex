@@ -96,7 +96,12 @@ function trigger(cause: RevocationCause, depth: number): string {
 }
 
 export async function cascadeGrantAction(sql: Sql, input: CascadeInput): Promise<CascadeOutcome> {
-  const unique = [...new Set(input.rootGrantIds)];
+  let unique = [...new Set(input.rootGrantIds)];
+  if (unique.length > ROOT_BATCH) {
+    // Eliminate covered descendants across the full root set before slicing
+    // into batches so a parent in batch 1 covers a child in batch 2.
+    unique = await dropCoveredRoots(sql as unknown as TxSql, input.developerId, unique);
+  }
   const outcome: CascadeOutcome = { affected: [], roots: [] };
   for (let index = 0; index < unique.length; index += ROOT_BATCH) {
     const batch = unique.slice(index, index + ROOT_BATCH);
@@ -158,6 +163,9 @@ async function cascadeBatch(sql: Sql, input: CascadeInput, rootsIn: string[]): P
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${developerId}, 4))`;
     const roots = await dropCoveredRoots(tx, developerId, rootsIn);
 
+    // Traverse through every descendant regardless of intermediate status so
+    // an active/suspended leaf beneath a revoked/suspended/expired middle node
+    // is still reached; apply `status = ANY(actOn)` on the UPDATE target.
     const rows = input.action === 'revoke'
       ? await tx<AffectedRow[]>`
           WITH RECURSIVE tree AS (
@@ -168,7 +176,7 @@ async function cascadeBatch(sql: Sql, input: CascadeInput, rootsIn: string[]): P
             SELECT c.id, t.root_id, t.depth + 1
             FROM grants c
             JOIN tree t ON c.parent_grant_id = t.id
-            WHERE c.developer_id = ${developerId} AND c.status = ANY(${actOn}) AND t.depth < ${MAX_CASCADE_DEPTH}
+            WHERE c.developer_id = ${developerId} AND t.depth < ${MAX_CASCADE_DEPTH}
           ),
           picked AS (SELECT DISTINCT ON (id) id, root_id, depth FROM tree ORDER BY id, depth),
           updated AS (
@@ -189,7 +197,7 @@ async function cascadeBatch(sql: Sql, input: CascadeInput, rootsIn: string[]): P
             SELECT c.id, t.root_id, t.depth + 1
             FROM grants c
             JOIN tree t ON c.parent_grant_id = t.id
-            WHERE c.developer_id = ${developerId} AND c.status = ANY(${actOn}) AND t.depth < ${MAX_CASCADE_DEPTH}
+            WHERE c.developer_id = ${developerId} AND t.depth < ${MAX_CASCADE_DEPTH}
           ),
           picked AS (SELECT DISTINCT ON (id) id, root_id, depth FROM tree ORDER BY id, depth),
           updated AS (

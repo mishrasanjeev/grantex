@@ -48,54 +48,72 @@ export async function revokeGrantInTx(
 ): Promise<RevokedGrantTree | null> {
   await tx`SELECT pg_advisory_xact_lock(hashtextextended(${developerId}, 4))`;
   const rows = await tx`
-    UPDATE grants
-    SET status = 'revoked', revoked_at = NOW()
-    WHERE id = ${grantId}
-      AND developer_id = ${developerId}
-      AND status = 'active'
-    RETURNING id, expires_at
+    WITH prior AS (
+      SELECT id, status
+      FROM grants
+      WHERE id = ${grantId}
+        AND developer_id = ${developerId}
+        AND status IN ('active', 'suspended')
+    )
+    UPDATE grants SET status = 'revoked', revoked_at = NOW()
+    FROM prior
+    WHERE grants.id = prior.id
+      AND grants.developer_id = ${developerId}
+      AND grants.status IN ('active', 'suspended')
+    RETURNING grants.id, grants.expires_at, prior.status AS previous_status
   `;
   const grant = rows[0];
   if (!grant) return null;
 
-  // Revoke the complete tree in the same transaction as the root. The
-  // developer predicate protects tenant boundaries even if bad historical
-  // data contains a cross-developer parent reference.
+  // Walk the complete delegation subtree regardless of intermediate status
+  // (e.g. active -> suspended/revoked -> active) so no active or suspended
+  // descendant can survive behind a non-active middle node. The developer
+  // predicate protects tenant boundaries and depth <= 64 guards against cycles.
   const descendantRows = await tx`
-    WITH RECURSIVE descendants AS (
-      SELECT id, expires_at
+    WITH RECURSIVE descendants (id, expires_at, status, depth) AS (
+      SELECT id, expires_at, status, 1
       FROM grants
       WHERE parent_grant_id = ${grantId}
         AND developer_id = ${developerId}
-        AND status = 'active'
       UNION
-      SELECT g.id, g.expires_at
+      SELECT g.id, g.expires_at, g.status, d.depth + 1
       FROM grants g
       JOIN descendants d ON g.parent_grant_id = d.id
       WHERE g.developer_id = ${developerId}
-        AND g.status = 'active'
+        AND d.depth < 64
+    ),
+    target AS (
+      SELECT DISTINCT id, status
+      FROM descendants
+      WHERE status IN ('active', 'suspended')
     )
     UPDATE grants SET status = 'revoked', revoked_at = NOW()
-    WHERE id IN (SELECT id FROM descendants)
-      AND developer_id = ${developerId}
-    RETURNING id, expires_at
+    FROM target
+    WHERE grants.id = target.id
+      AND grants.developer_id = ${developerId}
+      AND grants.status IN ('active', 'suspended')
+    RETURNING grants.id, grants.expires_at, target.status AS previous_status
   `;
-  const revokedIds = [grantId, ...descendantRows.map((row) => row['id'] as string)];
+  const allRows = [grant, ...descendantRows];
+  const revokedIds = allRows.map((row) => row['id'] as string);
   await releaseWalletReservationsForGrants(tx, developerId, revokedIds);
   // In the same transaction as the grants themselves. This used to be
   // fire-and-forget after the commit, so a failure left a credential that
   // still verified against a grant that no longer existed — and nothing
   // reported it, because the promise's rejection was swallowed.
   await revokeVCsByGrantIds(revokedIds, developerId, tx);
-  return { grantId, rows: [grant, ...descendantRows] };
+  if (allRows.some((row) => row['previous_status'] === 'suspended')) {
+    await tx`DELETE FROM grant_suspensions WHERE developer_id = ${developerId} AND grant_id = ANY(${revokedIds})`;
+  }
+  return { grantId, rows: allRows };
 }
 
 /**
- * Revoke one active grant, and nothing else, inside the caller's
+ * Revoke one active or suspended grant, and nothing else, inside the caller's
  * transaction: no delegated grant, wallet reservation or credential is
- * touched. Returns null when the grant was not active. The result goes to
- * `publishGrantRevocation` after the commit like `revokeGrantInTx`'s. Takes
- * the same developer grant lock, so it orders with the cascade.
+ * touched. Returns null when the grant was not active or suspended. The result
+ * goes to `publishGrantRevocation` after the commit like `revokeGrantInTx`'s.
+ * Takes the same developer grant lock, so it orders with the cascade.
  */
 export async function revokeGrantRootOnlyInTx(
   tx: TxSql,
@@ -104,15 +122,25 @@ export async function revokeGrantRootOnlyInTx(
 ): Promise<RevokedGrantTree | null> {
   await tx`SELECT pg_advisory_xact_lock(hashtextextended(${developerId}, 4))`;
   const rows = await tx`
-    UPDATE grants
-    SET status = 'revoked', revoked_at = NOW()
-    WHERE id = ${grantId}
-      AND developer_id = ${developerId}
-      AND status = 'active'
-    RETURNING id, expires_at
+    WITH prior AS (
+      SELECT id, status
+      FROM grants
+      WHERE id = ${grantId}
+        AND developer_id = ${developerId}
+        AND status IN ('active', 'suspended')
+    )
+    UPDATE grants SET status = 'revoked', revoked_at = NOW()
+    FROM prior
+    WHERE grants.id = prior.id
+      AND grants.developer_id = ${developerId}
+      AND grants.status IN ('active', 'suspended')
+    RETURNING grants.id, grants.expires_at, prior.status AS previous_status
   `;
   const grant = rows[0];
   if (!grant) return null;
+  if (grant['previous_status'] === 'suspended') {
+    await tx`DELETE FROM grant_suspensions WHERE developer_id = ${developerId} AND grant_id = ${grantId}`;
+  }
   return { grantId, rows: [grant] };
 }
 
@@ -194,17 +222,17 @@ export async function revokeAgentGrantsInTx(
   const includeSuspended = config.agentLifecycleStatesEnabled;
   const revocableStatuses = includeSuspended ? ['active', 'suspended'] : ['active'];
   const revokedRows = await tx`
-    WITH RECURSIVE affected (id) AS (
-      SELECT id FROM grants
+    WITH RECURSIVE affected (id, depth) AS (
+      SELECT id, 0 FROM grants
       WHERE agent_id = ${agentId}
         AND developer_id = ${developerId}
         AND status = ANY(${revocableStatuses})
         AND expires_at > NOW()
       UNION
-      SELECT child.id FROM grants child
+      SELECT child.id, parent.depth + 1 FROM grants child
       JOIN affected parent ON child.parent_grant_id = parent.id
       WHERE child.developer_id = ${developerId}
-        AND child.status = ANY(${revocableStatuses})
+        AND parent.depth < 64
     )
     UPDATE grants SET status = 'revoked', revoked_at = NOW()
     WHERE id IN (SELECT id FROM affected)

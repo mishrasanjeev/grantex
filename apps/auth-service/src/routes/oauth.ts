@@ -26,6 +26,11 @@ import {
   type IssuancePath,
   type IssuanceSubject,
 } from '../lib/revocation/issuance-freeze.js';
+import {
+  publishGrantRevocation,
+  revokeGrantInTx,
+  type RevokedGrantTree,
+} from '../lib/revoke.js';
 
 const OAUTH_PROTOCOL = 'oauth-agent-grants-03';
 const PAR_LIFETIME_SECONDS = 90;
@@ -520,6 +525,7 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
         }
 
         if (token.startsWith('ref_')) {
+          const developerId = agent['developer_id'] as string;
           const refreshRows = await sql`
             SELECT COALESCE(rt.family_id, rt.id) AS family_id,
                    g.id AS grant_id, g.expires_at AS grant_expires_at
@@ -527,32 +533,46 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
             JOIN grants g ON g.id = rt.grant_id
             WHERE rt.id = ${token}
               AND g.agent_id = ${clientId}
-              AND g.developer_id = ${agent['developer_id'] as string}
+              AND g.developer_id = ${developerId}
               AND g.protocol = ${OAUTH_PROTOCOL}
           `;
           if (refreshRows[0]) {
             const grantId = refreshRows[0]['grant_id'] as string;
-            await sql`
-              UPDATE refresh_tokens
-              SET is_used = TRUE, used_at = COALESCE(used_at, NOW())
-              WHERE COALESCE(family_id, id) = ${refreshRows[0]['family_id'] as string}
-            `;
-            // RFC 7009 §2.1: revoking a refresh token also invalidates the
-            // access tokens issued on the same grant. Mirror the replay-detected
-            // refresh path: revoke the grant, its access tokens, and the Redis
-            // fast path — otherwise outstanding access tokens stay live.
-            await sql`
-              UPDATE grants SET status = 'revoked', revoked_at = NOW()
-              WHERE id = ${grantId} AND status = 'active'
-            `;
-            await sql`
-              UPDATE grant_tokens SET is_revoked = TRUE
-              WHERE grant_id = ${grantId} AND is_revoked = FALSE
-            `;
-            const grantTtl = Math.max(1, Math.floor(
-              (new Date(refreshRows[0]['grant_expires_at'] as string).getTime() - Date.now()) / 1000,
-            ));
-            await getRedis().set(`revoked:grant:${grantId}`, '1', 'EX', grantTtl);
+            const familyId = refreshRows[0]['family_id'] as string;
+            let revokedTree: RevokedGrantTree | null = null;
+            await sql.begin(async (_tx) => {
+              const tx = _tx as unknown as TxSql;
+              await tx`
+                UPDATE refresh_tokens
+                SET is_used = TRUE,
+                    used_at = COALESCE(used_at, NOW()),
+                    replay_expires_at = NULL,
+                    replay_request_hash = NULL,
+                    replay_jti = NULL,
+                    replay_issued_at = NULL,
+                    replay_grant_token = NULL
+                WHERE COALESCE(family_id, id) = ${familyId}
+              `;
+              // RFC 7009 §2.1: revoking a refresh token also invalidates the
+              // grant tree, its credentials, wallet reservations, and all
+              // access tokens issued on the grant atomically.
+              revokedTree = await revokeGrantInTx(tx, grantId, developerId);
+              const revokedIds = revokedTree
+                ? revokedTree.rows.map((r) => r['id'] as string)
+                : [grantId];
+              await tx`
+                UPDATE grant_tokens SET is_revoked = TRUE
+                WHERE grant_id = ANY(${revokedIds}) AND is_revoked = FALSE
+              `;
+            });
+            if (revokedTree) {
+              await publishGrantRevocation(developerId, revokedTree);
+            } else {
+              const grantTtl = Math.max(1, Math.floor(
+                (new Date(refreshRows[0]['grant_expires_at'] as string).getTime() - Date.now()) / 1000,
+              ));
+              await getRedis().set(`revoked:grant:${grantId}`, '1', 'EX', grantTtl).catch(() => {});
+            }
           }
           return reply.status(200).send();
         }
@@ -690,8 +710,21 @@ async function authorizationCodeToken(
     }
 
     await requireGrantCapacity(tx, auth['developer_id'] as string);
-    // In the transaction that writes the grant, after the same per-developer
-    // lock the capacity check takes; the code is not consumed when refused.
+    if (config.agentLifecycleStatesEnabled) {
+      // Strict per-developer advisory lock order is 3 -> 4 -> 5 -> 0 so
+      // issuance, delegation/revocation, and emergency-stop lockouts never
+      // form a 3-way deadlock cycle.
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${auth['developer_id'] as string}, 4))`;
+      const activeAgent = await tx`
+        SELECT id FROM agents
+        WHERE id = ${clientId}
+          AND developer_id = ${auth['developer_id'] as string}
+          AND status = 'active'
+      `;
+      if (!activeAgent[0]) oauthFailure(400, 'invalid_grant', 'The client is not active');
+    }
+    // In the transaction that writes the grant, after locks 3 and 4; the code
+    // is not consumed when refused.
     await requireIssuanceOpen(tx, {
       developerId: auth['developer_id'] as string,
       agentIds: [clientId],
@@ -710,19 +743,6 @@ async function authorizationCodeToken(
         : {}),
       exp: Math.floor(accessExpiresAt.getTime() / 1000),
     });
-
-    if (config.agentLifecycleStatesEnabled) {
-      // Capacity holds lock 3; take the lifecycle sweep's lock 4 before the
-      // final active-agent read and the grant insert.
-      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${auth['developer_id'] as string}, 4))`;
-      const activeAgent = await tx`
-        SELECT id FROM agents
-        WHERE id = ${clientId}
-          AND developer_id = ${auth['developer_id'] as string}
-          AND status = 'active'
-      `;
-      if (!activeAgent[0]) oauthFailure(400, 'invalid_grant', 'The client is not active');
-    }
 
     await tx`
       INSERT INTO grants (
@@ -777,6 +797,9 @@ async function refreshToken(body: OAuthBody, headers: Record<string, unknown>, r
   let expiresIn = 0;
   let replayDetected = false;
   let refreshReplay = false;
+  let reuseDeveloperId: string | null = null;
+  let reuseRevokedTree: RevokedGrantTree | null = null;
+  let reuseFallbackGrant: { grantId: string; expiresAt: string } | null = null;
 
   await sql.begin(async (_tx) => {
     const tx = _tx as unknown as TxSql;
@@ -846,14 +869,16 @@ async function refreshToken(body: OAuthBody, headers: Record<string, unknown>, r
             && rotated['grant_id'] === row['grant_id']
             && !rotated['is_used']
             && new Date(rotated['expires_at'] as string) > now) {
-          if (config.agentLifecycleStatesEnabled
-              && (row['status'] !== 'active' || row['agent_status'] !== 'active')) {
+          const grantExpiresAt = new Date(row['grant_expires_at'] as string);
+          if (row['status'] !== 'active'
+              || row['agent_status'] !== 'active'
+              || grantExpiresAt <= now) {
             oauthFailure(400, 'invalid_grant', 'The refresh token or grant has expired or been revoked');
           }
           await requireIssuanceOpen(tx, lockoutSubject, 'oauth_refresh', { inTransaction: true, log });
           const originalAccessExpiry = Math.min(
             replayIssuedAt + ACCESS_TOKEN_LIFETIME_SECONDS,
-            Math.floor(new Date(row['grant_expires_at'] as string).getTime() / 1000),
+            Math.floor(grantExpiresAt.getTime() / 1000),
           );
           expiresIn = Math.max(1, originalAccessExpiry - Math.floor(now.getTime() / 1000));
           scopes = row['scopes'] as string[];
@@ -865,6 +890,10 @@ async function refreshToken(body: OAuthBody, headers: Record<string, unknown>, r
       }
 
       replayDetected = true;
+      const grantId = row['grant_id'] as string;
+      const developerId = row['developer_id'] as string;
+      reuseDeveloperId = developerId;
+      reuseFallbackGrant = { grantId, expiresAt: row['grant_expires_at'] as string };
       await tx`
         UPDATE refresh_tokens
         SET is_used = TRUE,
@@ -876,9 +905,13 @@ async function refreshToken(body: OAuthBody, headers: Record<string, unknown>, r
             replay_grant_token = NULL
         WHERE COALESCE(family_id, id) = ${row['family_id'] as string}
       `;
+      reuseRevokedTree = await revokeGrantInTx(tx, grantId, developerId);
+      const revokedIds = reuseRevokedTree
+        ? reuseRevokedTree.rows.map((r) => r['id'] as string)
+        : [grantId];
       await tx`
-        UPDATE grants SET status = 'revoked', revoked_at = NOW()
-        WHERE id = ${row['grant_id'] as string} AND status = 'active'
+        UPDATE grant_tokens SET is_revoked = TRUE
+        WHERE grant_id = ANY(${revokedIds}) AND is_revoked = FALSE
       `;
       return;
     }
@@ -937,7 +970,18 @@ async function refreshToken(body: OAuthBody, headers: Record<string, unknown>, r
     `;
   });
 
-  if (replayDetected) oauthFailure(400, 'invalid_grant', 'Refresh-token reuse revoked the token family');
+  if (replayDetected) {
+    const fallback = reuseFallbackGrant as { grantId: string; expiresAt: string } | null;
+    if (reuseDeveloperId && reuseRevokedTree) {
+      await publishGrantRevocation(reuseDeveloperId, reuseRevokedTree);
+    } else if (fallback) {
+      const grantTtl = Math.max(1, Math.floor(
+        (new Date(fallback.expiresAt).getTime() - Date.now()) / 1000,
+      ));
+      await getRedis().set(`revoked:grant:${fallback.grantId}`, '1', 'EX', grantTtl).catch(() => {});
+    }
+    oauthFailure(400, 'invalid_grant', 'Refresh-token reuse revoked the token family');
+  }
   return reply.status(200).send({
     access_token: jwt,
     token_type: 'DPoP',

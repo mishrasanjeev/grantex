@@ -619,3 +619,42 @@ describe('GET /v1/grants/:id (toGrantResponse edge cases)', () => {
     expect(body).not.toHaveProperty('revokedAt');
   });
 });
+
+describe('H-01 & H-28: suspended grant cascade revocation and delegation field queries', () => {
+  it('revokes a suspended grant and cleans up grant_suspensions in the same transaction', async () => {
+    seedAuth();
+    sqlMock.mockResolvedValueOnce([]); // advisory lock 4
+    sqlMock.mockResolvedValueOnce([{
+      ...TEST_GRANT,
+      id: 'grnt_SUSPENDED',
+      previous_status: 'suspended',
+    }]);
+    sqlMock.mockResolvedValueOnce([]); // descendants
+    sqlMock.mockResolvedValueOnce([]); // releaseWalletReservationsForGrants (no rows)
+    sqlMock.mockResolvedValueOnce([]); // revokeVCsByGrantIds (no rows)
+    sqlMock.mockResolvedValueOnce([]); // DELETE FROM grant_suspensions
+
+    const res = await app.inject({
+      method: 'DELETE',
+      url: '/v1/grants/grnt_SUSPENDED',
+      headers: authHeader(),
+    });
+
+    expect(res.statusCode).toBe(204);
+    const sqlTexts = sqlMock.mock.calls.map((c) => Array.isArray(c[0]) ? c[0].join('?') : String(c[0]));
+    expect(sqlTexts.some((q) => q.includes("status IN ('active', 'suspended')"))).toBe(true);
+    expect(sqlTexts.some((q) => q.includes('DELETE FROM grant_suspensions'))).toBe(true);
+  });
+
+  it('selects parent_grant_id and delegation_depth on GET /v1/grants and GET /v1/grants/:id', async () => {
+    sqlMock.mockClear();
+    seedAuth();
+    sqlMock.mockResolvedValueOnce([{ ...TEST_GRANT, parent_grant_id: 'grnt_P', delegation_depth: 2 }]);
+    const listRes = await app.inject({ method: 'GET', url: '/v1/grants', headers: authHeader() });
+    expect(listRes.statusCode).toBe(200);
+    expect(listRes.json().grants[0]).toMatchObject({ parentGrantId: 'grnt_P', delegationDepth: 2 });
+    const unsafeCalls = (sqlMock.unsafe as unknown as { mock: { calls: unknown[][] } }).mock.calls;
+    expect(String(unsafeCalls[unsafeCalls.length - 1]?.[0])).toContain('parent_grant_id');
+    expect(String(unsafeCalls[unsafeCalls.length - 1]?.[0])).toContain('delegation_depth');
+  });
+});

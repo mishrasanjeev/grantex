@@ -456,4 +456,33 @@ describe('POST /v1/token/refresh', () => {
 
     expect(res.statusCode).toBe(400);
   });
+
+  it('cascade-revokes the grant on invalid refresh token reuse when GRANTEX_V1_REFRESH_REUSE_REVOKES_GRANT=true', async () => {
+    process.env['GRANTEX_V1_REFRESH_REUSE_REVOKES_GRANT'] = 'true';
+    try {
+      seedAuth();
+      sqlMock.mockResolvedValueOnce([{ ...validRefreshRow, is_used: true }]);
+      sqlMock.mockResolvedValueOnce([]); // clearRefreshReplayState
+      sqlMock.mockResolvedValueOnce([]); // advisory lock 4 in revokeGrantInTx
+      sqlMock.mockResolvedValueOnce([{ id: validRefreshRow.grant_id, expires_at: validRefreshRow.grant_expires_at }]); // root revoke
+      sqlMock.mockResolvedValueOnce([]); // descendants
+      sqlMock.mockResolvedValueOnce([]); // releaseWalletReservationsForGrants
+      sqlMock.mockResolvedValueOnce([]); // revokeVCsByGrantIds
+      sqlMock.mockResolvedValueOnce([]); // UPDATE grant_tokens
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/token/refresh',
+        headers: authHeader(),
+        payload: { refreshToken: 'ref_REUSED', agentId: TEST_AGENT.id },
+      });
+
+      expect(res.statusCode).toBe(400);
+      expect(res.json().message).toBe('Refresh token already used');
+      const sqlText = sqlMock.mock.calls.map((c) => Array.isArray(c[0]) ? c[0].join('?') : String(c[0])).join('\n');
+      expect(sqlText).toContain("UPDATE grants SET status = 'revoked'");
+    } finally {
+      delete process.env['GRANTEX_V1_REFRESH_REUSE_REVOKES_GRANT'];
+    }
+  });
 });
