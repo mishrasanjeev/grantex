@@ -21,8 +21,8 @@ export async function metricsHookPlugin(app: FastifyInstance): Promise<void> {
   if (!config.metricsEnabled) return;
 
   app.addHook('onResponse', (request, reply, done) => {
-    // Skip metrics endpoint to avoid self-referential metrics
-    if (request.url === '/metrics') {
+    // Skip metrics endpoint (including query-string variants) to avoid self-referential metrics
+    if (request.url === '/metrics' || request.url.startsWith('/metrics?')) {
       done();
       return;
     }

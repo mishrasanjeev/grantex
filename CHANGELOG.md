@@ -6,6 +6,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Security & Reliability - Runtime scaling, rate-limiting, graceful shutdown, SSE multiplexing, and cache bounds
+- Replace boolean `TRUST_PROXY` parsing with hop-count support (`1..8`, translated
+  into Fastify v5 `(_address, hop) => hop < maxHops`) so Cloud Run / reverse-proxy
+  client IPs cannot be spoofed via attacker-prepended `X-Forwarded-For` headers
+  (`src/config.ts`, `src/server.ts`).
+- Remove `http://localhost:5173` from the production `CORS_ALLOWED_ORIGINS`
+  default, reject wildcard `*` with credentials or localhost origins in production
+  via `validateConfig()`, add explicit `maxPayload: 65_536` on
+  `@fastify/websocket`, and map HTTP `429` errors to `RATE_LIMIT_EXCEEDED`
+  (`src/config.ts`, `src/server.ts`, `src/plugins/errors.ts`).
+- Add opt-in `FASTIFY_RATE_LIMIT_REDIS_ENABLED` (default `false`) to back
+  `@fastify/rate-limit` with Redis across instances, bound ioredis
+  `connectTimeout`/`commandTimeout`/`maxRetriesPerRequest`, wrap dynamic rate-limit
+  buckets in a bounded timeout, and add explicit route rate limits on
+  `verify-email`, `billing`, `scim`, `principal`, and `consent` endpoints.
+- Serve `GET /.well-known/did.json` from published signing JWKS without DB I/O,
+  add a zero-I/O `GET /livez` liveness probe, coalesce concurrent `GET /health`
+  checks in flight, and exclude `/metrics` from HTTP request metric recording.
+- Multiplex SSE and WebSocket developer event streams over a single shared Redis
+  pub/sub subscriber (`EventSubscriberHub`), copy CORS headers before
+  `writeHead(200, ...)`, enforce socket backpressure limits, drain hijacked SSE/WS
+  sockets in Fastify `preClose`, clean up `waitForEntries` listeners on disconnect,
+  coordinate graceful shutdown with `stopKeyReload()` / `shutdownTracing()` and a
+  25-second force-exit guard, add an ESM OpenTelemetry `--import` preload
+  (`src/lib/tracing-preload.ts`), bound OIDC/JWKS/event-bridge in-memory caches to
+  500 entries, and bound `db/migrate.ts` advisory lock acquisition with
+  `MIGRATION_LOCK_WAIT_MS`.
+
 ### Security & Reliability - JSONB integrity, coordinated workers, registry, DPDP, SSO, and secret storage
 - Add migration `146_jsonb_enterprise_integrity.sql` repairing legacy
   double-encoded JSONB string payloads across 13 tables, adding partial unique

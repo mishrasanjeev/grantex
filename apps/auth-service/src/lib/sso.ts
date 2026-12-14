@@ -128,10 +128,21 @@ export async function findSsoSession(token: string): Promise<SsoSessionRow | nul
   return rows[0] ?? null;
 }
 
-// ── Discovery cache (in-memory, 1 hour TTL) ──────────────────────────────
+// ── Discovery cache (in-memory, 1 hour TTL, bounded) ─────────────────────
 
+const MAX_CACHE_ENTRIES = 500;
 const discoveryCache = new Map<string, { doc: OidcDiscoveryDocument; fetchedAt: number }>();
 const DISCOVERY_TTL_MS = 3600_000;
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, maxEntries = MAX_CACHE_ENTRIES): void {
+  if (map.has(key)) map.delete(key);
+  while (map.size >= maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+  map.set(key, value);
+}
 
 /**
  * Fetch and cache the OIDC Discovery document from the issuer's
@@ -164,7 +175,7 @@ export async function discoverOidcProvider(issuerUrl: string): Promise<OidcDisco
   if (typeof doc.issuer !== 'string' || normalizeIssuer(doc.issuer) !== normalizeIssuer(issuerUrl)) {
     throw new Error(`OIDC discovery issuer mismatch for ${issuerUrl}`);
   }
-  discoveryCache.set(issuerUrl, { doc, fetchedAt: Date.now() });
+  setBoundedMap(discoveryCache, issuerUrl, { doc, fetchedAt: Date.now() });
   return doc;
 }
 
@@ -202,7 +213,7 @@ async function fetchJwks(jwksUri: string): Promise<{ keySet: jose.JSONWebKeySet;
   }
   const keySet = (await res.json()) as jose.JSONWebKeySet;
   const entry = { keySet, fetchedAt: Date.now() };
-  jwksCache.set(jwksUri, entry);
+  setBoundedMap(jwksCache, jwksUri, entry);
   return entry;
 }
 

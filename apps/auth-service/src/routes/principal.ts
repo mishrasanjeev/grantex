@@ -93,7 +93,7 @@ export async function principalRoutes(app: FastifyInstance): Promise<void> {
   // GET /v1/principal/grants — end-user views their grants (session JWT auth)
   app.get(
     '/v1/principal/grants',
-    { config: { skipAuth: true } },
+    { config: { skipAuth: true, rateLimit: { max: 60, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const session = await requirePrincipalSession(request, reply);
       if (!session) return;
@@ -131,7 +131,7 @@ export async function principalRoutes(app: FastifyInstance): Promise<void> {
   // GET /v1/principal/audit — end-user views their audit log (session JWT auth)
   app.get(
     '/v1/principal/audit',
-    { config: { skipAuth: true } },
+    { config: { skipAuth: true, rateLimit: { max: 60, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const session = await requirePrincipalSession(request, reply);
       if (!session) return;
@@ -165,7 +165,7 @@ export async function principalRoutes(app: FastifyInstance): Promise<void> {
   // DELETE /v1/principal/grants/:id — end-user revokes a grant (session JWT auth)
   app.delete<{ Params: { id: string } }>(
     '/v1/principal/grants/:id',
-    { config: { skipAuth: true } },
+    { config: { skipAuth: true, rateLimit: { max: 60, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const session = await requirePrincipalSession(request, reply);
       if (!session) return;

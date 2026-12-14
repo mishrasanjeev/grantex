@@ -63,7 +63,7 @@ describe('database performance migrations', () => {
   it('serializes startup migrations on one reserved database session', () => {
     const source = readFileSync(join(serviceDir, 'src', 'db', 'migrate.ts'), 'utf8');
     expect(source).toContain('sql.reserve()');
-    expect(source).toContain("pg_advisory_lock(hashtextextended('grantex:migrations', 0))");
+    expect(source).toContain("pg_try_advisory_lock(hashtextextended('grantex:migrations', 0))");
     expect(source).toContain("pg_advisory_unlock(hashtextextended('grantex:migrations', 0))");
     expect(source).toContain('migrationSql.release()');
   });
@@ -92,7 +92,8 @@ describe('database performance migrations', () => {
 
   it('holds the migration lock while pending files run, and releases the connection', async () => {
     const migrationSql = Object.assign(vi.fn().mockResolvedValue([]), {
-      unsafe: vi.fn().mockResolvedValue([]),
+      unsafe: vi.fn().mockImplementation(async (stmt: string) =>
+        (stmt.includes('pg_try_advisory_lock') ? [{ acquired: true }] : [])),
       release: vi.fn(),
     });
     const sql = { reserve: vi.fn().mockResolvedValue(migrationSql) };
@@ -108,7 +109,7 @@ describe('database performance migrations', () => {
     const tagged = migrationSql.mock.calls.map((call) => (call[0] as string[]).join(''));
     const statements = migrationSql.unsafe.mock.calls.map((call) => call[0] as string);
     expect(sql.reserve).toHaveBeenCalledOnce();
-    expect(statements[0]).toContain('pg_advisory_lock');
+    expect(statements[0]).toContain('pg_try_advisory_lock');
     expect(statements[statements.length - 1]).toContain('pg_advisory_unlock');
     // The session's lock_timeout is put back before the connection returns to
     // the pool, so application statements do not inherit it and abort on a
@@ -166,7 +167,11 @@ describe('database performance migrations', () => {
         if (query.includes('NOT i.indisvalid')) return [{ indexname: indexName }];
         return [];
       }),
-      { unsafe: vi.fn().mockResolvedValue([]), release: vi.fn() },
+      {
+        unsafe: vi.fn().mockImplementation(async (stmt: string) =>
+          (stmt.includes('pg_try_advisory_lock') ? [{ acquired: true }] : [])),
+        release: vi.fn(),
+      },
     );
     const sql = { reserve: vi.fn().mockResolvedValue(migrationSql) };
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -206,7 +211,11 @@ describe('database performance migrations', () => {
     const migrationSql = Object.assign(
       vi.fn().mockImplementation(async (strings: TemplateStringsArray) =>
         (strings.join('').includes('FROM schema_migrations') ? ledger : [])),
-      { unsafe: vi.fn().mockResolvedValue([]), release: vi.fn() },
+      {
+        unsafe: vi.fn().mockImplementation(async (stmt: string) =>
+          (stmt.includes('pg_try_advisory_lock') ? [{ acquired: true }] : [])),
+        release: vi.fn(),
+      },
     );
     const sql = { reserve: vi.fn().mockResolvedValue(migrationSql) };
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});

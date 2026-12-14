@@ -234,7 +234,9 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
   // ----------------------------------------------------------------
   // POST /v1/billing/checkout
   // ----------------------------------------------------------------
-  app.post<{ Body: CheckoutBody }>('/v1/billing/checkout', async (request, reply) => {
+  app.post<{ Body: CheckoutBody }>('/v1/billing/checkout', {
+    config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+  }, async (request, reply) => {
     const body = request.body as unknown;
     const { plan, successUrl, cancelUrl } =
       body && typeof body === 'object' && !Array.isArray(body)
@@ -296,7 +298,9 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
   // ----------------------------------------------------------------
   // POST /v1/billing/portal
   // ----------------------------------------------------------------
-  app.post<{ Body: PortalBody }>('/v1/billing/portal', async (request, reply) => {
+  app.post<{ Body: PortalBody }>('/v1/billing/portal', {
+    config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+  }, async (request, reply) => {
     const body = request.body as unknown;
     const returnUrl = body && typeof body === 'object' && !Array.isArray(body)
       ? (body as Partial<PortalBody>).returnUrl

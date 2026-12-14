@@ -24,15 +24,22 @@ function optional(name: string, fallback: string): string {
   return process.env[name] ?? fallback;
 }
 
-export type TrustProxySetting = false | string[];
+export type TrustProxySetting = false | number | string[];
 
 export function parseTrustProxySetting(value: string | undefined): TrustProxySetting {
   if (!value || value.trim() === '' || value.trim() === 'false') return false;
 
   const trimmed = value.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const hops = Number(trimmed);
+    if (Number.isSafeInteger(hops) && hops >= 1 && hops <= 8) {
+      return hops;
+    }
+    throw new Error('TRUST_PROXY hop count must be an integer between 1 and 8');
+  }
   const proxies = trimmed.split(',').map((entry) => entry.trim()).filter(Boolean);
   if (proxies.length === 0 || proxies.some((entry) => !isProxyIpOrCidr(entry))) {
-    throw new Error('TRUST_PROXY must list trusted proxy IPs/CIDRs');
+    throw new Error('TRUST_PROXY must list trusted proxy IPs/CIDRs or a hop count between 1 and 8');
   }
   return proxies;
 }
@@ -401,13 +408,22 @@ export const config = {
   ssoStateSecret: process.env['SSO_STATE_SECRET'] ?? null,
   // CORS: comma-separated list of browser origins allowed to call the API
   // (developer dashboard, docs, etc.). Empty string disables CORS.
+  // Never include http://localhost:5173 in production defaults.
   corsAllowedOrigins: optional(
     'CORS_ALLOWED_ORIGINS',
-    'https://grantex.dev,https://portal.grantex.dev,http://localhost:5173',
+    process.env['NODE_ENV'] === 'production'
+      ? 'https://grantex.dev,https://portal.grantex.dev'
+      : 'https://grantex.dev,https://portal.grantex.dev,http://localhost:5173',
   )
     .split(',')
     .map((o) => o.trim())
     .filter((o) => o.length > 0),
+  /**
+   * When enabled, @fastify/rate-limit shares pre-auth IP rate-limit counters
+   * in Redis across instances instead of using an in-memory LocalStore
+   * (default false for staged rollout).
+   */
+  get fastifyRateLimitRedisEnabled() { return process.env['FASTIFY_RATE_LIMIT_REDIS_ENABLED'] === 'true'; },
   // ---------------------------------------------------------------------
   // Grantex Commerce V1 feature flags. M1 reads them at request time
   // (process.env directly) so test toggling via vi.stubEnv works.
@@ -596,6 +612,8 @@ export function validateConfig(): void {
   // works through the pool: with a pool of one it would deadlock on itself.
   const reconciliationPoolProblem = statusReconciliationPoolConfigError(process.env);
   if (reconciliationPoolProblem) errors.push(reconciliationPoolProblem);
+  const corsProblem = corsAllowedOriginsConfigError(config.corsAllowedOrigins, process.env['NODE_ENV']);
+  if (corsProblem) errors.push(corsProblem);
 
   if (errors.length > 0) {
     console.error(
@@ -603,6 +621,29 @@ export function validateConfig(): void {
     );
     process.exit(1);
   }
+}
+
+export function corsAllowedOriginsConfigError(
+  origins: readonly string[],
+  nodeEnv: string | undefined,
+): string | null {
+  if (nodeEnv !== 'production') return null;
+  for (const origin of origins) {
+    if (origin === '*') {
+      return 'CORS_ALLOWED_ORIGINS must not contain wildcard "*" when credentials are enabled in production';
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(origin);
+    } catch {
+      return `CORS_ALLOWED_ORIGINS contains invalid origin "${origin}"`;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]') {
+      return `CORS_ALLOWED_ORIGINS must not include loopback origin "${origin}" in production`;
+    }
+  }
+  return null;
 }
 
 export function portableEvidenceCascadeConfigError(portable: boolean, cascade: boolean, statusCheck: boolean): string | null {

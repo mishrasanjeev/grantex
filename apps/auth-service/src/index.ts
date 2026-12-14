@@ -1,8 +1,8 @@
-import { initTracing } from './lib/tracing.js';
+import { initTracing, shutdownTracing } from './lib/tracing.js';
 import { config, ed25519ConfigWarnings, signingKeyConfigWarnings, validateConfig } from './config.js';
 import { grantTokenClaimsStartupNotices } from './lib/grant-token-claims.js';
 import { logLicenceNotice } from './lib/licence-notice.js';
-import { initKeys, initEdKey } from './lib/crypto.js';
+import { initKeys, initEdKey, stopKeyReload } from './lib/crypto.js';
 import { getSql } from './db/client.js';
 import { runMigrations } from './db/migrate.js';
 import { reportMigrationSummary } from './db/migration-report.js';
@@ -156,9 +156,20 @@ async function main() {
   // 72-hour Board deadline. Off unless DPDP_BREACH_DEADLINE_ALERTS_ENABLED=true.
   if (config.dpdpBreachDeadlineAlertsEnabled) startDpdpBreachDeadlineWorker(sql);
 
-  // Graceful shutdown: stop workers, close server, then close DB/Redis connections
+  // Graceful shutdown: single-flight guard, stop workers and timers, close HTTP/SSE/WS,
+  // flush tracing, then close Redis and SQL pools with a hard deadline fallback.
+  let shuttingDown = false;
   const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const forceExitTimer = setTimeout(() => {
+      app.log.error(`Graceful shutdown timed out after 25s (${signal}); forcing exit`);
+      process.exit(1);
+    }, 25_000);
+    forceExitTimer.unref?.();
+
     app.log.info(`Received ${signal}, shutting down gracefully...`);
+    stopKeyReload();
     stopWebhookDeliveryWorker();
     stopAnomalyDetectionWorker();
     stopUsageRollup?.();
@@ -169,13 +180,36 @@ async function main() {
     stopDpdpBreachDeadlineWorker();
     stopRegistryIssuerStatusRecheckWorker();
     stopRegistryStatusReconciliationWorker();
-    await app.close();
-    await closeRedis();
-    await closeSql();
-    process.exit(0);
+
+    let exitCode = 0;
+    try {
+      await app.close();
+    } catch (err) {
+      exitCode = 1;
+      app.log.error(err, 'Error closing Fastify server during shutdown');
+    }
+    try {
+      await shutdownTracing();
+    } catch (err) {
+      app.log.error(err, 'Error flushing tracing during shutdown');
+    }
+    try {
+      await closeRedis();
+    } catch (err) {
+      exitCode = 1;
+      app.log.error(err, 'Error closing Redis during shutdown');
+    }
+    try {
+      await closeSql();
+    } catch (err) {
+      exitCode = 1;
+      app.log.error(err, 'Error closing Postgres pool during shutdown');
+    }
+    clearTimeout(forceExitTimer);
+    process.exit(exitCode);
   };
-  process.on('SIGTERM', () => { shutdown('SIGTERM').catch(() => process.exit(1)); });
-  process.on('SIGINT', () => { shutdown('SIGINT').catch(() => process.exit(1)); });
+  process.on('SIGTERM', () => { void shutdown('SIGTERM'); });
+  process.on('SIGINT', () => { void shutdown('SIGINT'); });
 }
 
 main().catch((err) => {

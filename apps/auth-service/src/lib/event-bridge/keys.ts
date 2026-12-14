@@ -48,8 +48,19 @@ interface CachedJwks {
   fetchedAt: number;
 }
 
+const MAX_CACHE_ENTRIES = 500;
 const remoteCache = new Map<string, CachedJwks>();
 const lastRefresh = new Map<string, number>();
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, maxEntries = MAX_CACHE_ENTRIES): void {
+  if (map.has(key)) map.delete(key);
+  while (map.size >= maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+  map.set(key, value);
+}
 
 export function clearEventSourceJwksCache(): void {
   remoteCache.clear();
@@ -86,8 +97,8 @@ export function keyResolverFor(source: KeySourceConfig, now: () => number = Date
     let cached = remoteCache.get(cacheKey);
     if (!cached || now() - cached.fetchedAt > JWKS_TTL_MS) {
       cached = { keySet: await fetchJwks(uri), fetchedAt: now() };
-      remoteCache.set(cacheKey, cached);
-      lastRefresh.set(cacheKey, now());
+      setBoundedMap(remoteCache, cacheKey, cached);
+      setBoundedMap(lastRefresh, cacheKey, now());
     }
     try {
       return await createLocalJWKSet(cached.keySet)(header, token);
@@ -95,9 +106,9 @@ export function keyResolverFor(source: KeySourceConfig, now: () => number = Date
       const code = (err as { code?: unknown }).code;
       const last = lastRefresh.get(cacheKey) ?? 0;
       if (code !== 'ERR_JWKS_NO_MATCHING_KEY' || now() - last < UNKNOWN_KID_COOLDOWN_MS) throw err;
-      lastRefresh.set(cacheKey, now());
+      setBoundedMap(lastRefresh, cacheKey, now());
       cached = { keySet: await fetchJwks(uri), fetchedAt: now() };
-      remoteCache.set(cacheKey, cached);
+      setBoundedMap(remoteCache, cacheKey, cached);
       return createLocalJWKSet(cached.keySet)(header, token);
     }
   };

@@ -6,12 +6,126 @@ const MAX_CONNECTIONS_PER_DEV = 5;
 const KEEPALIVE_INTERVAL_MS = 30_000;
 const CONN_COUNTER_TTL_SECONDS = 300;
 
+type EventListener = (message: string) => void;
+
+/**
+ * Shared Redis pub/sub multiplexer per Fastify instance. Instead of opening a
+ * dedicated `redis.duplicate()` connection per SSE/WebSocket client (which
+ * exhausts Redis client limits under fan-out), one subscriber connection serves
+ * all channels on the instance and subscribes/unsubscribes on 0->1 and 1->0
+ * listener transitions.
+ */
+class EventSubscriberHub {
+  private subscriber: Redis | null = null;
+  private connectPromise: Promise<Redis> | null = null;
+  private readonly channels = new Map<string, Set<EventListener>>();
+
+  private async ensureSubscriber(redis: Redis): Promise<Redis> {
+    if (this.subscriber) return this.subscriber;
+    if (!this.connectPromise) {
+      this.connectPromise = (async () => {
+        const sub = redis.duplicate();
+        sub.on('message', (channel: string, message: string) => {
+          const listeners = this.channels.get(channel);
+          if (!listeners) return;
+          for (const listener of listeners) {
+            try {
+              listener(message);
+            } catch {
+              /* isolate individual client write failures */
+            }
+          }
+        });
+        await sub.connect();
+        this.subscriber = sub;
+        return sub;
+      })().catch((err) => {
+        this.connectPromise = null;
+        throw err;
+      });
+    }
+    return this.connectPromise;
+  }
+
+  async subscribe(redis: Redis, channel: string, listener: EventListener): Promise<() => Promise<void>> {
+    const sub = await this.ensureSubscriber(redis);
+    let listeners = this.channels.get(channel);
+    const isFirst = !listeners || listeners.size === 0;
+    if (!listeners) {
+      listeners = new Set();
+      this.channels.set(channel, listeners);
+    }
+    listeners.add(listener);
+    if (isFirst) {
+      try {
+        await sub.subscribe(channel);
+      } catch (err) {
+        listeners.delete(listener);
+        if (listeners.size === 0) this.channels.delete(channel);
+        throw err;
+      }
+    }
+
+    let removed = false;
+    return async () => {
+      if (removed) return;
+      removed = true;
+      const set = this.channels.get(channel);
+      if (!set) return;
+      set.delete(listener);
+      if (set.size === 0) {
+        this.channels.delete(channel);
+        try {
+          await this.subscriber?.unsubscribe(channel);
+        } catch {
+          /* transient disconnect during unsubscribe */
+        }
+      }
+    };
+  }
+
+  async close(): Promise<void> {
+    const sub = this.subscriber;
+    this.subscriber = null;
+    this.connectPromise = null;
+    const activeChannels = [...this.channels.keys()];
+    this.channels.clear();
+    if (!sub) return;
+    if (activeChannels.length > 0) {
+      await Promise.all(activeChannels.map((ch) => sub.unsubscribe(ch).catch(() => undefined)));
+    }
+    try {
+      sub.disconnect();
+    } catch {
+      /* already disconnected */
+    }
+  }
+}
+
 /**
  * SSE + WebSocket event streaming routes.
  * Subscribes to Redis pub/sub channel `grantex:events:{developerId}`
  * and forwards events to connected clients.
  */
 export async function eventsRoutes(app: FastifyInstance): Promise<void> {
+  const hub = new EventSubscriberHub();
+  const activeClosers = new Set<(shutdown?: boolean) => Promise<void>>();
+
+  // Fastify runs preClose BEFORE server.close() waits for open HTTP sockets;
+  // draining hijacked SSE/WS streams here prevents graceful shutdown hangs.
+  app.addHook('preClose', async () => {
+    const closers = [...activeClosers];
+    activeClosers.clear();
+    await Promise.all(closers.map((close) => close(true).catch(() => undefined)));
+  });
+
+  app.addHook('onClose', async () => {
+    const closers = [...activeClosers];
+    activeClosers.clear();
+    await Promise.all(closers.map((close) => close(true).catch(() => undefined)));
+    await hub.close();
+  });
+
   // GET /v1/events/stream — Server-Sent Events
   app.get('/v1/events/stream', async (request, reply) => {
     const developerId = request.developer.id;
@@ -32,13 +146,74 @@ export async function eventsRoutes(app: FastifyInstance): Promise<void> {
       });
     }
 
+    const channel = `grantex:events:${developerId}`;
+    let unsubscribe: (() => Promise<void>) | null = null;
+    let keepalive: NodeJS.Timeout | null = null;
+    let closed = false;
+
+    const closeStream = async (shutdown = false): Promise<void> => {
+      if (closed) return;
+      closed = true;
+      activeClosers.delete(closeStream);
+      if (keepalive) {
+        clearInterval(keepalive);
+        keepalive = null;
+      }
+      try {
+        if (unsubscribe) {
+          await unsubscribe();
+          unsubscribe = null;
+        }
+      } catch {
+        /* best-effort unsubscribe */
+      }
+      await safeDecr(redis, connKey);
+      if (!reply.raw.destroyed && !reply.raw.writableEnded) {
+        try {
+          reply.raw.end();
+        } catch {
+          /* socket already gone */
+        }
+      }
+      if (shutdown && !reply.raw.destroyed) {
+        try {
+          reply.raw.destroy();
+        } catch {
+          /* socket already gone */
+        }
+      }
+    };
+
+    try {
+      unsubscribe = await hub.subscribe(redis, channel, (message: string) => {
+        if (closed || reply.raw.destroyed || reply.raw.writableEnded) {
+          void closeStream();
+          return;
+        }
+        if (filterTypes) {
+          try {
+            const parsed = JSON.parse(message) as { type?: string };
+            if (parsed.type && !filterTypes.includes(parsed.type)) return;
+          } catch { /* forward unparseable messages */ }
+        }
+        try {
+          reply.raw.write(`data: ${message}\n\n`);
+        } catch {
+          void closeStream();
+        }
+      });
+    } catch (err) {
+      await safeDecr(redis, connKey);
+      throw err;
+    }
+
     reply.hijack();
 
-    const readyEnabled = process.env['EVENT_STREAM_READY_ENABLED'] === 'true';
-    if (readyEnabled) {
-      for (const [name, value] of Object.entries(reply.getHeaders())) {
-        if (value !== undefined) reply.raw.setHeader(name, value);
-      }
+    // Always copy Fastify headers (including CORS headers) before writeHead so
+    // browser EventSource/fetch clients see Access-Control-Allow-Origin even
+    // when EVENT_STREAM_READY_ENABLED is unset.
+    for (const [name, value] of Object.entries(reply.getHeaders())) {
+      if (value !== undefined) reply.raw.setHeader(name, value);
     }
     reply.raw.writeHead(200, {
       'content-type': 'text/event-stream',
@@ -47,37 +222,36 @@ export async function eventsRoutes(app: FastifyInstance): Promise<void> {
       'x-accel-buffering': 'no',
     });
 
-    const subscriber = redis.duplicate();
-    await subscriber.connect();
+    activeClosers.add(closeStream);
 
-    const channel = `grantex:events:${developerId}`;
-    await subscriber.subscribe(channel);
-
-    subscriber.on('message', (_ch: string, message: string) => {
-      if (filterTypes) {
-        try {
-          const parsed = JSON.parse(message) as { type?: string };
-          if (parsed.type && !filterTypes.includes(parsed.type)) return;
-        } catch { /* forward unparseable messages */ }
+    keepalive = setInterval(() => {
+      if (closed || reply.raw.destroyed || reply.raw.writableEnded) {
+        void closeStream();
+        return;
       }
-      reply.raw.write(`data: ${message}\n\n`);
-    });
-
-    const keepalive = setInterval(() => {
-      reply.raw.write(': keepalive\n\n');
+      try {
+        reply.raw.write(': keepalive\n\n');
+      } catch {
+        void closeStream();
+        return;
+      }
       redis.expire(connKey, CONN_COUNTER_TTL_SECONDS).catch(() => { /* transient — next tick refreshes */ });
     }, KEEPALIVE_INTERVAL_MS);
+    keepalive.unref?.();
 
-    request.raw.on('close', async () => {
-      clearInterval(keepalive);
-      await subscriber.unsubscribe(channel);
-      subscriber.disconnect();
-      await safeDecr(redis, connKey);
-    });
+    const onDisconnect = () => {
+      void closeStream();
+    };
+    request.raw.once('close', onDisconnect);
+    request.raw.once('error', onDisconnect);
 
     // A first SSE comment flushes idle response headers through buffering proxies.
-    if (readyEnabled) {
-      reply.raw.write(': connected\n\n');
+    if (process.env['EVENT_STREAM_READY_ENABLED'] === 'true') {
+      try {
+        reply.raw.write(': connected\n\n');
+      } catch {
+        await closeStream();
+      }
     }
   });
 
@@ -97,22 +271,59 @@ export async function eventsRoutes(app: FastifyInstance): Promise<void> {
     }
 
     let filterTypes: string[] | null = null;
-
-    const subscriber = redis.duplicate();
-    await subscriber.connect();
-
     const channel = `grantex:events:${developerId}`;
-    await subscriber.subscribe(channel);
+    let unsubscribe: (() => Promise<void>) | null = null;
+    let pingInterval: NodeJS.Timeout | null = null;
+    let closed = false;
 
-    subscriber.on('message', (_ch: string, message: string) => {
-      if (filterTypes) {
-        try {
-          const parsed = JSON.parse(message) as { type?: string };
-          if (parsed.type && !filterTypes.includes(parsed.type)) return;
-        } catch { /* forward unparseable messages */ }
+    const closeSocket = async (): Promise<void> => {
+      if (closed) return;
+      closed = true;
+      activeClosers.delete(closeSocket);
+      if (pingInterval) {
+        clearInterval(pingInterval);
+        pingInterval = null;
       }
-      socket.send(message);
-    });
+      try {
+        if (unsubscribe) {
+          await unsubscribe();
+          unsubscribe = null;
+        }
+      } catch {
+        /* best-effort unsubscribe */
+      }
+      await safeDecr(redis, connKey);
+      if (socket.readyState === 0 || socket.readyState === 1) {
+        try {
+          socket.close(1001, 'Server shutting down');
+        } catch {
+          /* socket already closing */
+        }
+      }
+    };
+
+    try {
+      unsubscribe = await hub.subscribe(redis, channel, (message: string) => {
+        if (closed || socket.readyState !== 1) return;
+        if (filterTypes) {
+          try {
+            const parsed = JSON.parse(message) as { type?: string };
+            if (parsed.type && !filterTypes.includes(parsed.type)) return;
+          } catch { /* forward unparseable messages */ }
+        }
+        try {
+          socket.send(message);
+        } catch {
+          void closeSocket();
+        }
+      });
+    } catch {
+      await safeDecr(redis, connKey);
+      socket.close(1011, 'Event stream unavailable');
+      return;
+    }
+
+    activeClosers.add(closeSocket);
 
     socket.on('message', (data: Buffer | string) => {
       try {
@@ -123,19 +334,25 @@ export async function eventsRoutes(app: FastifyInstance): Promise<void> {
       } catch { /* ignore invalid messages */ }
     });
 
-    const pingInterval = setInterval(() => {
+    pingInterval = setInterval(() => {
+      if (closed) return;
       if (socket.readyState === 1) {
-        socket.ping();
+        try {
+          socket.ping();
+        } catch {
+          void closeSocket();
+          return;
+        }
         redis.expire(connKey, CONN_COUNTER_TTL_SECONDS).catch(() => { /* transient — next tick refreshes */ });
       }
     }, KEEPALIVE_INTERVAL_MS);
+    pingInterval.unref?.();
 
-    socket.on('close', async () => {
-      clearInterval(pingInterval);
-      await subscriber.unsubscribe(channel);
-      subscriber.disconnect();
-      await safeDecr(redis, connKey);
-    });
+    const onClose = () => {
+      void closeSocket();
+    };
+    socket.once('close', onClose);
+    socket.once('error', onClose);
   });
 }
 

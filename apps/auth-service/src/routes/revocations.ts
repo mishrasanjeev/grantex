@@ -42,6 +42,7 @@ import {
 } from '../lib/revocation-feed/store.js';
 
 const MAX_WAIT_SECONDS = 25;
+const MAX_SSE_BACKPRESSURE_BYTES = 262_144;
 const streamsPerDeveloper = new Map<string, number>();
 
 interface FeedQuery {
@@ -83,9 +84,31 @@ function integerParam(value: string | undefined, name: string, min: number, max:
 }
 
 export async function revocationRoutes(app: FastifyInstance): Promise<void> {
-  // The hub owns timers and a LISTEN connection; a closed server must not
-  // leave them running (tests build and close many servers).
+  const activeStreams = new Set<() => void>();
+
+  // Fastify runs preClose BEFORE server.close() waits for open sockets; ending
+  // hijacked SSE streams here prevents graceful shutdown from hanging until SIGKILL.
+  app.addHook('preClose', async () => {
+    for (const endStream of [...activeStreams]) {
+      try {
+        endStream();
+      } catch {
+        /* socket already closed */
+      }
+    }
+    activeStreams.clear();
+  });
+
+  // The hub owns timers and a LISTEN connection; clean up after server close.
   app.addHook('onClose', async () => {
+    for (const endStream of [...activeStreams]) {
+      try {
+        endStream();
+      } catch {
+        /* socket already closed */
+      }
+    }
+    activeStreams.clear();
     streamsPerDeveloper.clear();
     await resetRevocationFeedHub();
   });
@@ -145,7 +168,7 @@ export async function revocationRoutes(app: FastifyInstance): Promise<void> {
       const pageLimit = limit ?? MAX_PAGE;
       let entries = await readSince(sql, developerId, since, pageLimit);
       if (entries.length === 0 && wait !== null && wait > 0) {
-        entries = await waitForEntries(developerId, since, wait, pageLimit);
+        entries = await waitForEntries(developerId, since, wait, pageLimit, request.raw);
       }
       // The cursor may never run ahead of what this response carried: a page
       // is bounded by `limit`, the settled maximum is not, and a client that
@@ -227,6 +250,9 @@ export async function revocationRoutes(app: FastifyInstance): Promise<void> {
       streamsPerDeveloper.set(developerId, open + 1);
 
       reply.hijack();
+      for (const [name, value] of Object.entries(reply.getHeaders())) {
+        if (value !== undefined) reply.raw.setHeader(name, value);
+      }
       reply.raw.writeHead(200, {
         'content-type': 'text/event-stream',
         'cache-control': 'no-cache',
@@ -240,18 +266,26 @@ export async function revocationRoutes(app: FastifyInstance): Promise<void> {
       let closeStream: () => void = () => {};
       const buffered: FeedEntry[] = [];
       let replayed = false;
-      const write = (event: string, data: unknown): void => {
-        reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      const write = (event: string, data: unknown): boolean => {
+        if (reply.raw.destroyed || reply.raw.writableEnded) {
+          closeStream();
+          return false;
+        }
+        const ok = reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        if (!ok && reply.raw.writableLength > MAX_SSE_BACKPRESSURE_BYTES) {
+          request.log.warn({ feed: 'revocation', developerId, bufferedBytes: reply.raw.writableLength }, 'revocation stream backpressure exceeded; closing');
+          closeStream();
+          reply.raw.end();
+          return false;
+        }
+        return true;
       };
       const send = (entries: FeedEntry[]): void => {
         for (const entry of entries) {
           // Write first, advance after. The cursor is this stream's claim
-          // about what the client has been told, and it used to move before
-          // the write: a `reply.raw.write` that threw left the hub believing
-          // the entries were delivered and this cursor past entries nobody
-          // ever received, while the heartbeat went on reporting the stream
-          // healthy.
-          write('revocation', entry);
+          // about what the client has been told; abort immediately if the peer
+          // is gone or exceeds backpressure so the client replays cleanly.
+          if (!write('revocation', entry)) return;
           if (entry.seq > cursor) cursor = entry.seq;
         }
       };
@@ -267,15 +301,6 @@ export async function revocationRoutes(app: FastifyInstance): Promise<void> {
         try {
           send(batch.entries);
         } catch (err) {
-          // Defence-in-depth, not the guard against a dead socket: measured
-          // under Node 24 against a destroyed peer, an ended response and a
-          // destroyed socket, `write()` returns false every time and never
-          // throws (FINDINGS G-28). A dead or slow peer shows up in the
-          // return value instead, which this route does not yet honour
-          // (FINDINGS G-29). What this covers is a future write path that
-          // does throw — a compression or framing layer, say — and then
-          // ending the stream is right: the client reconnects and replays
-          // from its own cursor.
           request.log.warn({ err, feed: 'revocation', developerId }, 'revocation stream write failed; closing it');
           closeStream();
           reply.raw.end();
@@ -283,27 +308,35 @@ export async function revocationRoutes(app: FastifyInstance): Promise<void> {
       });
 
       // One place that lets a stream go, whichever way it ends: a failed
-      // replay, a closed socket, an error on the socket, or all three for the
-      // same connection. The replay failure used to do its own cleanup and
-      // leave `closed` false, so a later `close` event decremented the
-      // per-developer count a second time and the connection cap drifted
-      // upwards until it stopped meaning anything.
+      // replay, a closed socket, an error on the socket, backpressure, or
+      // server shutdown.
       let closed = false;
       let heartbeat: NodeJS.Timeout | null = null;
+      const shutdownClose = (): void => {
+        closeStream();
+        if (!reply.raw.destroyed && !reply.raw.writableEnded) {
+          reply.raw.end();
+        }
+        if (!reply.raw.destroyed) {
+          reply.raw.destroy();
+        }
+      };
       const close = (): void => {
         closeStream();
       };
       closeStream = (): void => {
         if (closed) return;
         closed = true;
+        activeStreams.delete(shutdownClose);
         if (heartbeat) clearInterval(heartbeat);
         unsubscribe();
         const count = (streamsPerDeveloper.get(developerId) ?? 1) - 1;
         if (count <= 0) streamsPerDeveloper.delete(developerId);
         else streamsPerDeveloper.set(developerId, count);
       };
-      request.raw.on('close', close);
-      request.raw.on('error', close);
+      activeStreams.add(shutdownClose);
+      request.raw.once('close', close);
+      request.raw.once('error', close);
 
       try {
         // Replay this stream's own history, then flush anything the hub
@@ -314,11 +347,13 @@ export async function revocationRoutes(app: FastifyInstance): Promise<void> {
           const page = await readSince(sql, developerId, from, MAX_PAGE);
           if (page.length === 0) break;
           send(page);
+          if (closed) return reply;
           from = page[page.length - 1]!.seq;
           if (page.length < MAX_PAGE) break;
         }
         replayed = true;
         send(buffered.splice(0));
+        if (closed) return reply;
         write('ready', { cursor, serverTime: new Date().toISOString() });
       } catch (err) {
         request.log.error({ err, feed: 'revocation' }, 'revocation stream could not replay');
@@ -331,6 +366,7 @@ export async function revocationRoutes(app: FastifyInstance): Promise<void> {
       // when the feed cannot read, which is what makes a client fail closed.
       const staleAfter = settings.pollMs * 2 + 1_000;
       heartbeat = setInterval(() => {
+        if (closed) return;
         const freshAt = hub.freshAt(developerId);
         if (freshAt > 0 && Date.now() - freshAt <= staleAfter) {
           write('heartbeat', { cursor, freshAt: new Date(freshAt).toISOString() });
@@ -349,14 +385,18 @@ async function waitForEntries(
   since: number,
   waitSeconds: number,
   maxEntries: number,
+  rawRequest?: NodeJS.EventEmitter,
 ): Promise<FeedEntry[]> {
   const hub = getRevocationFeedHub(getSql());
   return new Promise<FeedEntry[]>((resolve) => {
     let settled = false;
+    const onDisconnect = (): void => finish([]);
     const finish = (entries: FeedEntry[]): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      rawRequest?.off('close', onDisconnect);
+      rawRequest?.off('error', onDisconnect);
       unsubscribe();
       resolve(entries);
     };
@@ -364,6 +404,8 @@ async function waitForEntries(
       const fresh = batch.entries.filter((entry) => entry.seq > since).slice(0, maxEntries);
       if (fresh.length > 0) finish(fresh);
     });
+    rawRequest?.once('close', onDisconnect);
+    rawRequest?.once('error', onDisconnect);
     const timer = setTimeout(() => finish([]), waitSeconds * 1_000);
     timer.unref?.();
   });

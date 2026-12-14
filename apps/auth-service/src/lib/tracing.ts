@@ -3,6 +3,7 @@ import { config } from '../config.js';
 import { logger } from './logger.js';
 
 let _initialized = false;
+let _sdk: { shutdown: () => Promise<void> } | null = null;
 
 /**
  * Initialize OpenTelemetry tracing. Only activates if OTEL_EXPORTER_OTLP_ENDPOINT
@@ -37,10 +38,19 @@ export async function initTracing(): Promise<void> {
   });
 
   sdk.start();
+  _sdk = sdk;
+}
 
-  process.on('SIGTERM', () => {
-    sdk.shutdown().catch((err) => logger.error(err, 'OpenTelemetry SDK shutdown error'));
-  });
+/** Flush and stop OpenTelemetry cleanly during coordinated graceful shutdown. */
+export async function shutdownTracing(): Promise<void> {
+  if (!_sdk) return;
+  const sdk = _sdk;
+  _sdk = null;
+  try {
+    await sdk.shutdown();
+  } catch (err) {
+    logger.error(err, 'OpenTelemetry SDK shutdown error');
+  }
 }
 
 /**

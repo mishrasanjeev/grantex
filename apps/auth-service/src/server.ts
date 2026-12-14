@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import { config } from './config.js';
+import { getRedis } from './redis/client.js';
 import rateLimit from '@fastify/rate-limit';
 import { errorsPlugin } from './plugins/errors.js';
 import { authPlugin } from './plugins/auth.js';
@@ -75,7 +76,7 @@ import { decisionAdminRoutes } from './routes/decision-admin.js';
 
 export type AppOptions = {
   logger?: boolean | object;
-  trustProxy?: false | string | string[];
+  trustProxy?: false | number | string | string[];
 };
 
 function defaultLoggerOptions() {
@@ -88,10 +89,20 @@ function defaultLoggerOptions() {
   };
 }
 
+function resolveFastifyTrustProxy(
+  setting: false | number | string | string[],
+): false | string | string[] | ((address: string, hop: number) => boolean) {
+  if (typeof setting === 'number') {
+    const maxHops = setting;
+    return (_address: string, hop: number) => hop < maxHops;
+  }
+  return setting;
+}
+
 export async function buildApp(opts: AppOptions = {}) {
   const app = Fastify({
     logger: opts.logger ?? defaultLoggerOptions(),
-    trustProxy: opts.trustProxy ?? config.trustProxy,
+    trustProxy: resolveFastifyTrustProxy(opts.trustProxy ?? config.trustProxy),
     bodyLimit: 1_048_576,
     genReqId: () => randomUUID(),
   });
@@ -102,6 +113,7 @@ export async function buildApp(opts: AppOptions = {}) {
     max: 5_000,
     timeWindow: '1 minute',
     keyGenerator: (req) => req.ip,
+    ...(config.fastifyRateLimitRedisEnabled ? { redis: getRedis(), skipOnError: true } : {}),
     allowList: (req) => {
       // Skip rate limiting only for JWKS (public key distribution must
       // never be throttled). Other well-known routes, including the
@@ -139,7 +151,9 @@ export async function buildApp(opts: AppOptions = {}) {
     ],
     maxAge: 600,
   });
-  await app.register(websocket);
+  await app.register(websocket, {
+    options: { maxPayload: 65_536 },
+  });
 
   // HTTP security headers. Most are unconditional defaults; CSP and
   // Referrer-Policy are conditional so individual routes can apply

@@ -72,6 +72,11 @@ export const PLAN_RATE_LIMIT_WINDOW_SECONDS = 60;
  * over a minute to fail. A revocation must not wait that long to commit.
  */
 export const CONTAINMENT_LIMITER_TIMEOUT_MS = 500;
+/**
+ * Maximum time non-containment buckets wait for Redis before failing closed
+ * with 503 RATE_LIMIT_UNAVAILABLE instead of hanging 40-60s on a stalled cache.
+ */
+export const DEFAULT_LIMITER_TIMEOUT_MS = 2_000;
 
 const BUCKET_LABEL: Record<Bucket, string> = {
   plan: 'Plan',
@@ -136,7 +141,8 @@ export async function dynamicRateLimitPlugin(app: FastifyInstance): Promise<void
     let local = false;
     try {
       const counted = checkRateLimit(identifier, limit, PLAN_RATE_LIMIT_WINDOW_SECONDS);
-      result = await (bucket === 'containment' ? within(counted, CONTAINMENT_LIMITER_TIMEOUT_MS) : counted);
+      const timeoutMs = bucket === 'containment' ? CONTAINMENT_LIMITER_TIMEOUT_MS : DEFAULT_LIMITER_TIMEOUT_MS;
+      result = await within(counted, timeoutMs);
     } catch (error) {
       if (bucket !== 'containment') {
         // Fail closed: without the shared counter there is no budget to

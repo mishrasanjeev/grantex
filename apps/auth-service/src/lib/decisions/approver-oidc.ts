@@ -50,8 +50,19 @@ function fail(message: string): DecisionError {
 const DISCOVERY_TTL_MS = 3_600_000;
 const JWKS_TTL_MS = 3_600_000;
 const JWKS_REFRESH_COOLDOWN_MS = 30_000;
+const MAX_CACHE_ENTRIES = 500;
 const discoveryCache = new Map<string, { doc: Discovery; fetchedAt: number }>();
 const jwksCache = new Map<string, { keys: JSONWebKeySet; fetchedAt: number }>();
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, maxEntries = MAX_CACHE_ENTRIES): void {
+  if (map.has(key)) map.delete(key);
+  while (map.size >= maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+  map.set(key, value);
+}
 
 /** Clears discovery and key caches (tests). */
 export function clearApproverIdpCaches(): void {
@@ -94,7 +105,7 @@ export async function discover(issuer: string): Promise<Discovery> {
     }
   }
   const valid = doc as Discovery;
-  discoveryCache.set(issuer, { doc: valid, fetchedAt: Date.now() });
+  setBoundedMap(discoveryCache, issuer, { doc: valid, fetchedAt: Date.now() });
   return valid;
 }
 
@@ -107,7 +118,7 @@ async function keysFor(jwksUri: string, kid: string | undefined): Promise<JSONWe
   }
   const doc = await fetchJson(jwksUri) as JSONWebKeySet | null;
   if (!doc || !Array.isArray(doc.keys)) throw fail('Invalid identity provider JWKS');
-  jwksCache.set(jwksUri, { keys: doc, fetchedAt: now });
+  setBoundedMap(jwksCache, jwksUri, { keys: doc, fetchedAt: now });
   return doc;
 }
 
