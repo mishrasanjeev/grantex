@@ -332,6 +332,86 @@ export async function issueAgentGrantVC(params: IssueVCParams, tx?: TxSql): Prom
 
 // ── VC-JWT verification ─────────────────────────────────────────────────────
 
+const VC_JWT_ALLOWED_TYPS = new Set(['JWT', 'vc+jwt', 'application/vc+jwt']);
+const VC_ALLOWED_CREDENTIAL_TYPES = new Set(['AgentGrantCredential', 'AgentPassportCredential']);
+
+export interface StatusListCheckResult {
+  ok: boolean;
+  revoked?: boolean;
+  error?: string;
+}
+
+/**
+ * Verify a StatusList2021Entry revocation bit.
+ *
+ * Always fails closed on malformed credentialStatus entries, out-of-range bit
+ * indexes, corrupt bitstrings, or set revocation bits. When `requirePresent`
+ * is true (used for SD-JWTs carrying a status entry and when
+ * `VC_STRICT_REVOCATION_CHECK=true`), a missing status list row also fails
+ * closed instead of assuming active.
+ */
+export async function checkCredentialStatusList(
+  credentialStatus: unknown,
+  options: { requirePresent?: boolean } = {},
+): Promise<StatusListCheckResult> {
+  if (credentialStatus === undefined || credentialStatus === null) {
+    if (options.requirePresent) {
+      return { ok: false, error: 'Missing credentialStatus' };
+    }
+    return { ok: true };
+  }
+  if (typeof credentialStatus !== 'object' || Array.isArray(credentialStatus)) {
+    return { ok: false, error: 'Invalid credentialStatus entry' };
+  }
+  const statusObj = credentialStatus as Record<string, unknown>;
+  const rawIdx = statusObj['statusListIndex'];
+  if (typeof rawIdx !== 'string' || !/^\d+$/.test(rawIdx)) {
+    return { ok: false, error: 'Invalid statusListIndex' };
+  }
+  const statusListIdx = Number(rawIdx);
+  if (!Number.isSafeInteger(statusListIdx) || statusListIdx < 0) {
+    return { ok: false, error: 'Invalid statusListIndex' };
+  }
+
+  const statusListUrl = statusObj['statusListCredential'];
+  const listIdMatch = typeof statusListUrl === 'string'
+    ? statusListUrl.match(/\/status\/([^/#?]+)/)
+    : null;
+  if (!listIdMatch) {
+    return { ok: false, error: 'Invalid statusListCredential URL' };
+  }
+
+  const listId = listIdMatch[1]!;
+  const sql = getSql();
+  const listRows = await sql`
+    SELECT encoded_list FROM vc_status_lists WHERE id = ${listId}
+  `;
+
+  if (!listRows[0]) {
+    if (options.requirePresent) {
+      return { ok: false, error: 'Credential status list unavailable' };
+    }
+    return { ok: true };
+  }
+
+  let bitstring: Buffer;
+  try {
+    bitstring = decodeBitstring(listRows[0]['encoded_list'] as string);
+  } catch {
+    return { ok: false, error: 'Corrupt credential status list' };
+  }
+
+  const byteIndex = Math.floor(statusListIdx / 8);
+  if (byteIndex < 0 || byteIndex >= bitstring.length) {
+    return { ok: false, error: 'Status list index out of range' };
+  }
+
+  if (getBit(bitstring, statusListIdx)) {
+    return { ok: false, revoked: true, error: 'Credential has been revoked' };
+  }
+  return { ok: true };
+}
+
 export async function verifyAgentGrantVC(vcJwt: string): Promise<VerifyVCResult> {
 
   // Decode first to extract claims without full verification (for error reporting)
@@ -345,23 +425,39 @@ export async function verifyAgentGrantVC(vcJwt: string): Promise<VerifyVCResult>
   const vcId = decoded['jti'] as string | undefined;
   const vcIdFields = vcId !== undefined ? { vcId } : {};
 
-  // Verify signature and expiry
+  // Verify signature, issuer, and expiry
+  let protectedHeader: { typ?: string };
   try {
-    await jwtVerify(vcJwt, resolvePlatformVerificationKey, {
+    const verified = await jwtVerify(vcJwt, resolvePlatformVerificationKey, {
+      issuer: `did:web:${config.didWebDomain}`,
       algorithms: [...SIGNING_ALGORITHMS],
     });
+    protectedHeader = verified.protectedHeader;
   } catch (err) {
+    const code = (err as { code?: string } | null)?.code;
     const message = err instanceof Error ? err.message : 'Verification failed';
-    if (message.includes('exp') || message.includes('expired')) {
+    if (code === 'ERR_JWT_EXPIRED' || message.includes('"exp"') || message.includes('expired')) {
       return { valid: false, ...vcIdFields, expired: true, error: 'Credential expired' };
     }
     return { valid: false, ...vcIdFields, error: message };
   }
 
+  // Reject tokens typed for other Grantex surfaces (e.g., stripped SD-JWTs
+  // carrying `vc+sd-jwt`, grant tokens carrying `at+jwt`, session tokens).
+  if (protectedHeader.typ !== undefined && !VC_JWT_ALLOWED_TYPS.has(protectedHeader.typ)) {
+    return { valid: false, ...vcIdFields, error: 'Invalid credential typ header' };
+  }
+
   // Check structure
   const vc = decoded['vc'] as Record<string, unknown> | undefined;
-  if (!vc) {
+  if (!vc || typeof vc !== 'object' || Array.isArray(vc)) {
     return { valid: false, ...vcIdFields, error: 'Missing vc claim' };
+  }
+  const vcTypes = vc['type'];
+  if (!Array.isArray(vcTypes)
+      || !vcTypes.includes('VerifiableCredential')
+      || !vcTypes.some((t) => typeof t === 'string' && VC_ALLOWED_CREDENTIAL_TYPES.has(t))) {
+    return { valid: false, ...vcIdFields, error: 'Invalid credential type' };
   }
 
   let webauthnVerified = false;
@@ -432,33 +528,16 @@ export async function verifyAgentGrantVC(vcJwt: string): Promise<VerifyVCResult>
   }
 
   // Check revocation via status list
-  const credentialStatus = vc['credentialStatus'] as Record<string, unknown> | undefined;
-  if (credentialStatus) {
-    const statusListIdx = parseInt(credentialStatus['statusListIndex'] as string, 10);
-    const statusListUrl = credentialStatus['statusListCredential'] as string;
-
-    // Extract list ID from URL
-    const listIdMatch = statusListUrl?.match(/\/status\/([^/#]+)/);
-    if (listIdMatch) {
-      const listId = listIdMatch[1]!;
-      const sql = getSql();
-      const listRows = await sql`
-        SELECT encoded_list FROM vc_status_lists WHERE id = ${listId}
-      `;
-
-      if (listRows[0]) {
-        const bitstring = decodeBitstring(listRows[0]['encoded_list'] as string);
-        if (getBit(bitstring, statusListIdx)) {
-          return {
-            valid: false,
-            ...vcIdFields,
-            revoked: true,
-            error: 'Credential has been revoked',
-            payload: decoded as unknown as VCPayload,
-          };
-        }
-      }
-    }
+  const statusCheck = await checkCredentialStatusList(vc['credentialStatus'], {
+    requirePresent: config.vcStrictRevocationCheck,
+  });
+  if (!statusCheck.ok) {
+    return {
+      valid: false,
+      ...vcIdFields,
+      ...(statusCheck.revoked ? { revoked: true, payload: decoded as unknown as VCPayload } : {}),
+      error: statusCheck.error ?? 'Credential status verification failed',
+    };
   }
 
   return {
@@ -490,7 +569,7 @@ export async function revokeVCsByGrantIds(
 
   // Find all active VCs for these grants
   const vcRows = await sql`
-    SELECT id, status_list_id, status_list_idx FROM verifiable_credentials
+    SELECT id, status_list_id, status_list_idx, credential_type FROM verifiable_credentials
     WHERE grant_id = ANY(${grantIds})
       AND developer_id = ${developerId}
       AND status = 'active'
@@ -522,6 +601,20 @@ export async function revokeVCsByGrantIds(
     SET status = 'revoked', revoked_at = NOW()
     WHERE id = ANY(${vcIds})
   `;
+
+  // Keep mpp_passports in sync when any revoked credential is an MPP passport.
+  const passportIds = vcRows
+    .filter((r) => r['credential_type'] === 'AgentPassportCredential')
+    .map((r) => r['id'] as string);
+  if (passportIds.length > 0) {
+    await sql`
+      UPDATE mpp_passports
+      SET status = 'revoked', revoked_at = NOW()
+      WHERE id = ANY(${passportIds})
+        AND developer_id = ${developerId}
+        AND status = 'active'
+    `;
+  }
 }
 
 // ── StatusList2021 credential builder ───────────────────────────────────────

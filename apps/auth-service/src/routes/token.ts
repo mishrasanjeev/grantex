@@ -24,7 +24,7 @@ import {
   verifyPortableWebAuthnEvidence,
   type WebAuthnAssertionEvidence,
 } from '../lib/webauthn-evidence.js';
-import { issueSDJWT } from '../lib/sd-jwt.js';
+import { issueAndPersistSDJWT } from '../lib/sd-jwt.js';
 import { isPlanName, PLAN_LIMITS } from '../lib/plans.js';
 import {
   IssuanceFrozenError,
@@ -637,21 +637,56 @@ export async function tokenRoutes(app: FastifyInstance): Promise<void> {
 
     // SD-JWT issuance (optional)
     let sdJwtCredential: string | undefined;
+    let sdJwtCredentialId: string | undefined;
     if (credentialFormat === 'sd-jwt') {
-      try {
-        const sdResult = await issueSDJWT({
-          grantId,
-          agentDid: authReq['agent_did'] as string,
-          principalId: authReq['principal_id'] as string,
-          developerId,
-          scopes: authReq['scopes'] as string[],
-          expiresAt,
-        });
-        sdJwtCredential = sdResult.sdJwt;
-        emitEvent(developerId, 'sd-jwt.issued', { vcId: sdResult.vcId, grantId }).catch(() => {});
-      } catch {
-        // Best-effort — don't fail the token exchange if SD-JWT issuance fails
+      if (issuanceFreezeEnforced()) {
+        try {
+          const sdResult = await issueForCommittedGrant(sql, {
+            subject: {
+              developerId,
+              grantId,
+              agentIds: [authReq['agent_id'] as string],
+              principalIds: [authReq['principal_id'] as string],
+            },
+            path: 'token',
+            log: request.log,
+          }, (tx) => issueAndPersistSDJWT({
+            grantId,
+            agentDid: authReq['agent_did'] as string,
+            principalId: authReq['principal_id'] as string,
+            developerId,
+            scopes: authReq['scopes'] as string[],
+            expiresAt,
+          }, tx));
+          if (sdResult !== null) {
+            sdJwtCredential = sdResult.sdJwt;
+            sdJwtCredentialId = sdResult.vcId;
+          }
+        } catch (err) {
+          if (err instanceof IssuanceFrozenError) {
+            const refusal = issuanceRefusal(err)!;
+            return reply.status(refusal.statusCode).send({ ...refusal.body, requestId: request.id });
+          }
+        }
+      } else {
+        try {
+          const sdResult = await issueAndPersistSDJWT({
+            grantId,
+            agentDid: authReq['agent_did'] as string,
+            principalId: authReq['principal_id'] as string,
+            developerId,
+            scopes: authReq['scopes'] as string[],
+            expiresAt,
+          });
+          sdJwtCredential = sdResult.sdJwt;
+          sdJwtCredentialId = sdResult.vcId;
+        } catch {
+          // Best-effort — don't fail the token exchange if SD-JWT issuance fails
+        }
       }
+    }
+    if (sdJwtCredentialId) {
+      emitEvent(developerId, 'sd-jwt.issued', { vcId: sdJwtCredentialId, grantId }).catch(() => {});
     }
 
     // Agent Passport issuance (optional) — routes to POST /v1/passport/issue internally

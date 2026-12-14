@@ -263,7 +263,7 @@ describe('POST /v1/passport/issue and the freeze', () => {
     expect(position('INSERT INTO verifiable_credentials')).toBeGreaterThanOrEqual(0);
   });
 
-  it('with the stop off, writes on the pool as it always did, with no transaction around the two rows', async () => {
+  it('with the stop off, writes both passport and credential rows atomically in one transaction without reading the freeze', async () => {
     vi.stubEnv('EMERGENCY_STOP_ENABLED', 'false');
     install();
     const inner = sqlMock.getMockImplementation()!;
@@ -277,9 +277,10 @@ describe('POST /v1/passport/issue and the freeze', () => {
     });
     const res = await app.inject({ method: 'POST', url: '/v1/passport/issue', headers: authHeader(), payload });
     expect(res.statusCode).toBe(500);
-    // The passport row was its own write, so it is not rolled back with the
-    // credential's: the behaviour of the route before the lockout existed.
-    expect(sqlMock.begin).not.toHaveBeenCalled();
+    // Both inserts run inside sql.begin so a credential failure rolls back the
+    // passport row atomically, while the freeze table is not read when off.
+    expect(sqlMock.begin).toHaveBeenCalledTimes(1);
+    expect(position('issuance_freezes')).toBe(-1);
     expect(position('INSERT INTO mpp_passports')).toBeGreaterThanOrEqual(0);
     expect(position('INSERT INTO verifiable_credentials')).toBeGreaterThan(position('INSERT INTO mpp_passports'));
   });

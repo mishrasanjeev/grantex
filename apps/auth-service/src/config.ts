@@ -249,6 +249,22 @@ export const config = {
    * active SSO sessions are always revoked unconditionally).
    */
   get scimDeprovisionRevokesGrants() { return process.env['SCIM_DEPROVISION_REVOKES_GRANTS'] === 'true'; },
+  /**
+   * When enabled, VC-JWT verification fails closed if credentialStatus is
+   * omitted or the referenced status list row is missing (malformed indexes,
+   * out-of-range indexes, and set revocation bits always fail closed).
+   */
+  get vcStrictRevocationCheck() { return process.env['VC_STRICT_REVOCATION_CHECK'] === 'true'; },
+  /**
+   * When enabled, POST /v1/consent-bundles requires an existing active grantId
+   * instead of minting a fresh grant directly with only a developer API key.
+   */
+  get consentBundlesRequireExistingGrant() { return process.env['CONSENT_BUNDLES_REQUIRE_EXISTING_GRANT'] === 'true'; },
+  /**
+   * When enabled, POST /v1/grants/delegate enforces the tenant plan's active
+   * grant limit before creating a delegated child grant.
+   */
+  get delegateEnforceGrantQuota() { return process.env['DELEGATE_ENFORCE_GRANT_QUOTA'] === 'true'; },
   get agentConsentRetentionGuardEnabled() { return process.env['AGENT_CONSENT_RETENTION_GUARD_ENABLED'] === 'true'; },
   /**
    * Read `delivery: 'reference'` on POST /v1/vault/credentials/exchange and hand out a

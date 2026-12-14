@@ -700,4 +700,57 @@ describe('POST /v1/passport/:id/revoke', () => {
 
     expect(res.statusCode).toBe(401);
   });
+
+  it('rejects passport issuance when budget currency mismatches maxTransactionAmount currency (M-02)', async () => {
+    seedAuth();
+    sqlMock.mockResolvedValueOnce([{ id: TEST_AGENT.id, did: TEST_AGENT.did }]);
+    sqlMock.mockResolvedValueOnce([TEST_GRANT_WITH_MPP_SCOPES]);
+    sqlMock.mockResolvedValueOnce([{ remaining_budget: '500.0000', currency: 'USD' }]);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/passport/issue',
+      headers: authHeader(),
+      payload: {
+        agentId: TEST_AGENT.id,
+        grantId: 'grnt_MPP01',
+        allowedMPPCategories: ['inference'],
+        maxTransactionAmount: { amount: 100, currency: 'EUR' },
+      },
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ code: 'CURRENCY_MISMATCH' });
+  });
+
+  it('emits JsonWebSignature2020 proof matching the JWT signing key kid (M-02)', async () => {
+    const { decodeProtectedHeader } = await import('jose');
+    seedAuth();
+    sqlMock.mockResolvedValueOnce([{ id: TEST_AGENT.id, did: TEST_AGENT.did }]);
+    sqlMock.mockResolvedValueOnce([TEST_GRANT_WITH_MPP_SCOPES]);
+    sqlMock.mockResolvedValueOnce([]);
+    sqlMock.mockResolvedValueOnce([{ id: 'vcsl_PP01', nextIndex: 0, next_index: 0 }]);
+    sqlMock.mockResolvedValueOnce([]);
+    sqlMock.mockResolvedValueOnce([]);
+    sqlMock.mockResolvedValueOnce([]);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/passport/issue',
+      headers: authHeader(),
+      payload: {
+        agentId: TEST_AGENT.id,
+        grantId: 'grnt_MPP01',
+        allowedMPPCategories: ['inference'],
+        maxTransactionAmount: { amount: 100, currency: 'USDC' },
+      },
+    });
+
+    expect(res.statusCode).toBe(201);
+    const { credential } = res.json();
+    expect(credential.proof.type).toBe('JsonWebSignature2020');
+    const hdr = decodeProtectedHeader(credential.proof.proofValue);
+    expect(credential.proof.verificationMethod).toBe(`did:web:grantex.dev#${hdr.kid}`);
+  });
 });
+

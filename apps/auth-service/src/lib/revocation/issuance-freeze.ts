@@ -63,7 +63,9 @@ export type IssuancePath =
   | 'oauth_code'
   | 'oauth_refresh'
   | 'oauth_token_exchange'
-  | 'token_exchange';
+  | 'token_exchange'
+  | 'decision_request'
+  | 'decision_approve';
 
 /**
  * What a request would issue under. Every field is matched against the freeze

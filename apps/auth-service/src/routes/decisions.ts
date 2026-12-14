@@ -66,6 +66,7 @@ import {
   type Sql,
 } from '../lib/decisions/store.js';
 import { signDecisionGrant, verifyDecisionGrantSignature } from '../lib/decisions/token.js';
+import { issuanceRefusal } from '../lib/revocation/issuance-freeze.js';
 
 type Stage = 'request' | 'release' | 'consume' | 'case';
 
@@ -386,6 +387,8 @@ export async function decisionsRoutes(app: FastifyInstance): Promise<void> {
         approvalPage,
       });
     } catch (err) {
+      const refusal = issuanceRefusal(err);
+      if (refusal) return reply.status(refusal.statusCode).send({ ...refusal.body, requestId: request.id });
       if (err instanceof DecisionError) return sendDecisionError(reply, request, 'request', err);
       throw err;
     }

@@ -553,4 +553,24 @@ describe('decision grant routes', () => {
       expect(ok.json()).toMatchObject({ confidentialClient: true, redirectUri: 'https://grantex.dev/decisions/callback', createdBy: 'ops@example.com' });
     });
   });
+
+  it('returns 403 ISSUANCE_FROZEN when createDecisionRequest hits an emergency-stop freeze (M-01)', async () => {
+    const { IssuanceFrozenError } = await import('../src/lib/revocation/issuance-freeze.js');
+    vi.mocked(store.createDecisionRequest).mockRejectedValueOnce(
+      new IssuanceFrozenError(
+        { id: 'frz_01', scopeType: 'agent', scopeId: 'ag_01', stopId: 'stop_01' },
+        'decision_request',
+      ),
+    );
+    seedAuth();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/decisions/requests',
+      headers: authHeader(),
+      payload: { action: ACTION, connector: 'acme_kyb', caseVersion: 'v1', agentId: 'ag_01', ...REVIEW },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toMatchObject({ code: 'ISSUANCE_FROZEN' });
+  });
 });
+

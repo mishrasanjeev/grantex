@@ -72,6 +72,8 @@ describe('POST /v1/grants/delegate', () => {
     sqlMock.mockResolvedValueOnce([ACTIVE_PARENT_ROW]);
     // Sub-agent lookup
     sqlMock.mockResolvedValueOnce([SUB_AGENT]);
+    // Policy evaluation lookup
+    sqlMock.mockResolvedValueOnce([]);
     // Shared delegate/revoke advisory lock
     sqlMock.mockResolvedValueOnce([]);
     // Parent grant lock/re-check inside child insert transaction
@@ -121,6 +123,7 @@ describe('POST /v1/grants/delegate', () => {
     mockRedis.get.mockResolvedValue(null);
     sqlMock.mockResolvedValueOnce([ACTIVE_PARENT_ROW]);
     sqlMock.mockResolvedValueOnce([SUB_AGENT]);
+    sqlMock.mockResolvedValueOnce([]); // policy evaluation
     sqlMock.mockResolvedValueOnce([]); // shared delegate/revoke advisory lock
     sqlMock.mockResolvedValueOnce([]); // locked parent re-check no longer active
 
@@ -138,7 +141,7 @@ describe('POST /v1/grants/delegate', () => {
 
     expect(res.statusCode).toBe(400);
     expect(res.json().message).toContain('no longer active');
-    expect(sqlMock).toHaveBeenCalledTimes(5);
+    expect(sqlMock).toHaveBeenCalledTimes(6);
   });
 
   it('does not delegate after the sub-agent is suspended during the request', async () => {
@@ -147,6 +150,7 @@ describe('POST /v1/grants/delegate', () => {
       seedAuth();
       sqlMock.mockResolvedValueOnce([{ ...ACTIVE_PARENT_ROW, agent_status: 'active' }]);
       sqlMock.mockResolvedValueOnce([SUB_AGENT]);
+      sqlMock.mockResolvedValueOnce([]); // policy evaluation
       sqlMock.mockResolvedValueOnce([]); // shared grant lock
       sqlMock.mockResolvedValueOnce([]); // sub-agent is no longer active
 
@@ -354,6 +358,8 @@ describe('POST /v1/grants/delegate', () => {
     sqlMock.mockResolvedValueOnce([ACTIVE_PARENT_ROW]);
     // Sub-agent lookup
     sqlMock.mockResolvedValueOnce([SUB_AGENT]);
+    // Policy evaluation lookup
+    sqlMock.mockResolvedValueOnce([]);
     // Shared delegate/revoke advisory lock
     sqlMock.mockResolvedValueOnce([]);
     // Parent grant lock/re-check
@@ -413,6 +419,8 @@ describe('POST /v1/grants/delegate', () => {
     sqlMock.mockResolvedValueOnce([ACTIVE_PARENT_ROW]);
     // Sub-agent lookup
     sqlMock.mockResolvedValueOnce([SUB_AGENT]);
+    // Policy evaluation lookup
+    sqlMock.mockResolvedValueOnce([]);
     // Shared delegate/revoke advisory lock
     sqlMock.mockResolvedValueOnce([]);
     // Parent grant lock/re-check
@@ -472,6 +480,8 @@ describe('POST /v1/grants/delegate', () => {
     sqlMock.mockResolvedValueOnce([ACTIVE_PARENT_ROW]);
     // Sub-agent lookup
     sqlMock.mockResolvedValueOnce([SUB_AGENT]);
+    // Policy evaluation lookup
+    sqlMock.mockResolvedValueOnce([]);
     // Shared delegate/revoke advisory lock
     sqlMock.mockResolvedValueOnce([]);
     // Parent grant lock/re-check
@@ -500,6 +510,69 @@ describe('POST /v1/grants/delegate', () => {
 
     expect(res.statusCode).toBe(500);
   });
+
+  it('denies delegation when a tenant policy matches with deny effect (H-02)', async () => {
+    seedAuth();
+    mockRedis.get.mockResolvedValue(null);
+    sqlMock.mockResolvedValueOnce([ACTIVE_PARENT_ROW]);
+    sqlMock.mockResolvedValueOnce([SUB_AGENT]);
+    sqlMock.mockResolvedValueOnce([{
+      id: 'pol_DENY01',
+      name: 'block-delegation-read',
+      effect: 'deny',
+      priority: 100,
+      agent_id: SUB_AGENT.id,
+      principal_id: null,
+      scopes: ['read'],
+      time_of_day_start: null,
+      time_of_day_end: null,
+    }]);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/grants/delegate',
+      headers: authHeader(),
+      payload: {
+        parentGrantToken: parentToken,
+        subAgentId: SUB_AGENT.id,
+        scopes: ['read'],
+      },
+    });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toMatchObject({ code: 'POLICY_DENIED' });
+  });
+
+  it('rejects delegation when parent audience is not in sub-agent resource_servers (H-02)', async () => {
+    const audParent = await signGrantToken({
+      sub: 'user_123',
+      agt: TEST_AGENT.did,
+      dev: TEST_DEVELOPER.id,
+      scp: ['read'],
+      aud: 'https://api-a.example.com',
+      jti: 'tok_AUD_PARENT',
+      grnt: 'grnt_AUD_PARENT',
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    });
+    seedAuth();
+    mockRedis.get.mockResolvedValue(null);
+    sqlMock.mockResolvedValueOnce([ACTIVE_PARENT_ROW]);
+    sqlMock.mockResolvedValueOnce([{ ...SUB_AGENT, resource_servers: ['https://api-b.example.com'] }]);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/grants/delegate',
+      headers: authHeader(),
+      payload: {
+        parentGrantToken: audParent,
+        subAgentId: SUB_AGENT.id,
+        scopes: ['read'],
+      },
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ code: 'INVALID_AUDIENCE' });
+  });
 });
 
 // SPEC §9 requires a developer-configurable delegation depth limit (default 3,
@@ -524,6 +597,7 @@ describe('POST /v1/grants/delegate — delegation depth limit', () => {
     mockRedis.get.mockResolvedValue(null);
     sqlMock.mockResolvedValueOnce([ACTIVE_PARENT_ROW]);       // parent token check
     sqlMock.mockResolvedValueOnce([SUB_AGENT]);               // sub-agent lookup
+    sqlMock.mockResolvedValueOnce([]);                        // policy evaluation
     sqlMock.mockResolvedValueOnce([]);                        // advisory lock
     sqlMock.mockResolvedValueOnce([{ id: 'grnt_DEPTH' }]);    // parent re-check
     sqlMock.mockResolvedValueOnce([]);                        // INSERT grants

@@ -868,3 +868,137 @@ describe('POST /v1/consent-bundles/:bundleId/revoke', () => {
     expect(res.json().data.status).toBe('revoked');
   });
 });
+
+describe('Consent bundle hardening regressions (C-05)', () => {
+  let c05App: FastifyInstance;
+
+  beforeAll(async () => {
+    c05App = await buildTestApp();
+  });
+
+  it('denies bundle creation when a tenant policy matches with deny effect', async () => {
+    seedAuth();
+    sqlMock.mockResolvedValueOnce([{ id: TEST_AGENT.id, did: TEST_AGENT.did, scopes: ['read'], key_thumbprint: null }]);
+    sqlMock.mockResolvedValueOnce([{
+      id: 'pol_CB_DENY',
+      name: 'deny-offline-read',
+      effect: 'deny',
+      priority: 100,
+      agent_id: TEST_AGENT.id,
+      principal_id: null,
+      scopes: ['read'],
+      time_of_day_start: null,
+      time_of_day_end: null,
+    }]);
+
+    const res = await c05App.inject({
+      method: 'POST',
+      url: '/v1/consent-bundles',
+      headers: authHeader(),
+      payload: { agentId: TEST_AGENT.id, userId: 'user_123', scopes: ['read'] },
+    });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toMatchObject({ code: 'POLICY_DENIED' });
+  });
+
+  it('requires an existing grantId when CONSENT_BUNDLES_REQUIRE_EXISTING_GRANT=true', async () => {
+    vi.stubEnv('CONSENT_BUNDLES_REQUIRE_EXISTING_GRANT', 'true');
+    try {
+      seedAuth();
+      sqlMock.mockResolvedValueOnce([{ id: TEST_AGENT.id, did: TEST_AGENT.did, scopes: ['read'], key_thumbprint: null }]);
+
+      const res = await c05App.inject({
+        method: 'POST',
+        url: '/v1/consent-bundles',
+        headers: authHeader(),
+        payload: { agentId: TEST_AGENT.id, userId: 'user_123', scopes: ['read'] },
+      });
+
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ code: 'GRANT_REQUIRED' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('binds cnf.jkt and aud onto created consent bundle grant tokens', async () => {
+    const { decodeJwt } = await import('jose');
+    seedAuth();
+    sqlMock.mockResolvedValueOnce([{
+      id: TEST_AGENT.id,
+      did: TEST_AGENT.did,
+      scopes: ['read'],
+      key_thumbprint: 'jkt_AGENT_THUMBPRINT_01',
+      resource_servers: ['https://merchant.example'],
+    }]);
+    sqlMock.mockResolvedValueOnce([]); // policies
+    sqlMock.mockResolvedValueOnce([{ plan: 'pro', status: 'active' }]); // subscription
+    sqlMock.mockResolvedValueOnce([{ count: 0 }]); // grant count
+    sqlMock.mockResolvedValueOnce([]); // INSERT grants
+    sqlMock.mockResolvedValueOnce([]); // INSERT grant_tokens
+    sqlMock.mockResolvedValueOnce([]); // INSERT consent_bundles
+
+    const res = await c05App.inject({
+      method: 'POST',
+      url: '/v1/consent-bundles',
+      headers: authHeader(),
+      payload: {
+        agentId: TEST_AGENT.id,
+        userId: 'user_123',
+        scopes: ['read'],
+        audience: 'https://merchant.example',
+      },
+    });
+
+    expect(res.statusCode).toBe(201);
+    const claims = decodeJwt(res.json().data.grantToken);
+    expect(claims['cnf']).toEqual({ jkt: 'jkt_AGENT_THUMBPRINT_01' });
+    expect(claims['aud']).toBe('https://merchant.example');
+  });
+
+  it('reports suspended grants as revoked on revocation-status and blocks refresh for inactive agents', async () => {
+    seedAuth();
+    sqlMock.mockResolvedValueOnce([{
+      id: 'bundle_SUSP01',
+      status: 'active',
+      revoked_at: null,
+      revoked_by: null,
+      grant_id: 'grnt_SUSP01',
+      checkpoint_at: new Date().toISOString(),
+      grant_status: 'suspended',
+    }]);
+    const statusRes = await c05App.inject({
+      method: 'GET',
+      url: '/v1/consent-bundles/bundle_SUSP01/revocation-status',
+      headers: authHeader(),
+    });
+    expect(statusRes.statusCode).toBe(200);
+    expect(statusRes.json().data).toMatchObject({ grantRevoked: true, grantStatus: 'suspended' });
+
+    seedAuth();
+    sqlMock.mockResolvedValueOnce([{
+      id: 'bundle_INACT01',
+      agent_id: TEST_AGENT.id,
+      grant_id: 'grnt_INACT01',
+      user_id: 'user_123',
+      scopes: ['read'],
+      offline_ttl: '24h',
+      offline_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+      status: 'active',
+      agent_did: TEST_AGENT.did,
+      agent_status: 'suspended',
+      key_thumbprint: null,
+      grant_status: 'active',
+      grant_audience: null,
+    }]);
+    const refreshRes = await c05App.inject({
+      method: 'POST',
+      url: '/v1/consent-bundles/bundle_INACT01/refresh',
+      headers: authHeader(),
+    });
+    expect(refreshRes.statusCode).toBe(409);
+    expect(refreshRes.json()).toMatchObject({ code: 'AGENT_INACTIVE' });
+  });
+});
+

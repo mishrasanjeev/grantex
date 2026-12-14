@@ -7,6 +7,8 @@ import { narrowToolsAuthorizationDetails, purposeOfToolsAuthorizationDetails } f
 import { emitEvent } from '../lib/events.js';
 import { issueAgentGrantVC } from '../lib/vc.js';
 import { checkActiveGrantToken } from '../lib/active-grant-token.js';
+import { getPolicyBackend } from '../lib/policy-backend.js';
+import { PLAN_LIMITS, resolveEffectivePlan } from '../lib/plans.js';
 import {
   IssuanceFrozenError,
   assertIssuanceOpen,
@@ -167,7 +169,7 @@ export async function delegateRoutes(app: FastifyInstance): Promise<void> {
 
     // Look up sub-agent
     const agentRows = await sql`
-      SELECT id, did, scopes, key_thumbprint
+      SELECT id, did, scopes, key_thumbprint, resource_servers
       FROM agents
       WHERE id = ${subAgentId} AND developer_id = ${developerId} AND status = 'active'
     `;
@@ -183,6 +185,62 @@ export async function delegateRoutes(app: FastifyInstance): Promise<void> {
         code: 'INVALID_SCOPE',
         requestId: request.id,
       });
+    }
+    const registeredResourceServers = Array.isArray(subAgent['resource_servers'])
+      ? subAgent['resource_servers'] as string[]
+      : [];
+    if (typeof parentClaims.aud === 'string' && parentClaims.aud.length > 0
+        && registeredResourceServers.length > 0
+        && !registeredResourceServers.includes(parentClaims.aud)) {
+      return reply.status(400).send({
+        message: 'Parent grant audience is not permitted for the sub-agent',
+        code: 'INVALID_AUDIENCE',
+        requestId: request.id,
+      });
+    }
+
+    // Evaluate tenant policy backend for the delegated grant (fail closed on deny).
+    const delegationDepth = parentDepth + 1;
+    const policyDecision = await getPolicyBackend().evaluate({
+      agentId: subAgentId,
+      principalId: parentClaims.sub,
+      scopes,
+      developerId,
+      grant: {
+        id: parentGrnt,
+        delegationDepth,
+      },
+    });
+    if (policyDecision.effect === 'deny') {
+      return reply.status(403).send({
+        message: policyDecision.reason ?? 'Delegation denied by policy',
+        code: 'POLICY_DENIED',
+        requestId: request.id,
+      });
+    }
+
+    if (config.delegateEnforceGrantQuota) {
+      const subRows = await sql`
+        SELECT plan, status FROM subscriptions WHERE developer_id = ${developerId}
+      `;
+      const plan = resolveEffectivePlan(
+        subRows[0] as { plan?: string; status?: string } | undefined,
+      );
+      const limit = PLAN_LIMITS[plan].grants;
+      if (Number.isFinite(limit)) {
+        const countRows = await sql`
+          SELECT COUNT(*)::int AS count FROM grants
+          WHERE developer_id = ${developerId} AND status = 'active'
+        `;
+        const currentCount = Number(countRows[0]?.['count'] ?? 0);
+        if (currentCount >= limit) {
+          return reply.status(402).send({
+            message: `Plan limit reached: ${plan} plan allows up to ${limit} active grants. Upgrade at /v1/billing/checkout.`,
+            code: 'PLAN_LIMIT_EXCEEDED',
+            requestId: request.id,
+          });
+        }
+      }
     }
 
     // Compute expiry: min(parent exp, now + expiresIn)
@@ -233,7 +291,6 @@ export async function delegateRoutes(app: FastifyInstance): Promise<void> {
     const grantId = newGrantId();
     const jti = newTokenId();
     const refreshId = newRefreshTokenId();
-    const delegationDepth = parentDepth + 1;
 
     const refreshExpiresAt = new Date(Math.min(now + 30 * 86400 * 1000, expiresAt.getTime()));
 
@@ -271,11 +328,15 @@ export async function delegateRoutes(app: FastifyInstance): Promise<void> {
       const tx = _tx as unknown as TxSql;
       await tx`SELECT pg_advisory_xact_lock(hashtextextended(${developerId}, 4))`;
       // A lifecycle change takes this lock before sweeping grants. Re-read
-      // the sub-agent after it, so a delegation cannot land after the sweep.
+      // the sub-agent after it, so a delegation cannot land after the sweep
+      // or bind to a key thumbprint rotated concurrently.
       if (config.agentLifecycleStatesEnabled) {
         const activeSubAgent = await tx`
           SELECT id FROM agents
-          WHERE id = ${subAgentId} AND developer_id = ${developerId} AND status = 'active'
+          WHERE id = ${subAgentId}
+            AND developer_id = ${developerId}
+            AND status = 'active'
+            AND key_thumbprint IS NOT DISTINCT FROM ${(subAgent['key_thumbprint'] as string | null) ?? null}
         `;
         if (!activeSubAgent[0]) {
           subAgentInactive = true;
@@ -300,10 +361,11 @@ export async function delegateRoutes(app: FastifyInstance): Promise<void> {
           return;
         }
       }
-      // Serialize against cascade revocation. If revocation wins the lock,
-      // this query re-checks the updated row and no child is created. If
-      // delegation wins, the revoker waits and its recursive CTE sees this
-      // newly inserted child.
+      // Serialize against cascade revocation, individual parent token
+      // revocation, and parent agent suspension/deactivation. If revocation
+      // wins the lock, this query re-checks the updated row and no child is
+      // created. If delegation wins, the revoker waits and its recursive CTE
+      // sees this newly inserted child.
       const lockedParent = await tx`
         SELECT id
         FROM grants
@@ -312,6 +374,19 @@ export async function delegateRoutes(app: FastifyInstance): Promise<void> {
           AND protocol = 'grantex-v1'
           AND status = 'active'
           AND expires_at > NOW()
+          AND EXISTS (
+            SELECT 1 FROM grant_tokens pgt
+            WHERE pgt.grant_id = grants.id
+              AND pgt.jti = ${parentClaims.jti}
+              AND pgt.is_revoked = FALSE
+              AND pgt.expires_at > NOW()
+          )
+          AND EXISTS (
+            SELECT 1 FROM agents pa
+            WHERE pa.id = grants.agent_id
+              AND pa.developer_id = grants.developer_id
+              AND pa.status = 'active'
+          )
         FOR UPDATE
       `;
       if (!lockedParent[0]) return;

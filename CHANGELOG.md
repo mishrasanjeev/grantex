@@ -6,6 +6,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Security - VC/SD-JWT revocation, consent bundles, delegation, passports, decisions, and DPoP
+- Enforce `typ`, `iss`, and `vc.type` checks plus fail-closed StatusList2021
+  revocation lookup in `verifyVC()` and `verifySDJWT()`, fix the `ERR_JWT_EXPIRED`
+  classification bug, persist issued SD-JWT credentials with StatusList2021
+  entries under issuance-freeze protection, synchronize `mpp_passports`
+  revocation inside `revokeVCsByGrantIds()`, and add `VC_STRICT_REVOCATION_CHECK`
+  (default `false`).
+- Harden offline consent bundles (`routes/consent-bundles.ts`) with policy
+  backend evaluation, `cnf.jkt` and `aud` binding, `maxGrantLifetimeSeconds` and
+  plan grant quota enforcement, optional `grantId` binding plus
+  `CONSENT_BUNDLES_REQUIRE_EXISTING_GRANT` (default `false`), `suspended` status
+  reporting on `offline-sync` and `revocation-status`, active-agent/TTL checks
+  on `/refresh`, and atomic `revokeGrantInTx` with post-commit revocation
+  publishing on `/revoke`.
+- Harden `POST /v1/grants/delegate` with policy backend evaluation
+  (`403 POLICY_DENIED`), sub-agent `resource_servers` audience validation
+  (`400 INVALID_AUDIENCE`), optional `DELEGATE_ENFORCE_GRANT_QUOTA`
+  (default `false`), and transactional parent `grant_tokens`, parent agent
+  active status, and sub-agent `key_thumbprint` verification.
+- Harden MPP passport issuance and revocation (`routes/passport.ts`) with
+  null-body validation, active-agent checks, budget currency matching
+  (`400 CURRENCY_MISMATCH`), `JsonWebSignature2020` proof metadata with signing
+  `kid` `verificationMethod`, and atomic tenant-scoped transactions.
+- Enforce issuance-freeze checks (`assertIssuanceOpen`) on decision-grant
+  request and approval flows, auto-supersede expired open
+  `(developer_id, action_hash, case_version)` decision requests before insert,
+  merge per-IdP `acr_values` into `StepUpPolicy`, and extend DPoP replay cache
+  TTL to `DPOP_MAX_AGE_SECONDS + DPOP_CLOCK_SKEW_SECONDS + 5`.
+
 ### Security - WebAuthn action binding, consent verification, principal UI, and JWT typ enforcement
 - Bind WebAuthn consent assertions to the requested action (`approve` or `deny`)
   and a single-use browser-held `consentProof` token (`X-Grantex-Consent-Proof`),

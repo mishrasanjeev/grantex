@@ -781,7 +781,13 @@ const validAuthRequest = {
 };
 
 describe('POST /v1/token with credentialFormat=sd-jwt', () => {
-  it('returns sdJwtCredential when credentialFormat=sd-jwt', async () => {
+  it('returns persisted revocable sdJwtCredential when credentialFormat=sd-jwt', async () => {
+    const { gzipSync } = await import('node:zlib');
+    const emptyList = gzipSync(Buffer.alloc(16384, 0)).toString('base64url');
+    const revokedListBytes = Buffer.alloc(16384, 0);
+    revokedListBytes[0] = 0x80; // index 0 revoked (MSB first per StatusList2021)
+    const revokedList = gzipSync(revokedListBytes).toString('base64url');
+
     seedAuth();
     sqlMock.mockResolvedValueOnce([validAuthRequest]);  // Auth request lookup
     sqlMock.mockResolvedValueOnce([]);  // INSERT grants
@@ -789,6 +795,8 @@ describe('POST /v1/token with credentialFormat=sd-jwt', () => {
     sqlMock.mockResolvedValueOnce([]);  // INSERT refresh_tokens
     sqlMock.mockResolvedValueOnce([]);  // UPDATE auth_requests
     sqlMock.mockResolvedValueOnce([]);  // Budget check
+    sqlMock.mockResolvedValueOnce([{ id: 'vcsl_SDJWT01', allocated_index: 0 }]); // StatusList2021 slot
+    sqlMock.mockResolvedValueOnce([]);  // INSERT verifiable_credentials
 
     const res = await app.inject({
       method: 'POST',
@@ -810,10 +818,48 @@ describe('POST /v1/token with credentialFormat=sd-jwt', () => {
     // Should not have verifiableCredential (that's for vc-jwt)
     expect(body.verifiableCredential).toBeUndefined();
 
-    // Verify it can be verified
+    // Verify it succeeds when its StatusList2021 bit is clear
+    sqlMock.mockResolvedValueOnce([{ encoded_list: emptyList }]);
     const verifyResult = await verifySDJWT(body.sdJwtCredential as string);
     expect(verifyResult.valid).toBe(true);
     expect(verifyResult.disclosedClaims!['principalId']).toBe('user_sd_456');
+
+    // Verify it fails closed when its StatusList2021 bit is set (revoked)
+    sqlMock.mockResolvedValueOnce([{ encoded_list: revokedList }]);
+    const revokedResult = await verifySDJWT(body.sdJwtCredential as string);
+    expect(revokedResult.valid).toBe(false);
+    expect(revokedResult.error).toContain('revoked');
+
+    // Verify stripping ~disclosures and presenting to verifyAgentGrantVC fails (typ confusion blocked)
+    const { verifyAgentGrantVC } = await import('../src/lib/vc.js');
+    const strippedJwt = sdJwtParts[0]!;
+    const strippedResult = await verifyAgentGrantVC(strippedJwt);
+    expect(strippedResult.valid).toBe(false);
+    expect(strippedResult.error).toContain('typ header');
+  });
+
+  it('rejects a VC-JWT presented with a trailing ~ to verifySDJWT (cross-format confusion)', async () => {
+    const { getKeyPair } = await import('../src/lib/crypto.js');
+    const { SignJWT } = await import('jose');
+    const { privateKey, kid } = getKeyPair();
+    const vcJwt = await new SignJWT({
+      vc: {
+        '@context': ['https://www.w3.org/ns/credentials/v2'],
+        type: ['VerifiableCredential', 'AgentGrantCredential'],
+        credentialSubject: { id: 'did:test:agent', _sd: [] },
+      },
+    })
+      .setProtectedHeader({ alg: 'RS256', kid, typ: 'JWT' })
+      .setIssuer('did:web:grantex.dev')
+      .setSubject('did:test:agent')
+      .setJti('vc_CONFUSED')
+      .setIssuedAt()
+      .setExpirationTime(Math.floor(Date.now() / 1000) + 3600)
+      .sign(privateKey);
+
+    const res = await verifySDJWT(`${vcJwt}~`);
+    expect(res.valid).toBe(false);
+    expect(res.error).toContain('typ header');
   });
 
   it('does not return sdJwtCredential for credentialFormat=vc-jwt', async () => {

@@ -243,6 +243,87 @@ describe('verifyAgentGrantVC', () => {
     expect(result.valid).toBe(false);
     expect(result.expired).toBe(true);
   });
+
+  it('rejects untrusted issuer and unsupported vc.type (C-07)', async () => {
+    const { privateKey, kid } = getKeyPair();
+    const { SignJWT } = await import('jose');
+    const wrongIss = await new SignJWT({
+      vc: {
+        '@context': ['https://www.w3.org/ns/credentials/v2'],
+        type: ['VerifiableCredential', 'AgentGrantCredential'],
+        credentialSubject: { id: 'did:test:agent' },
+      },
+    })
+      .setProtectedHeader({ alg: 'RS256', kid, typ: 'JWT' })
+      .setIssuer('did:web:evil.example')
+      .setSubject('did:test:agent')
+      .setJti('vc_BAD_ISS')
+      .setIssuedAt()
+      .setExpirationTime(Math.floor(Date.now() / 1000) + 3600)
+      .sign(privateKey);
+
+    const badIssRes = await verifyAgentGrantVC(wrongIss);
+    expect(badIssRes.valid).toBe(false);
+    expect(badIssRes.expired).toBeUndefined();
+    expect(badIssRes.error).toContain('"iss"');
+
+    const badType = await new SignJWT({
+      vc: {
+        '@context': ['https://www.w3.org/ns/credentials/v2'],
+        type: ['VerifiableCredential', 'UnknownType'],
+        credentialSubject: { id: 'did:test:agent' },
+      },
+    })
+      .setProtectedHeader({ alg: 'RS256', kid, typ: 'JWT' })
+      .setIssuer('did:web:grantex.dev')
+      .setSubject('did:test:agent')
+      .setJti('vc_BAD_TYPE')
+      .setIssuedAt()
+      .setExpirationTime(Math.floor(Date.now() / 1000) + 3600)
+      .sign(privateKey);
+
+    const badTypeRes = await verifyAgentGrantVC(badType);
+    expect(badTypeRes.valid).toBe(false);
+    expect(badTypeRes.error).toContain('type');
+  });
+
+  it('fails closed on missing status list when VC_STRICT_REVOCATION_CHECK=true (C-07)', async () => {
+    const prev = process.env['VC_STRICT_REVOCATION_CHECK'];
+    process.env['VC_STRICT_REVOCATION_CHECK'] = 'true';
+    try {
+      const { privateKey, kid } = getKeyPair();
+      const { SignJWT } = await import('jose');
+      const vcJwt = await new SignJWT({
+        vc: {
+          '@context': ['https://www.w3.org/ns/credentials/v2'],
+          type: ['VerifiableCredential', 'AgentGrantCredential'],
+          credentialSubject: { id: 'did:test:agent' },
+          credentialStatus: {
+            id: 'https://grantex.dev/v1/credentials/status/vcsl_MISSING#0',
+            type: 'StatusList2021Entry',
+            statusPurpose: 'revocation',
+            statusListIndex: '0',
+            statusListCredential: 'https://grantex.dev/v1/credentials/status/vcsl_MISSING',
+          },
+        },
+      })
+        .setProtectedHeader({ alg: 'RS256', kid, typ: 'JWT' })
+        .setIssuer('did:web:grantex.dev')
+        .setSubject('did:test:agent')
+        .setJti('vc_STRICT_MISSING')
+        .setIssuedAt()
+        .setExpirationTime(Math.floor(Date.now() / 1000) + 3600)
+        .sign(privateKey);
+
+      sqlMock.mockResolvedValueOnce([]); // status list missing
+      const res = await verifyAgentGrantVC(vcJwt);
+      expect(res.valid).toBe(false);
+      expect(res.error).toContain('status list unavailable');
+    } finally {
+      if (prev === undefined) delete process.env['VC_STRICT_REVOCATION_CHECK'];
+      else process.env['VC_STRICT_REVOCATION_CHECK'] = prev;
+    }
+  });
 });
 
 // ── revokeVCsByGrantIds ─────────────────────────────────────────────────────
