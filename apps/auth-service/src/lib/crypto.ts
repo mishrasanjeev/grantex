@@ -608,15 +608,15 @@ export async function verifyPrincipalSessionToken(
     algorithms: PLATFORM_ALGORITHMS,
   });
 
+  if (payload['purpose'] !== 'principal_dashboard') {
+    throw new Error('Invalid token purpose');
+  }
+
   // Explicit JWT typing (RFC 8725 §3.11). Legacy tokens issued before rollout
   // omitted `typ` and remain valid until expiry; any explicit `typ` other than
   // `grantex-principal-session+jwt` is rejected to prevent cross-token reuse.
   if (protectedHeader.typ !== undefined && protectedHeader.typ !== PRINCIPAL_SESSION_JWT_TYP) {
     throw new Error('Invalid token type');
-  }
-
-  if (payload['purpose'] !== 'principal_dashboard') {
-    throw new Error('Invalid token purpose');
   }
 
   const principalId = payload.sub;
