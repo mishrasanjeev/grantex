@@ -78,12 +78,13 @@ jobs:
       - name: Scan amd64 image
         run: bash scripts/scan-container.sh image grantex-auth-service:scan-amd64 auth-service.cdx.json
 
-      - name: Build arm64 OCI archive for scanning
+      - name: Build arm64 Docker archive for scanning
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: apps/auth-service
           platforms: linux/arm64
-          outputs: type=oci,dest=/tmp/auth-service-arm64.tar
+          tags: grantex-auth-service:scan-arm64
+          outputs: type=docker,dest=/tmp/auth-service-arm64.tar
           cache-to: type=local,dest=/tmp/.buildx-cache-arm64,mode=max
 
       - name: Scan arm64 image
