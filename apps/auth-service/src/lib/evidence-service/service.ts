@@ -23,7 +23,7 @@ import { incrementBase32 } from 'ulid';
 import { computeAuditHash, matchStoredAuditHash } from '../hash.js';
 import { newAuditEntryId } from '../ids.js';
 import { logger } from '../logger.js';
-import { isPlanName, PLAN_LIMITS } from '../plans.js';
+import { PLAN_LIMITS, resolveEffectivePlan } from '../plans.js';
 import { anchorAuditEntry, attachAnchor, attachSignature, buildPackage, serializePackage } from '../evidence/build.js';
 import { MAX_CLOCK_SKEW_MS } from '../evidence/checks.js';
 import { IDENTIFIER_CLASSES, PLATFORM_MARKER, decisionActionHash, digest } from '../evidence/hashing.js';
@@ -207,9 +207,8 @@ export function resetCounterTriggerCache(): void {
 }
 
 async function planLimit(sql: Sql, developerId: string): Promise<number> {
-  const plans = await sql<{ plan: string }[]>`SELECT plan FROM subscriptions WHERE developer_id = ${developerId}`;
-  const planName = plans[0]?.plan ?? 'free';
-  return PLAN_LIMITS[isPlanName(planName) ? planName : 'free'].auditEntries;
+  const plans = await sql<{ plan: string; status?: string }[]>`SELECT plan, status FROM subscriptions WHERE developer_id = ${developerId}`;
+  return PLAN_LIMITS[resolveEffectivePlan(plans[0])].auditEntries;
 }
 
 async function insertPlatformAudit(tx: TxSql, fields: {

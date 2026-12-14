@@ -7,6 +7,8 @@ import {
   getBudgetBalance,
   listBudgetAllocations,
   listBudgetTransactions,
+  isValidBudgetAmount,
+  isValidBudgetCurrency,
   InsufficientBudgetError,
   GrantInactiveError,
   GrantNotFoundError,
@@ -37,6 +39,12 @@ function parsePositiveInt(value: string | undefined, fallback: number): number |
   return parsed;
 }
 
+function asPlainObject(body: unknown): Record<string, unknown> {
+  return body && typeof body === 'object' && !Array.isArray(body)
+    ? (body as Record<string, unknown>)
+    : {};
+}
+
 export async function budgetRoutes(app: FastifyInstance): Promise<void> {
   // GET /v1/budget/allocations — list all budget allocations for the developer
   app.get('/v1/budget/allocations', async (request, reply) => {
@@ -47,11 +55,21 @@ export async function budgetRoutes(app: FastifyInstance): Promise<void> {
 
   // POST /v1/budget/allocate — create a budget allocation for a grant
   app.post<{ Body: AllocateBody }>('/v1/budget/allocate', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
-    const { grantId, initialBudget, currency } = request.body;
+    const body = asPlainObject(request.body);
+    const grantId = body['grantId'];
+    const initialBudget = body['initialBudget'];
+    const currency = body['currency'];
 
-    if (!grantId || initialBudget == null || initialBudget <= 0) {
+    if (typeof grantId !== 'string' || grantId.trim().length === 0 || !isValidBudgetAmount(initialBudget)) {
       return reply.status(400).send({
-        message: 'grantId and positive initialBudget are required',
+        message: 'grantId and a finite positive initialBudget (minimum 0.0001, up to 4 decimal places) are required',
+        code: 'BAD_REQUEST',
+        requestId: request.id,
+      });
+    }
+    if (currency !== undefined && !isValidBudgetCurrency(currency)) {
+      return reply.status(400).send({
+        message: 'currency must be a 3-letter uppercase ISO 4217 code (for example USD)',
         code: 'BAD_REQUEST',
         requestId: request.id,
       });
@@ -74,7 +92,10 @@ export async function budgetRoutes(app: FastifyInstance): Promise<void> {
           requestId: request.id,
         });
       }
-      if (err instanceof Error && err.message.includes('unique')) {
+      if (
+        (typeof err === 'object' && err !== null && (err as { code?: unknown }).code === '23505')
+        || (err instanceof Error && err.message.includes('unique'))
+      ) {
         return reply.status(409).send({
           message: 'Budget allocation already exists for this grant',
           code: 'CONFLICT',
@@ -87,7 +108,13 @@ export async function budgetRoutes(app: FastifyInstance): Promise<void> {
 
   // POST /v1/budget/debit — debit an amount from a grant's budget
   app.post<{ Body: DebitBody }>('/v1/budget/debit', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
-    const { grantId, amount, description, metadata } = request.body;
+    const body = asPlainObject(request.body);
+    const grantId = body['grantId'];
+    const amount = body['amount'];
+    const description = typeof body['description'] === 'string' ? body['description'] : undefined;
+    const metadata = body['metadata'] && typeof body['metadata'] === 'object' && !Array.isArray(body['metadata'])
+      ? (body['metadata'] as Record<string, unknown>)
+      : undefined;
 
     const idempotencyKey = config.budgetDebitIdempotencyEnabled
       ? request.headers['idempotency-key'] : undefined;
@@ -100,9 +127,9 @@ export async function budgetRoutes(app: FastifyInstance): Promise<void> {
       });
     }
 
-    if (!grantId || amount == null || amount <= 0) {
+    if (typeof grantId !== 'string' || grantId.trim().length === 0 || !isValidBudgetAmount(amount)) {
       return reply.status(400).send({
-        message: 'grantId and positive amount are required',
+        message: 'grantId and a finite positive amount (minimum 0.0001, up to 4 decimal places) are required',
         code: 'BAD_REQUEST',
         requestId: request.id,
       });

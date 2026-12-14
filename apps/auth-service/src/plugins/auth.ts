@@ -73,6 +73,7 @@ export async function authenticateRequest(
              SELECT s.plan
              FROM subscriptions s
              WHERE s.developer_id = d.id
+               AND (${!config.billingEnforceActiveStatus} OR s.status IN ('active', 'trialing'))
              LIMIT 1
            ), 'free') AS plan
     FROM developers d

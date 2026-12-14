@@ -496,4 +496,202 @@ describe('POST /v1/billing/webhook', () => {
     expect(res.statusCode).toBe(503);
     expect(res.json().message).toBe('Billing not configured');
   });
+
+  it('ignores checkout.session.completed when payment_status is unpaid and activates on async_payment_succeeded', async () => {
+    sqlMock.mockClear();
+    mockStripe.webhooks.constructEvent.mockReturnValueOnce({
+      id: 'evt_unpaid_1',
+      created: 1735689600,
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          customer: 'cus_ASYNC',
+          subscription: 'sub_ASYNC',
+          payment_status: 'unpaid',
+          metadata: { developerId: 'dev_TEST', plan: 'pro' },
+        },
+      },
+    });
+    sqlMock.mockResolvedValueOnce([{ event_id: 'evt_unpaid_1' }]); // dedupe claim
+
+    const unpaidRes = await app.inject({
+      method: 'POST',
+      url: '/v1/billing/webhook',
+      headers: { 'content-type': 'application/json', 'stripe-signature': 'sig_test' },
+      payload: JSON.stringify({ id: 'evt_unpaid_1' }),
+    });
+    expect(unpaidRes.statusCode).toBe(200);
+    // Only the dedupe INSERT should have run — no subscriptions UPSERT.
+    expect(sqlMock).toHaveBeenCalledTimes(1);
+
+    sqlMock.mockClear();
+    mockStripe.webhooks.constructEvent.mockReturnValueOnce({
+      id: 'evt_paid_2',
+      created: 1735689700,
+      type: 'checkout.session.async_payment_succeeded',
+      data: {
+        object: {
+          customer: 'cus_ASYNC',
+          subscription: 'sub_ASYNC',
+          payment_status: 'paid',
+          metadata: { developerId: 'dev_TEST', plan: 'pro' },
+        },
+      },
+    });
+    sqlMock.mockResolvedValueOnce([{ event_id: 'evt_paid_2' }]); // dedupe claim
+    sqlMock.mockResolvedValueOnce([]); // subscriptions UPSERT
+
+    const paidRes = await app.inject({
+      method: 'POST',
+      url: '/v1/billing/webhook',
+      headers: { 'content-type': 'application/json', 'stripe-signature': 'sig_test' },
+      payload: JSON.stringify({ id: 'evt_paid_2' }),
+    });
+    expect(paidRes.statusCode).toBe(200);
+    expect(sqlMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips duplicate Stripe webhook events by event.id', async () => {
+    sqlMock.mockClear();
+    mockStripe.webhooks.constructEvent.mockReturnValueOnce({
+      id: 'evt_dup_1',
+      created: 1735689600,
+      type: 'customer.subscription.deleted',
+      data: { object: { id: 'sub_DUP' } },
+    });
+    sqlMock.mockResolvedValueOnce([]); // ON CONFLICT DO NOTHING returned 0 rows
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/billing/webhook',
+      headers: { 'content-type': 'application/json', 'stripe-signature': 'sig_test' },
+      payload: JSON.stringify({ id: 'evt_dup_1' }),
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ received: true, duplicate: true });
+    expect(sqlMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('handles Stripe 2026-06-24.dahlia item-level current_period_end and invoice parent.subscription_details', async () => {
+    sqlMock.mockClear();
+    mockStripe.webhooks.constructEvent.mockReturnValueOnce({
+      id: 'evt_dahlia_sub',
+      created: 1735689800,
+      type: 'customer.subscription.updated',
+      data: {
+        object: {
+          id: 'sub_DAHLIA',
+          status: 'active',
+          items: {
+            data: [{ price: { id: 'price_pro_123' }, current_period_end: 1767225600 }],
+          },
+        },
+      },
+    });
+    sqlMock.mockResolvedValueOnce([{ event_id: 'evt_dahlia_sub' }]);
+    sqlMock.mockResolvedValueOnce([]);
+
+    const subRes = await app.inject({
+      method: 'POST',
+      url: '/v1/billing/webhook',
+      headers: { 'content-type': 'application/json', 'stripe-signature': 'sig_test' },
+      payload: JSON.stringify({ id: 'evt_dahlia_sub' }),
+    });
+    expect(subRes.statusCode).toBe(200);
+    expect(sqlMock).toHaveBeenCalledTimes(2);
+    // Verify the item-level period end timestamp was passed to SQL
+    const subUpdateValues = sqlMock.mock.calls[1]!.slice(1);
+    expect(subUpdateValues).toContain(1767225600);
+
+    sqlMock.mockClear();
+    mockStripe.webhooks.constructEvent.mockReturnValueOnce({
+      id: 'evt_dahlia_inv',
+      created: 1735689900,
+      type: 'invoice.payment_failed',
+      data: {
+        object: {
+          parent: {
+            subscription_details: {
+              subscription: { id: 'sub_DAHLIA' },
+            },
+          },
+        },
+      },
+    });
+    sqlMock.mockResolvedValueOnce([{ event_id: 'evt_dahlia_inv' }]);
+    sqlMock.mockResolvedValueOnce([]);
+
+    const invRes = await app.inject({
+      method: 'POST',
+      url: '/v1/billing/webhook',
+      headers: { 'content-type': 'application/json', 'stripe-signature': 'sig_test' },
+      payload: JSON.stringify({ id: 'evt_dahlia_inv' }),
+    });
+    expect(invRes.statusCode).toBe(200);
+    expect(sqlMock).toHaveBeenCalledTimes(2);
+    const invUpdateValues = sqlMock.mock.calls[1]!.slice(1);
+    expect(invUpdateValues).toContain('sub_DAHLIA');
+  });
+});
+
+describe('POST /v1/billing/checkout duplicate protection & customer reuse', () => {
+  it('returns 409 ALREADY_SUBSCRIBED when developer already has an active paid subscription', async () => {
+    seedAuth();
+    sqlMock.mockResolvedValueOnce([{
+      stripe_customer_id: 'cus_EXIST',
+      plan: 'pro',
+      status: 'active',
+    }]);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/billing/checkout',
+      headers: authHeader(),
+      payload: {
+        plan: 'enterprise',
+        successUrl: 'https://app.example.com/success',
+        cancelUrl: 'https://app.example.com/cancel',
+      },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('ALREADY_SUBSCRIBED');
+    expect(mockStripe.checkout.sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('reuses existing stripe_customer_id when re-subscribing after cancellation', async () => {
+    seedAuth();
+    sqlMock.mockResolvedValueOnce([{
+      stripe_customer_id: 'cus_RETURNING',
+      plan: 'free',
+      status: 'canceled',
+    }]);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/billing/checkout',
+      headers: authHeader(),
+      payload: {
+        plan: 'pro',
+        successUrl: 'https://app.example.com/success',
+        cancelUrl: 'https://app.example.com/cancel',
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(mockStripe.checkout.sessions.create).toHaveBeenCalledWith(
+      expect.objectContaining({ customer: 'cus_RETURNING' }),
+    );
+  });
+});
+
+describe('resolveEffectivePlan (BILLING_ENFORCE_ACTIVE_STATUS)', () => {
+  it('preserves legacy plan resolution when enforcement flag is false and downgrades inactive rows when true', async () => {
+    const { resolveEffectivePlan } = await import('../src/lib/plans.js');
+    expect(resolveEffectivePlan({ plan: 'pro', status: 'past_due' }, false)).toBe('pro');
+    expect(resolveEffectivePlan({ plan: 'pro', status: 'past_due' }, true)).toBe('free');
+    expect(resolveEffectivePlan({ plan: 'enterprise', status: 'canceled' }, true)).toBe('free');
+    expect(resolveEffectivePlan({ plan: 'enterprise', status: 'unpaid' }, true)).toBe('free');
+    expect(resolveEffectivePlan({ plan: 'pro', status: 'active' }, true)).toBe('pro');
+    expect(resolveEffectivePlan({ plan: 'enterprise', status: 'trialing' }, true)).toBe('enterprise');
+    expect(resolveEffectivePlan({ plan: 'pro' }, true)).toBe('free');
+  });
 });

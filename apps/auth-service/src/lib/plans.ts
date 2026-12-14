@@ -25,3 +25,24 @@ export const PLAN_DISPLAY: Record<PlanName, string> = {
 export function isPlanName(s: string): s is PlanName {
   return s === 'free' || s === 'pro' || s === 'enterprise';
 }
+
+export const ACTIVE_SUBSCRIPTION_STATUSES = new Set(['active', 'trialing']);
+
+/**
+ * Resolve the effective plan for quota enforcement. When `enforceActiveStatus`
+ * is enabled, subscriptions whose status is not `active` or `trialing` (such as
+ * `past_due`, `unpaid`, `canceled`, `paused`, or `incomplete`) fall back to `'free'`.
+ */
+export function resolveEffectivePlan(
+  row: { plan?: unknown; status?: unknown } | undefined,
+  enforceActiveStatus: boolean = process.env['BILLING_ENFORCE_ACTIVE_STATUS'] === 'true',
+): PlanName {
+  if (!row || typeof row.plan !== 'string' || !isPlanName(row.plan)) return 'free';
+  if (
+    enforceActiveStatus
+    && (typeof row.status !== 'string' || !ACTIVE_SUBSCRIPTION_STATUSES.has(row.status))
+  ) {
+    return 'free';
+  }
+  return row.plan;
+}

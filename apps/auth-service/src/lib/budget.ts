@@ -30,6 +30,38 @@ interface BudgetDebitResult {
   transactionId: string;
 }
 
+export const MIN_BUDGET_AMOUNT = 0.0001;
+export const MAX_BUDGET_AMOUNT = 99_999_999_999_999.9999;
+
+export function isValidBudgetAmount(value: unknown): value is number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return false;
+  if (value < MIN_BUDGET_AMOUNT || value > MAX_BUDGET_AMOUNT) return false;
+  // Reject sub-scale values (e.g. 0.00004) that would silently round on NUMERIC(18, 4).
+  const scaled = value * 10_000;
+  return Math.abs(scaled - Math.round(scaled)) <= 1e-6;
+}
+
+export function isValidBudgetCurrency(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Z]{3}$/.test(value);
+}
+
+function parseMetadataField(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    return raw as Record<string, unknown>;
+  }
+  if (typeof raw === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
 export async function createBudgetAllocation(
   sql: ReturnType<typeof postgres>,
   grantId: string,
@@ -37,6 +69,12 @@ export async function createBudgetAllocation(
   initialBudget: number,
   currency = 'USD',
 ): Promise<BudgetAllocation> {
+  if (!isValidBudgetAmount(initialBudget)) {
+    throw new RangeError('initialBudget must be a finite positive number with at most 4 decimal places');
+  }
+  if (!isValidBudgetCurrency(currency)) {
+    throw new RangeError('currency must be a 3-letter uppercase ISO 4217 code');
+  }
   const id = newBudgetAllocationId();
 
   // Single statement: insert only if the grant is currently active and not
@@ -76,6 +114,9 @@ export async function debitBudget(
   metadata?: Record<string, unknown>,
   idempotencyKey?: string,
 ): Promise<BudgetDebitResult> {
+  if (!isValidBudgetAmount(amount)) {
+    throw new RangeError('amount must be a finite positive number with at most 4 decimal places');
+  }
   if (idempotencyKey !== undefined && (idempotencyKey.length < 16 || idempotencyKey.length > 256)) {
     throw new RangeError('Idempotency-Key must contain 16 to 256 characters');
   }
@@ -162,7 +203,7 @@ export async function debitBudget(
     alloc = rows[0] as Record<string, unknown>;
     await tx`
       INSERT INTO budget_transactions (id, grant_id, allocation_id, amount, description, metadata)
-      VALUES (${txId}, ${grantId}, ${alloc['id'] as string}, ${amount}, ${description ?? null}, ${JSON.stringify(metadata ?? {})})
+      VALUES (${txId}, ${grantId}, ${alloc['id'] as string}, ${amount}, ${description ?? null}, ${tx.json((metadata ?? {}) as postgres.JSONValue)})
     `;
     result = { remaining: alloc['remaining_budget'] as string, transactionId: txId };
     if (idempotency !== undefined) {
@@ -178,16 +219,18 @@ export async function debitBudget(
   if (replayed) return result;
   if (!alloc) throw new Error('Budget debit returned no allocation');
 
-  // Check thresholds and emit events
+  // Check thresholds and emit events only when crossing each boundary
   const initial = parseFloat(alloc['initial_budget'] as string);
   const remaining = parseFloat(alloc['remaining_budget'] as string);
-  const usedPct = ((initial - remaining) / initial) * 100;
+  const prevRemaining = remaining + amount;
+  const usedPct = initial > 0 ? ((initial - remaining) / initial) * 100 : 100;
+  const prevUsedPct = initial > 0 ? ((initial - prevRemaining) / initial) * 100 : 0;
 
   if (remaining <= 0) {
     emitEvent(developerId, 'budget.exhausted', { grantId, remaining: '0' }).catch(() => {});
-  } else if (usedPct >= 80) {
+  } else if (usedPct >= 80 && prevUsedPct < 80) {
     emitEvent(developerId, 'budget.threshold', { grantId, pct: 80, remaining: alloc['remaining_budget'] as string }).catch(() => {});
-  } else if (usedPct >= 50) {
+  } else if (usedPct >= 50 && prevUsedPct < 50) {
     emitEvent(developerId, 'budget.threshold', { grantId, pct: 50, remaining: alloc['remaining_budget'] as string }).catch(() => {});
   }
 
@@ -241,7 +284,7 @@ export async function listBudgetTransactions(
     allocationId: r['allocation_id'] as string,
     amount: r['amount'] as string,
     description: r['description'] as string | null,
-    metadata: (r['metadata'] ?? {}) as Record<string, unknown>,
+    metadata: parseMetadataField(r['metadata']),
     createdAt: (r['created_at'] as Date).toISOString(),
   }));
 

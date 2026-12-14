@@ -141,7 +141,12 @@ async function requireGrantCapacity(tx: TxSql, developerId: string): Promise<voi
   await tx`SELECT pg_advisory_xact_lock(hashtextextended(${developerId}, 3))`;
   const rows = await tx`
     SELECT
-      COALESCE((SELECT plan FROM subscriptions WHERE developer_id = ${developerId} LIMIT 1), 'free') AS plan,
+      COALESCE((
+        SELECT plan FROM subscriptions
+        WHERE developer_id = ${developerId}
+          AND (${!config.billingEnforceActiveStatus} OR status IN ('active', 'trialing'))
+        LIMIT 1
+      ), 'free') AS plan,
       (SELECT COUNT(*) FROM grants
        WHERE developer_id = ${developerId} AND status = 'active' AND expires_at > NOW()) AS count
   `;

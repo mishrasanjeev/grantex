@@ -211,6 +211,10 @@ export const config = {
   get irregularityResponsePolicyEnabled() { return process.env['IRREGULARITY_RESPONSE_POLICY_ENABLED'] === 'true'; },
   get irregularityCascadeRevocationEnabled() { return process.env['IRREGULARITY_CASCADE_REVOCATION_ENABLED'] === 'true'; },
   get budgetDebitIdempotencyEnabled() { return process.env['BUDGET_DEBIT_IDEMPOTENCY_ENABLED'] === 'true'; },
+  // Require subscription status in ('active', 'trialing') before granting paid
+  // plan entitlements; off by default so existing deployments can audit
+  // subscription statuses before enabling.
+  get billingEnforceActiveStatus() { return process.env['BILLING_ENFORCE_ACTIVE_STATUS'] === 'true'; },
   // Accept EdDSA (Ed25519) signatures on registry attestations, their
   // withdrawal and refresh requests and the issuers' status lists. Off by
   // default: ES256 is the profile's required algorithm.

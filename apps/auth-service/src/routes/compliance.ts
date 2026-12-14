@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { getSql } from '../db/client.js';
 import { toAuditEntryResponse } from '../lib/audit-entry.js';
 import { matchStoredAuditHash } from '../lib/hash.js';
+import { resolveEffectivePlan } from '../lib/plans.js';
 
 type Framework = 'soc2' | 'gdpr' | 'all';
 
@@ -115,7 +116,7 @@ export async function complianceRoutes(app: FastifyInstance): Promise<void> {
         SELECT COUNT(*) AS total FROM policies WHERE developer_id = ${developerId}
       `,
       sql`
-        SELECT plan FROM subscriptions WHERE developer_id = ${developerId}
+        SELECT plan, status FROM subscriptions WHERE developer_id = ${developerId}
       `,
     ]);
 
@@ -152,7 +153,7 @@ export async function complianceRoutes(app: FastifyInstance): Promise<void> {
       policies: {
         total: Number(policies['total'] ?? 0),
       },
-      plan: (sub?.['plan'] as string | undefined) ?? 'free',
+      plan: resolveEffectivePlan(sub),
     });
   });
 
@@ -241,7 +242,7 @@ export async function complianceRoutes(app: FastifyInstance): Promise<void> {
           AND (${until}::timestamptz IS NULL OR timestamp <= ${until}::timestamptz)
       `,
       sql`SELECT COUNT(*) AS total FROM policies WHERE developer_id = ${developerId}`,
-      sql`SELECT plan FROM subscriptions WHERE developer_id = ${developerId}`,
+      sql`SELECT plan, status FROM subscriptions WHERE developer_id = ${developerId}`,
       // ── Full data exports (3 queries) ──
       sql`
         SELECT id, agent_id, principal_id, developer_id, scopes, status,
@@ -340,7 +341,7 @@ export async function complianceRoutes(app: FastifyInstance): Promise<void> {
           blocked: Number(audit['blocked'] ?? 0),
         },
         policies: { total: Number(policies['total'] ?? 0) },
-        plan: (sub?.['plan'] as string | undefined) ?? 'free',
+        plan: resolveEffectivePlan(sub),
       },
       grants,
       auditEntries: entries,

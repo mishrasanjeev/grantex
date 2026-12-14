@@ -557,3 +557,151 @@ describe('GET /v1/budget/transactions/:grantId', () => {
     expect(res.statusCode).toBe(200);
   });
 });
+
+describe('Budget amount, currency, body, and threshold hardening', () => {
+  it.each([
+    ['string NaN', 'NaN'],
+    ['string Infinity', 'Infinity'],
+    ['string numeric', '100'],
+    ['sub-unit rounding to zero', 0.00004],
+    ['more than 4 decimal places', 1.23456],
+    ['overflowing NUMERIC(18,4)', 1e15],
+    ['zero', 0],
+  ])('rejects invalid initialBudget (%s) on allocate', async (_label, initialBudget) => {
+    seedAuth();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/budget/allocate',
+      headers: authHeader(),
+      payload: { grantId: 'grnt_1', initialBudget },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe('BAD_REQUEST');
+  });
+
+  it('rejects invalid currency code on allocate', async () => {
+    seedAuth();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/budget/allocate',
+      headers: authHeader(),
+      payload: { grantId: 'grnt_1', initialBudget: 100, currency: 'usd' },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe('BAD_REQUEST');
+  });
+
+  it('rejects missing body on allocate and debit with 400 instead of 500', async () => {
+    seedAuth();
+    const allocRes = await app.inject({
+      method: 'POST',
+      url: '/v1/budget/allocate',
+      headers: authHeader(),
+    });
+    expect(allocRes.statusCode).toBe(400);
+
+    seedAuth();
+    const debitRes = await app.inject({
+      method: 'POST',
+      url: '/v1/budget/debit',
+      headers: authHeader(),
+    });
+    expect(debitRes.statusCode).toBe(400);
+  });
+
+  it.each([
+    ['string NaN', 'NaN'],
+    ['string Infinity', 'Infinity'],
+    ['sub-unit rounding to zero', 0.00004],
+    ['more than 4 decimal places', 0.12345],
+  ])('rejects invalid amount (%s) on debit', async (_label, amount) => {
+    seedAuth();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/budget/debit',
+      headers: authHeader(),
+      payload: { grantId: 'grnt_1', amount },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe('BAD_REQUEST');
+  });
+
+  it('emits budget.threshold only when crossing 50% or 80% and not on subsequent debits above threshold', async () => {
+    const { emitEvent } = await import('../src/lib/events.js');
+    const emitMock = emitEvent as unknown as ReturnType<typeof import('vitest').vi.fn>;
+    emitMock.mockClear();
+
+    // Crossing from 40% used to 55% used (remaining 60 -> 45 out of 100): fires once at 50%
+    seedAuth();
+    sqlMock.mockResolvedValueOnce([{ id: 'bdg_1', initial_budget: '100.0000', remaining_budget: '45.0000' }]);
+    sqlMock.mockResolvedValueOnce([]);
+    const first = await app.inject({
+      method: 'POST',
+      url: '/v1/budget/debit',
+      headers: authHeader(),
+      payload: { grantId: 'grnt_1', amount: 15 },
+    });
+    expect(first.statusCode).toBe(200);
+    expect(emitMock).toHaveBeenCalledTimes(1);
+    expect(emitMock).toHaveBeenCalledWith(
+      'dev_TEST',
+      'budget.threshold',
+      expect.objectContaining({ grantId: 'grnt_1', pct: 50 }),
+    );
+
+    // Subsequent debit staying in [50%, 80%) (remaining 45 -> 40 out of 100): must NOT re-fire
+    emitMock.mockClear();
+    seedAuth();
+    sqlMock.mockResolvedValueOnce([{ id: 'bdg_1', initial_budget: '100.0000', remaining_budget: '40.0000' }]);
+    sqlMock.mockResolvedValueOnce([]);
+    const second = await app.inject({
+      method: 'POST',
+      url: '/v1/budget/debit',
+      headers: authHeader(),
+      payload: { grantId: 'grnt_1', amount: 5 },
+    });
+    expect(second.statusCode).toBe(200);
+    expect(emitMock).not.toHaveBeenCalled();
+
+    // Crossing 80% (remaining 40 -> 15 out of 100): fires once at 80%
+    emitMock.mockClear();
+    seedAuth();
+    sqlMock.mockResolvedValueOnce([{ id: 'bdg_1', initial_budget: '100.0000', remaining_budget: '15.0000' }]);
+    sqlMock.mockResolvedValueOnce([]);
+    const third = await app.inject({
+      method: 'POST',
+      url: '/v1/budget/debit',
+      headers: authHeader(),
+      payload: { grantId: 'grnt_1', amount: 25 },
+    });
+    expect(third.statusCode).toBe(200);
+    expect(emitMock).toHaveBeenCalledTimes(1);
+    expect(emitMock).toHaveBeenCalledWith(
+      'dev_TEST',
+      'budget.threshold',
+      expect.objectContaining({ grantId: 'grnt_1', pct: 80 }),
+    );
+  });
+
+  it('decodes legacy JSON-stringified transaction metadata safely on read', async () => {
+    seedAuth();
+    sqlMock.mockResolvedValueOnce([{
+      id: 'btx_legacy',
+      grant_id: 'grnt_1',
+      allocation_id: 'bdg_1',
+      amount: '5.0000',
+      description: null,
+      metadata: '{"legacy":true}',
+      created_at: new Date(),
+    }]);
+    sqlMock.mockResolvedValueOnce([{ count: '1' }]);
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/v1/budget/transactions/grnt_1',
+      headers: authHeader(),
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().transactions[0].metadata).toEqual({ legacy: true });
+  });
+});

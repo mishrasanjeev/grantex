@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { getSql, queries, type TxSql } from '../db/client.js';
 import { newAgentId } from '../lib/ids.js';
-import { isPlanName, PLAN_LIMITS } from '../lib/plans.js';
+import { PLAN_LIMITS, resolveEffectivePlan } from '../lib/plans.js';
 import {
   validateAgentPublicJwk,
   validateRedirectUris,
@@ -145,11 +145,10 @@ export async function agentsRoutes(app: FastifyInstance): Promise<void> {
         const tx = _tx as unknown as TxSql;
         await tx`SELECT pg_advisory_xact_lock(hashtextextended(${developerId}, 2))`;
 
-        const subRows = await tx<{ plan: string }[]>`
-          SELECT plan FROM subscriptions WHERE developer_id = ${developerId}
+        const subRows = await tx<{ plan: string; status?: string }[]>`
+          SELECT plan, status FROM subscriptions WHERE developer_id = ${developerId}
         `;
-        const planName = subRows[0]?.plan ?? 'free';
-        const plan = isPlanName(planName) ? planName : 'free';
+        const plan = resolveEffectivePlan(subRows[0]);
         const agentLimit = PLAN_LIMITS[plan].agents;
 
         const countRows = await tx<{ count: string }[]>`

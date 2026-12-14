@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { getSql } from '../db/client.js';
 import { newPolicyId } from '../lib/ids.js';
-import { isPlanName, PLAN_LIMITS } from '../lib/plans.js';
+import { PLAN_LIMITS, resolveEffectivePlan } from '../lib/plans.js';
 
 interface PolicyBody {
   name: string;
@@ -67,11 +67,10 @@ export async function policiesRoutes(app: FastifyInstance): Promise<void> {
     const developerId = request.developer.id;
 
     // Enforce plan policy limit
-    const subRows = await sql<{ plan: string }[]>`
-      SELECT plan FROM subscriptions WHERE developer_id = ${developerId}
+    const subRows = await sql<{ plan: string; status?: string }[]>`
+      SELECT plan, status FROM subscriptions WHERE developer_id = ${developerId}
     `;
-    const planName = subRows[0]?.plan ?? 'free';
-    const currentPlan = isPlanName(planName) ? planName : 'free';
+    const currentPlan = resolveEffectivePlan(subRows[0]);
     const policyLimit = PLAN_LIMITS[currentPlan].policies;
 
     const countRows = await sql<{ count: string }[]>`
