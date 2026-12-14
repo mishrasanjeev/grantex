@@ -11,6 +11,19 @@ import { Spinner } from '../../components/ui/Spinner';
 import { ScopePills } from '../../components/ui/ScopePills';
 import { truncateId } from '../../lib/format';
 
+function safeHttpUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function RegistryOrgDetail() {
   const { did } = useParams<{ did: string }>();
   const [org, setOrg] = useState<OrgDetail | null>(null);
@@ -47,9 +60,10 @@ export function RegistryOrgDetail() {
 
   function copyDid() {
     if (!org) return;
-    navigator.clipboard.writeText(org.did);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    navigator.clipboard.writeText(org.did).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }).catch(() => {});
   }
 
   if (loading) {
@@ -71,6 +85,9 @@ export function RegistryOrgDetail() {
     );
   }
 
+  const safeLogoUrl = safeHttpUrl(org.logoUrl);
+  const safeWebsiteUrl = safeHttpUrl(org.website);
+
   return (
     <div>
       {/* Back link */}
@@ -83,9 +100,9 @@ export function RegistryOrgDetail() {
 
       {/* Header */}
       <div className="flex items-start gap-4 mb-6 mt-4">
-        {org.logoUrl ? (
+        {safeLogoUrl ? (
           <img
-            src={org.logoUrl}
+            src={safeLogoUrl}
             alt={org.name}
             className="w-14 h-14 rounded-lg object-cover border border-gx-border"
           />
@@ -115,14 +132,14 @@ export function RegistryOrgDetail() {
             {org.badges.map((badge) => (
               <Badge key={badge}>{badge}</Badge>
             ))}
-            {org.website && (
+            {safeWebsiteUrl && (
               <a
-                href={org.website}
+                href={safeWebsiteUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-xs text-gx-accent2 hover:underline"
               >
-                {org.website.replace(/^https?:\/\//, '')}
+                {safeWebsiteUrl.replace(/^https?:\/\//, '').replace(/\/$/, '')}
               </a>
             )}
           </div>

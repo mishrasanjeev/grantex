@@ -64,9 +64,9 @@ export function BundleDetail() {
     if (!bundleId) return;
     setRevoking(true);
     try {
-      await revokeBundle(bundleId);
+      await revokeBundle(bundleId, { revokeGrant: true });
       setBundle((prev) => (prev ? { ...prev, status: 'revoked' as const } : prev));
-      show('Bundle revoked', 'success');
+      show('Bundle and underlying grant revoked', 'success');
     } catch {
       show('Failed to revoke bundle', 'error');
     } finally {
@@ -84,9 +84,9 @@ export function BundleDetail() {
       ]);
       setBundle(b);
       setEntries(e);
-      show('Bundle refreshed', 'success');
+      show('Bundle details reloaded', 'success');
     } catch {
-      show('Failed to refresh bundle', 'error');
+      show('Failed to reload bundle details', 'error');
     } finally {
       setRefreshing(false);
     }
@@ -376,7 +376,7 @@ export function BundleDetail() {
           onClick={handleRefresh}
           disabled={refreshing}
         >
-          {refreshing ? <Spinner className="h-4 w-4" /> : 'Refresh Bundle'}
+          {refreshing ? <Spinner className="h-4 w-4" /> : 'Reload'}
         </Button>
         <Button
           variant="secondary"
@@ -395,7 +395,7 @@ export function BundleDetail() {
         onClose={() => setShowRevoke(false)}
         onConfirm={handleRevoke}
         title="Revoke Bundle"
-        message={`Are you sure you want to revoke this bundle? The device will lose offline authorization on its next sync.`}
+        message={`Are you sure you want to revoke this bundle and its underlying grant? The device will lose authorization immediately online and on its next offline sync.`}
         confirmLabel="Revoke"
         loading={revoking}
       />

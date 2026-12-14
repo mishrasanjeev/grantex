@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { getAgent, deleteAgent, updateAgent } from '../../api/agents';
+import { ApiError } from '../../api/client';
 import { listGrants } from '../../api/grants';
 import type { Agent, Grant } from '../../api/types';
 import { useToast } from '../../store/toast';
@@ -28,19 +29,23 @@ export function AgentDetail() {
 
   useEffect(() => {
     if (!id) return;
+    let active = true;
     Promise.all([
       getAgent(id),
       listGrants({ agentId: id }).catch(() => []),
     ])
       .then(([a, g]) => {
+        if (!active) return;
         setAgent(a);
         setGrants(g);
       })
       .catch(() => {
+        if (!active) return;
         show('Agent not found', 'error');
         navigate('/dashboard/agents');
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [id, show, navigate]);
 
   async function handleDelete() {
@@ -50,8 +55,8 @@ export function AgentDetail() {
       await deleteAgent(id);
       show('Agent deleted', 'success');
       navigate('/dashboard/agents');
-    } catch {
-      show('Failed to delete agent', 'error');
+    } catch (err) {
+      show(err instanceof ApiError ? err.message : 'Failed to delete agent', 'error');
     } finally {
       setDeleting(false);
       setShowDelete(false);
@@ -59,15 +64,15 @@ export function AgentDetail() {
   }
 
   async function toggleStatus() {
-    if (!id || !agent) return;
+    if (!id || !agent || agent.status === 'retired') return;
     setTogglingStatus(true);
     const newStatus = agent.status === 'active' ? 'suspended' : 'active';
     try {
       const updated = await updateAgent(id, { status: newStatus });
       setAgent(updated);
       show(`Agent ${newStatus}`, 'success');
-    } catch {
-      show('Failed to update status', 'error');
+    } catch (err) {
+      show(err instanceof ApiError ? err.message : 'Failed to update status', 'error');
     } finally {
       setTogglingStatus(false);
     }
@@ -81,6 +86,15 @@ export function AgentDetail() {
     );
   }
 
+  const statusBadgeVariant =
+    agent.status === 'active'
+      ? 'success'
+      : agent.status === 'retired'
+        ? 'danger'
+        : agent.status === 'draft'
+          ? 'default'
+          : 'warning';
+
   return (
     <div>
       <div className="flex items-center justify-between mb-6">
@@ -91,14 +105,16 @@ export function AgentDetail() {
           <h1 className="text-xl font-semibold text-gx-text mt-1">{agent.name}</h1>
         </div>
         <div className="flex items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={toggleStatus}
-            disabled={togglingStatus}
-          >
-            {agent.status === 'active' ? 'Suspend' : 'Activate'}
-          </Button>
+          {agent.status !== 'retired' && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={toggleStatus}
+              disabled={togglingStatus}
+            >
+              {agent.status === 'active' ? 'Suspend' : 'Activate'}
+            </Button>
+          )}
           <Link to={`/dashboard/agents/${agent.agentId}/edit`}>
             <Button variant="secondary" size="sm">Edit</Button>
           </Link>
@@ -130,7 +146,7 @@ export function AgentDetail() {
             <div>
               <dt className="text-xs text-gx-muted">Status</dt>
               <dd className="mt-0.5">
-                <Badge variant={agent.status === 'active' ? 'success' : 'warning'}>
+                <Badge variant={statusBadgeVariant}>
                   {agent.status}
                 </Badge>
               </dd>

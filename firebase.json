@@ -37,10 +37,19 @@
       { "source": "/v1/irregularities/**", "run": { "serviceId": "grantex-auth", "region": "us-central1" } },
       { "source": "/.well-known/jwks.json", "run": { "serviceId": "grantex-auth", "region": "us-central1" } },
       { "source": "/.well-known/did.json", "run": { "serviceId": "grantex-auth", "region": "us-central1" } },
+      { "source": "/.well-known/agent-registry.json", "run": { "serviceId": "grantex-auth", "region": "us-central1" } },
+      { "source": "/.well-known/http-message-signatures-directory", "run": { "serviceId": "grantex-auth", "region": "us-central1" } },
+      { "source": "/v1/registry/**", "run": { "serviceId": "grantex-auth", "region": "us-central1" } },
+      { "source": "/status/attestations/**", "run": { "serviceId": "grantex-auth", "region": "us-central1" } },
+      { "source": "/decisions/**", "run": { "serviceId": "grantex-auth", "region": "us-central1" } },
+      { "source": "/v1/event-bridge/**", "run": { "serviceId": "grantex-auth", "region": "us-central1" } },
+      { "source": "/v1/vault/credentials/exchange", "run": { "serviceId": "grantex-auth", "region": "us-central1" } },
+      { "source": "/v1/prepaid-wallet-spend-policies/**", "run": { "serviceId": "grantex-auth", "region": "us-central1" } },
       { "source": "/v1/audit/offline-sync", "run": { "serviceId": "grantex-auth", "region": "us-central1" } },
       { "source": "/v1/credentials/status/**", "run": { "serviceId": "grantex-auth", "region": "us-central1" } },
       { "source": "/status/oacp/**", "run": { "serviceId": "grantex-auth", "region": "us-central1" } },
       { "source": "/v1/signup/verify/**", "run": { "serviceId": "grantex-auth", "region": "us-central1" } },
+      { "source": "/dashboard", "destination": "/dashboard/index.html" },
       { "source": "/dashboard/**", "destination": "/dashboard/index.html" },
       { "source": "/playground", "destination": "/playground.html" },
       { "source": "/report/state-of-agent-security-2026", "destination": "/report/state-of-agent-security-2026.html" }
@@ -101,7 +110,7 @@
         ]
       },
       {
-        "source": "contexts/**",
+        "source": "/contexts/**",
         "headers": [
           { "key": "Cache-Control", "value": "public,max-age=86400" },
           { "key": "Content-Type", "value": "application/ld+json" },
@@ -141,18 +150,6 @@
         ]
       },
       {
-        "source": "/dashboard",
-        "headers": [
-          { "key": "X-Robots-Tag", "value": "noindex,nofollow" }
-        ]
-      },
-      {
-        "source": "/dashboard/**",
-        "headers": [
-          { "key": "X-Robots-Tag", "value": "noindex,nofollow" }
-        ]
-      },
-      {
         "source": "/commerce-playground",
         "headers": [
           { "key": "X-Robots-Tag", "value": "noindex,nofollow" }
@@ -173,9 +170,33 @@
       {
         "source": "**",
         "headers": [
+          { "key": "Strict-Transport-Security", "value": "max-age=31536000; includeSubDomains" },
           { "key": "X-Frame-Options",           "value": "DENY" },
           { "key": "X-Content-Type-Options",    "value": "nosniff" },
-          { "key": "Referrer-Policy",           "value": "strict-origin-when-cross-origin" }
+          { "key": "Referrer-Policy",           "value": "strict-origin-when-cross-origin" },
+          { "key": "Permissions-Policy",        "value": "camera=(), microphone=(), geolocation=(), payment=()" },
+          { "key": "Content-Security-Policy",   "value": "default-src 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://www.google-analytics.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data:; connect-src 'self' https://api.grantex.dev https://grantex.dev https://grantex-auth-dd4mtrt2gq-uc.a.run.app https://www.google-analytics.com https://region1.google-analytics.com; frame-ancestors 'none'; base-uri 'self'; object-src 'none'" }
+        ]
+      },
+      {
+        "source": "/dashboard",
+        "headers": [
+          { "key": "X-Robots-Tag",            "value": "noindex,nofollow" },
+          { "key": "Cache-Control",           "value": "no-cache, no-store, must-revalidate" },
+          { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data:; connect-src 'self' https://api.grantex.dev https://grantex.dev https://grantex-auth-dd4mtrt2gq-uc.a.run.app wss://api.grantex.dev wss://grantex.dev; frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self' https:" }
+        ]
+      },
+      {
+        "source": "/dashboard/**",
+        "headers": [
+          { "key": "X-Robots-Tag",            "value": "noindex,nofollow" },
+          { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data:; connect-src 'self' https://api.grantex.dev https://grantex.dev https://grantex-auth-dd4mtrt2gq-uc.a.run.app wss://api.grantex.dev wss://grantex.dev; frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self' https:" }
+        ]
+      },
+      {
+        "source": "/dashboard/index.html",
+        "headers": [
+          { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
         ]
       }
     ]

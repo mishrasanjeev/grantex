@@ -17,21 +17,45 @@ function downloadJson(data: unknown, filename: string) {
   a.href = url;
   a.download = filename;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function ComplianceDashboard() {
   const [summary, setSummary] = useState<ComplianceSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [exporting, setExporting] = useState<string | null>(null);
   const { show } = useToast();
   const showDpdpIndicators = dpdpDashboardIndicatorsEnabled();
 
+  async function loadSummary() {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const res = await getComplianceSummary();
+      setSummary(res);
+    } catch {
+      setLoadError('Failed to load compliance summary.');
+      show('Failed to load compliance data', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }
+
   useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setLoadError(null);
     getComplianceSummary()
-      .then(setSummary)
-      .catch(() => show('Failed to load compliance data', 'error'))
-      .finally(() => setLoading(false));
+      .then((res) => { if (active) setSummary(res); })
+      .catch(() => {
+        if (active) {
+          setLoadError('Failed to load compliance summary.');
+          show('Failed to load compliance data', 'error');
+        }
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [show]);
 
   async function handleExport(type: string) {
@@ -55,10 +79,26 @@ export function ComplianceDashboard() {
     }
   }
 
-  if (loading || !summary) {
+  if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
         <Spinner className="h-8 w-8" />
+      </div>
+    );
+  }
+
+  if (loadError || !summary) {
+    return (
+      <div>
+        <h1 className="text-xl font-semibold text-gx-text mb-6">Compliance</h1>
+        <Card className="border-gx-danger/40">
+          <div className="flex items-center justify-between gap-4">
+            <p className="text-sm text-gx-danger">{loadError ?? 'Unable to load compliance data.'}</p>
+            <Button variant="secondary" size="sm" onClick={() => void loadSummary()}>
+              Retry
+            </Button>
+          </div>
+        </Card>
       </div>
     );
   }

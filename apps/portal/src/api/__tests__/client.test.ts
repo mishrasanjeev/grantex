@@ -218,4 +218,21 @@ describe('client', () => {
       message: 'Invalid request body',
     });
   });
+
+  it('unwraps nested Commerce V1 { error: { code, message } } envelopes', async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      statusText: 'Conflict',
+      json: () => Promise.resolve({
+        error: { code: 'CART_EXPIRED', message: 'Cart has expired', request_id: 'req_comm_1' },
+      }),
+    });
+    await expect(api.post('/v1/commerce/carts')).rejects.toMatchObject({
+      status: 409,
+      code: 'CART_EXPIRED',
+      message: 'Cart has expired',
+      requestId: 'req_comm_1',
+    });
+  });
 });

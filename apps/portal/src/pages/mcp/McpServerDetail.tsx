@@ -48,14 +48,39 @@ export function McpServerDetail() {
   const [server, setServer] = useState<McpServer | null>(null);
   const [certification, setCertification] = useState<McpCertification | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
+
+  async function loadServer() {
+    if (!serverId) return;
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const res = await getMcpServer(serverId);
+      setServer(res);
+    } catch {
+      setLoadError('Failed to load MCP server details.');
+      show('Failed to load MCP server', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }
 
   useEffect(() => {
     if (!serverId) return;
+    let active = true;
+    setLoading(true);
+    setLoadError(null);
     getMcpServer(serverId)
-      .then(setServer)
-      .catch(() => show('Failed to load MCP server', 'error'))
-      .finally(() => setLoading(false));
+      .then((res) => { if (active) setServer(res); })
+      .catch(() => {
+        if (active) {
+          setLoadError('Failed to load MCP server details.');
+          show('Failed to load MCP server', 'error');
+        }
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [serverId, show]);
 
   async function handleApplyCertification(level: string) {
@@ -72,10 +97,28 @@ export function McpServerDetail() {
     }
   }
 
-  if (loading || !server) {
+  if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
         <Spinner className="h-8 w-8" />
+      </div>
+    );
+  }
+
+  if (loadError || !server) {
+    return (
+      <div>
+        <Link to="/dashboard/mcp" className="text-xs text-gx-muted hover:text-gx-text transition-colors inline-block mb-4">
+          &larr; MCP Servers
+        </Link>
+        <Card className="border-gx-danger/40">
+          <div className="flex items-center justify-between gap-4">
+            <p className="text-sm text-gx-danger">{loadError ?? 'MCP server not found.'}</p>
+            <Button variant="secondary" size="sm" onClick={() => void loadServer()}>
+              Retry
+            </Button>
+          </div>
+        </Card>
       </div>
     );
   }

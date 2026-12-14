@@ -8,10 +8,12 @@ import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { Spinner } from '../../components/ui/Spinner';
 import { CopyButton } from '../../components/ui/CopyButton';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 
 export function SettingsPage() {
   const { developer, apiKey, replaceApiKey, updateDeveloper } = useAuth();
   const { show } = useToast();
+  const [confirmRotate, setConfirmRotate] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [newKey, setNewKey] = useState<string | null>(null);
   const [fidoRequired, setFidoRequired] = useState(developer?.fidoRequired ?? false);
@@ -23,16 +25,21 @@ export function SettingsPage() {
     try {
       const { apiKey: rotatedKey } = await rotateKey();
       setNewKey(rotatedKey);
-      replaceApiKey(rotatedKey);
+      if (!developer?.humanSession && !apiKey?.startsWith('gx_sso_')) {
+        replaceApiKey(rotatedKey);
+      }
       show('API key rotated successfully', 'success');
     } catch {
       show('Failed to rotate API key', 'error');
     } finally {
       setRotating(false);
+      setConfirmRotate(false);
     }
   }
 
   if (!developer) return null;
+
+  const isHumanSso = developer.humanSession === true || apiKey?.startsWith('gx_sso_') === true;
 
   return (
     <div className="max-w-2xl">
@@ -78,12 +85,14 @@ export function SettingsPage() {
         <div className="p-3 bg-gx-bg rounded-md border border-gx-border mb-4">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-xs text-gx-muted mb-1">Current Key</p>
+              <p className="text-xs text-gx-muted mb-1">
+                {isHumanSso ? 'Active SSO Session' : 'Current Key'}
+              </p>
               <p className="text-sm font-mono text-gx-text">
                 {apiKey ? `${apiKey.slice(0, 8)}${'•'.repeat(24)}` : '••••••••••••••••'}
               </p>
             </div>
-            {apiKey && <CopyButton text={apiKey} />}
+            {apiKey && !isHumanSso && <CopyButton text={apiKey} />}
           </div>
         </div>
 
@@ -104,13 +113,23 @@ export function SettingsPage() {
           <Button
             variant="secondary"
             size="sm"
-            onClick={handleRotateKey}
+            onClick={() => setConfirmRotate(true)}
             disabled={rotating}
           >
             {rotating ? <Spinner className="h-3 w-3" /> : 'Rotate Key'}
           </Button>
         </div>
       </Card>
+
+      <ConfirmDialog
+        open={confirmRotate}
+        onClose={() => setConfirmRotate(false)}
+        onConfirm={handleRotateKey}
+        title="Rotate API Key"
+        message="Rotating your developer API key immediately invalidates the previous machine API key. Existing integrations using the old key will fail until updated."
+        confirmLabel="Confirm Rotate"
+        loading={rotating}
+      />
 
       {/* FIDO2 / WebAuthn */}
       <Card className="mt-6">
@@ -148,8 +167,12 @@ export function SettingsPage() {
               onClick={async () => {
                 setSavingFido(true);
                 try {
-                  await api.patch('/v1/me', { fidoRequired, fidoRpName });
-                  updateDeveloper({ fidoRequired, fidoRpName });
+                  const trimmedRpName = fidoRpName.trim();
+                  const payload = trimmedRpName
+                    ? { fidoRequired, fidoRpName: trimmedRpName }
+                    : { fidoRequired };
+                  await api.patch('/v1/me', payload);
+                  updateDeveloper({ fidoRequired, fidoRpName: trimmedRpName || null });
                   show('FIDO2 settings saved', 'success');
                 } catch {
                   show('Failed to save FIDO2 settings', 'error');

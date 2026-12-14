@@ -19,75 +19,86 @@ function err(status: number, code: string, msg: string) {
 
 import { listEnforceLogs } from '../enforce-log';
 
-const MOCK_ENTRY = {
-  id: 'el_01',
+const MOCK_AUDIT_ALLOWED = {
+  entryId: 'aud_01',
   timestamp: '2026-04-08T00:00:00Z',
   agentId: 'ag_01',
   agentDid: 'did:grantex:ag_01',
-  connector: 'salesforce',
-  tool: 'create_lead',
-  permission: 'write',
-  result: 'allowed' as const,
-  reason: '',
-  scopes: ['tool:salesforce:write'],
   grantId: 'grnt_01',
+  principalId: 'user_1',
+  developerId: 'dev_1',
+  action: 'salesforce.create_lead',
+  metadata: {
+    connector: 'salesforce',
+    tool: 'create_lead',
+    permission: 'write',
+    reason: 'Scope tool:salesforce:write covers write permission',
+    scopes: ['tool:salesforce:write'],
+  },
+  hash: 'h1',
+  prevHash: null,
+  status: 'success' as const,
+};
+
+const MOCK_AUDIT_DENIED = {
+  ...MOCK_AUDIT_ALLOWED,
+  entryId: 'aud_02',
+  action: 'stripe.run_payment',
+  metadata: {
+    connector: 'stripe',
+    tool: 'run_payment',
+    permission: 'admin',
+    reason: 'read scope does not permit write operations',
+    scopes: ['tool:stripe:read'],
+  },
+  status: 'blocked' as const,
 };
 
 describe('enforce-log', () => {
   beforeEach(() => { mockFetch.mockReset(); });
 
-  it('listEnforceLogs sends GET /v1/enforce-log without params', async () => {
-    ok({ entries: [MOCK_ENTRY], total: 1, page: 1, pageSize: 20 });
+  it('listEnforceLogs queries GET /v1/audit/entries without params', async () => {
+    ok({ entries: [MOCK_AUDIT_ALLOWED] });
     const result = await listEnforceLogs();
     expect(result.entries).toHaveLength(1);
     expect(result.entries[0]!.connector).toBe('salesforce');
+    expect(result.entries[0]!.result).toBe('allowed');
     expect(mockFetch).toHaveBeenCalledWith(
-      'http://localhost:3000/v1/enforce-log',
+      'http://localhost:3000/v1/audit/entries',
       expect.objectContaining({ method: 'GET' }),
     );
   });
 
-  it('listEnforceLogs with result filter', async () => {
-    ok({ entries: [], total: 0, page: 1, pageSize: 20 });
-    await listEnforceLogs({ result: 'denied' });
-    expect(mockFetch.mock.calls[0]![0]).toContain('result=denied');
-  });
-
-  it('listEnforceLogs with connector filter', async () => {
-    ok({ entries: [], total: 0, page: 1, pageSize: 20 });
-    await listEnforceLogs({ connector: 'stripe' });
-    expect(mockFetch.mock.calls[0]![0]).toContain('connector=stripe');
-  });
-
-  it('listEnforceLogs with agentId filter', async () => {
-    ok({ entries: [], total: 0, page: 1, pageSize: 20 });
-    await listEnforceLogs({ agentId: 'ag_01' });
-    expect(mockFetch.mock.calls[0]![0]).toContain('agentId=ag_01');
-  });
-
-  it('listEnforceLogs with pagination', async () => {
-    ok({ entries: [], total: 50, page: 3, pageSize: 10 });
-    await listEnforceLogs({ page: 3, pageSize: 10 });
-    const url = mockFetch.mock.calls[0]![0] as string;
-    expect(url).toContain('page=3');
-    expect(url).toContain('pageSize=10');
-  });
-
-  it('listEnforceLogs with all filters combined', async () => {
-    ok({ entries: [MOCK_ENTRY], total: 1, page: 1, pageSize: 20 });
-    await listEnforceLogs({ result: 'allowed', connector: 'salesforce', agentId: 'ag_01', page: 1, pageSize: 20 });
-    const url = mockFetch.mock.calls[0]![0] as string;
-    expect(url).toContain('result=allowed');
-    expect(url).toContain('connector=salesforce');
-    expect(url).toContain('agentId=ag_01');
-  });
-
-  it('listEnforceLogs returns denied entries', async () => {
-    const denied = { ...MOCK_ENTRY, result: 'denied', reason: 'read scope does not permit write operations' };
-    ok({ entries: [denied], total: 1, page: 1, pageSize: 20 });
+  it('listEnforceLogs filters by result', async () => {
+    ok({ entries: [MOCK_AUDIT_ALLOWED, MOCK_AUDIT_DENIED] });
     const result = await listEnforceLogs({ result: 'denied' });
+    expect(result.entries).toHaveLength(1);
+    expect(result.entries[0]!.id).toBe('aud_02');
     expect(result.entries[0]!.result).toBe('denied');
     expect(result.entries[0]!.reason).toContain('read scope');
+  });
+
+  it('listEnforceLogs filters by connector', async () => {
+    ok({ entries: [MOCK_AUDIT_ALLOWED, MOCK_AUDIT_DENIED] });
+    const result = await listEnforceLogs({ connector: 'stripe' });
+    expect(result.entries).toHaveLength(1);
+    expect(result.entries[0]!.connector).toBe('stripe');
+  });
+
+  it('listEnforceLogs passes agentId filter to /v1/audit/entries', async () => {
+    ok({ entries: [MOCK_AUDIT_ALLOWED] });
+    await listEnforceLogs({ agentId: 'ag_01' });
+    expect(mockFetch.mock.calls[0]![0]).toBe('http://localhost:3000/v1/audit/entries?agentId=ag_01');
+  });
+
+  it('listEnforceLogs paginates mapped entries', async () => {
+    ok({ entries: [MOCK_AUDIT_ALLOWED, MOCK_AUDIT_DENIED] });
+    const result = await listEnforceLogs({ page: 2, pageSize: 1 });
+    expect(result.total).toBe(2);
+    expect(result.page).toBe(2);
+    expect(result.pageSize).toBe(1);
+    expect(result.entries).toHaveLength(1);
+    expect(result.entries[0]!.id).toBe('aud_02');
   });
 
   it('listEnforceLogs throws on error', async () => {

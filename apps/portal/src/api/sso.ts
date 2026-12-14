@@ -86,6 +86,9 @@ export interface CreateConnectionData {
   ldapGroupSearchBase?: string;
   ldapGroupSearchFilter?: string;
   ldapTlsEnabled?: boolean;
+  // Group mapping
+  groupAttribute?: string;
+  groupMappings?: Record<string, string[]>;
 }
 
 export interface TestResult {

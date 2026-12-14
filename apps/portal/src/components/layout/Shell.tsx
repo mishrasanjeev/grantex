@@ -2,7 +2,6 @@ import { Suspense, useState, useCallback } from 'react';
 import { Outlet } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
-import { ToastContainer } from '../ui/Toast';
 import { Spinner } from '../ui/Spinner';
 
 export function Shell() {
@@ -21,7 +20,6 @@ export function Shell() {
           </Suspense>
         </main>
       </div>
-      <ToastContainer />
     </div>
   );
 }

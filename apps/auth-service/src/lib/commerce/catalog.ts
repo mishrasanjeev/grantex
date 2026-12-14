@@ -96,6 +96,8 @@ export interface CatalogProductSummary {
   brand: string | null;
   image_url: string | null;
   category_preset: string;
+  status: 'active' | 'archived';
+  archived_at: Date | string | null;
   variants_summary: VariantSummary[];
   updated_at: Date | string;
 }
@@ -113,6 +115,7 @@ interface CatalogSearchRow {
   brand: string | null;
   image_url: string | null;
   category_preset: string;
+  archived_at?: Date | string | null;
   updated_at: Date | string;
   variant_id: string | null;
   sku: string | null;
@@ -331,7 +334,7 @@ export async function searchCatalog(
   const rows = await sql<CatalogSearchRow[]>`
     WITH matched_products AS (
       SELECT p.id, p.product_id, p.merchant_id, p.title, p.brand,
-             p.image_url, p.category_preset, p.updated_at
+             p.image_url, p.category_preset, p.archived_at, p.updated_at
         FROM commerce_products p
        WHERE p.tenant_id = ${input.tenantId}
          AND p.merchant_id = ${input.merchantId}
@@ -371,7 +374,7 @@ export async function searchCatalog(
        LIMIT ${limit + 1}
     )
     SELECT p.id, p.product_id, p.merchant_id, p.title, p.brand,
-           p.image_url, p.category_preset, p.updated_at,
+           p.image_url, p.category_preset, p.archived_at, p.updated_at,
            v.id AS variant_id, v.sku, v.variant_title, v.model,
            v.price_amount, v.currency, v.availability_status, v.last_synced_at
       FROM matched_products p
@@ -389,6 +392,7 @@ export async function searchCatalog(
   for (const row of rows) {
     let product = grouped.get(row.id);
     if (!product) {
+      const archivedAt = row.archived_at ?? null;
       product = {
         id: row.id,
         product_id: row.product_id,
@@ -397,6 +401,8 @@ export async function searchCatalog(
         brand: row.brand,
         image_url: row.image_url,
         category_preset: row.category_preset,
+        status: archivedAt ? 'archived' : 'active',
+        archived_at: archivedAt,
         variants_summary: [],
         updated_at: row.updated_at,
       };
@@ -427,7 +433,7 @@ export async function listCatalogProducts(
   const rows = await sql<CatalogSearchRow[]>`
     WITH matched_products AS (
       SELECT p.id, p.product_id, p.merchant_id, p.title, p.brand,
-             p.image_url, p.category_preset, p.updated_at
+             p.image_url, p.category_preset, p.archived_at, p.updated_at
         FROM commerce_products p
        WHERE p.tenant_id = ${input.tenantId}
          AND p.merchant_id = ${input.merchantId}
@@ -448,7 +454,7 @@ export async function listCatalogProducts(
        LIMIT ${limit + 1}
     )
     SELECT p.id, p.product_id, p.merchant_id, p.title, p.brand,
-           p.image_url, p.category_preset, p.updated_at,
+           p.image_url, p.category_preset, p.archived_at, p.updated_at,
            v.id AS variant_id, v.sku, v.variant_title, v.model,
            v.price_amount, v.currency, v.availability_status, v.last_synced_at
       FROM matched_products p
@@ -467,6 +473,7 @@ export async function listCatalogProducts(
   for (const row of rows) {
     let product = grouped.get(row.id);
     if (!product) {
+      const archivedAt = row.archived_at ?? null;
       product = {
         id: row.id,
         product_id: row.product_id,
@@ -475,6 +482,8 @@ export async function listCatalogProducts(
         brand: row.brand,
         image_url: row.image_url,
         category_preset: row.category_preset,
+        status: archivedAt ? 'archived' : 'active',
+        archived_at: archivedAt,
         variants_summary: [],
         updated_at: row.updated_at,
       };

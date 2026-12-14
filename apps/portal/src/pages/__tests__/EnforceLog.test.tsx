@@ -1,35 +1,78 @@
-import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { EnforceLog } from '../enforce/EnforceLog';
+
+const mockListEnforceLogs = vi.fn();
+const mockShow = vi.fn();
+
+vi.mock('../../api/enforce-log', () => ({
+  listEnforceLogs: (...a: unknown[]) => mockListEnforceLogs(...a),
+}));
+vi.mock('../../store/toast', () => ({ useToast: () => ({ show: mockShow }) }));
+
+const sampleEntries = [
+  {
+    id: 'enf_001',
+    timestamp: '2026-04-03T10:23:41Z',
+    agentId: 'ag_finance_01',
+    agentDid: 'did:grantex:ag_finance_01',
+    connector: 'quickbooks',
+    tool: 'get_invoice',
+    permission: 'read',
+    scopes: ['finance:read'],
+    result: 'allowed' as const,
+    reason: 'Scope finance:read covers read permission',
+    grantId: 'grnt_01',
+  },
+  {
+    id: 'enf_002',
+    timestamp: '2026-04-03T10:24:02Z',
+    agentId: 'ag_finance_01',
+    agentDid: 'did:grantex:ag_finance_01',
+    connector: 'stripe',
+    tool: 'run_payment',
+    permission: 'admin',
+    scopes: ['finance:read'],
+    result: 'denied' as const,
+    reason: 'admin permission requires finance:admin scope',
+    grantId: 'grnt_01',
+  },
+];
 
 function r() {
   return render(<EnforceLog />);
 }
 
 describe('EnforceLog', () => {
-  it('renders heading "Enforce Audit Log"', () => {
-    r();
-    expect(screen.getByText('Enforce Audit Log')).toBeInTheDocument();
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockListEnforceLogs.mockResolvedValue({
+      entries: sampleEntries,
+      total: sampleEntries.length,
+      page: 1,
+      pageSize: 500,
+    });
   });
 
-  it('renders stats bar (total, allowed, denied, rate)', () => {
+  it('renders heading "Enforce Audit Log"', async () => {
     r();
-    expect(screen.getByText('Total Calls')).toBeInTheDocument();
-    // "Allowed" and "Denied" appear in both filter buttons and stats cards
+    await waitFor(() => expect(screen.getByText('Enforce Audit Log')).toBeInTheDocument());
+  });
+
+  it('renders stats bar from live tenant audit entries', async () => {
+    r();
+    await waitFor(() => expect(screen.getByText('Total Calls')).toBeInTheDocument());
     expect(screen.getAllByText('Allowed').length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText('Denied').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('Denial Rate')).toBeInTheDocument();
-    // 25 demo entries total: 16 allowed, 9 denied, 36.0% denial rate
-    expect(screen.getByText('25')).toBeInTheDocument();
-    expect(screen.getByText('16')).toBeInTheDocument();
-    expect(screen.getByText('9')).toBeInTheDocument();
-    expect(screen.getByText('36.0%')).toBeInTheDocument();
+    expect(screen.getByText('2')).toBeInTheDocument();
+    expect(screen.getByText('50.0%')).toBeInTheDocument();
   });
 
-  it('renders table with mock data', () => {
+  it('renders table with loaded audit entries', async () => {
     r();
-    // Table headers
+    await waitFor(() => expect(screen.getByText('get_invoice')).toBeInTheDocument());
     expect(screen.getByText('Timestamp')).toBeInTheDocument();
     expect(screen.getByText('Agent')).toBeInTheDocument();
     expect(screen.getByText('Connector')).toBeInTheDocument();
@@ -37,40 +80,42 @@ describe('EnforceLog', () => {
     expect(screen.getByText('Permission')).toBeInTheDocument();
     expect(screen.getByText('Result')).toBeInTheDocument();
     expect(screen.getByText('Reason')).toBeInTheDocument();
-    // Check some specific demo data entries are rendered (some agents appear multiple times)
-    expect(screen.getAllByText('agent:finance-bot').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText('get_invoice')).toBeInTheDocument();
-    expect(screen.getAllByText('ALLOWED').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText('DENIED').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('ag_finance_01').length).toBe(2);
+    expect(screen.getByText('ALLOWED')).toBeInTheDocument();
+    expect(screen.getByText('DENIED')).toBeInTheDocument();
   });
 
-  it('"Denied Only" filter shows only denied rows', async () => {
+  it('"Denied" filter shows only denied rows', async () => {
     const user = userEvent.setup();
     r();
-    // Click the "Denied" filter button
+    await waitFor(() => expect(screen.getByText('get_invoice')).toBeInTheDocument());
     await user.click(screen.getByRole('button', { name: 'Denied' }));
-    // All visible result badges should be DENIED (9 denied entries)
-    expect(screen.getAllByText('DENIED').length).toBe(9);
+    expect(screen.getAllByText('DENIED').length).toBe(1);
     expect(screen.queryByText('ALLOWED')).not.toBeInTheDocument();
-    // Stats should update to show only denied entries
-    expect(screen.getByText('Denial Rate')).toBeInTheDocument();
     expect(screen.getByText('100.0%')).toBeInTheDocument();
   });
 
   it('empty state when no data matches filter', async () => {
     const user = userEvent.setup();
     r();
-    // Search for a non-existent agent
+    await waitFor(() => expect(screen.getByText('get_invoice')).toBeInTheDocument());
     const input = screen.getByPlaceholderText('Search agent...');
     await user.type(input, 'zzz_nonexistent_agent');
     expect(screen.getByText('No enforce events')).toBeInTheDocument();
     expect(screen.getByText(/No enforcement events match the current filters/)).toBeInTheDocument();
   });
 
-  it('note about client-side enforcement is visible', () => {
+  it('shows honest empty state without fabricated demo entries when tenant has no audit logs', async () => {
+    mockListEnforceLogs.mockResolvedValue({ entries: [], total: 0, page: 1, pageSize: 500 });
     r();
-    expect(
-      screen.getByText(/Scope enforcement runs client-side in the SDK/),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('No enforce events')).toBeInTheDocument());
+    expect(screen.queryByText('agent:finance-bot')).not.toBeInTheDocument();
+  });
+
+  it('note about client-side enforcement is visible', async () => {
+    r();
+    await waitFor(() => {
+      expect(screen.getByText(/Scope enforcement runs client-side in the SDK/)).toBeInTheDocument();
+    });
   });
 });

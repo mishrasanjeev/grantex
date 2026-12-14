@@ -911,4 +911,22 @@ describe('GET /v1/trust-registry (admin listing)', () => {
       keepsExistingBehaviour(() => mistyped);
     });
   });
+
+  describe('POST /v1/registry/orgs website URL validation', () => {
+    it('rejects javascript: and non-http website URLs', async () => {
+      seedAuth();
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/registry/orgs',
+        headers: authHeader(),
+        payload: {
+          did: 'did:web:xss.example',
+          name: 'XSS Test Org',
+          website: 'javascript:alert(1)',
+        },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().code).toBe('BAD_REQUEST');
+    });
+  });
 });
