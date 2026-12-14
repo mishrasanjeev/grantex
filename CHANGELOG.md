@@ -6,6 +6,50 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Protocol Packages, CLI, MCP Auth, Gateways & Framework Adapters - Security and 0.7 parity
+- **`@grantex/x402`:** Add `trustedIssuers` allowlist and fail-closed
+  `X402_REQUIRE_TRUSTED_ISSUERS=true` enforcement (with explicit
+  `allowUntrustedDidKey` escape hatch), `aud` and `typ` checks, delegation-chain
+  issuer linkage, and stateful `InMemorySpendLedger` / `SpendLedger` cumulative
+  cap tracking (`verify.ts`, `gdt.ts`, `middleware.ts`); bind
+  `GrantexPrepaidScheme` to `requestedUrl` and caller-owned `policyContext` /
+  `allowedScopes` (`agent.ts`).
+- **`@grantex/mpp`:** Reject `|` delimiter collisions in `realm`/`intent`, bind
+  `requirePayment()` credentials to route `offers`, enforce `requireDigest` when
+  `bindBody: true`, add single-use challenge replay protection (`consumeChallenge`),
+  delegate `createMppPassport()` to `client.passports.issue()`, bind `vc.type`
+  and `currency` in `verifyPassport()` with `RS256`/`EdDSA` allowlist, namespace
+  and bound Trust Registry cache by endpoint, and add timeout + `redirect: 'error'`
+  on outbound fetches (`payment-auth.ts`, `verifier.ts`, `passport.ts`,
+  `trust-registry.ts`).
+- **`@grantex/cli`:** Fix forged expired tokens misreported as `expired`, fail
+  closed on `--check-revocation` errors (`revocation_check_failed`), support
+  `ES256`, `--audience`, required `exp`, `typ` validation, and Grantex 0.7
+  `scope` + `urn:grantex:grant` tokens (`verify.ts`); validate `--connector`
+  before dynamic manifest import (`enforce.ts`); add `--key-env` and
+  `--key-stdin` secret inputs (`config.ts`).
+- **`@grantex/mcp-auth`:** Update `/introspect` to use `readGrantTokenClaims()`
+  for Grantex 0.7 `scope` + `urn:grantex:grant` tokens, bind issued access-token
+  `jti`s to their issuing client across `InMemoryStorage`/`PostgresStorage`/
+  `RedisStorage` so `/revoke` succeeds under `resolvePrincipal`, and enforce
+  `requiredClaims: ['exp', 'iat', 'sub', ...]` in `guard.ts`.
+- **Adapters, A2A, Gateway, Verifiers, DPDP & Terraform:** Defer
+  `grantex-strands` (`strands-py`) online `client.enforce()` from construction
+  to invocation time; update `a2a`, `a2a-py`, and all 7 framework adapters
+  (`vercel-ai`, `anthropic`, `strands`, `openai-agents`, `google-adk`, `crewai`,
+  `strands-py`) for 0.7 `scope` tokens, case-insensitive `Authorization` headers,
+  and non-blocking `create_async_a2a_auth_middleware`; harden `@grantex/gateway`
+  (explicit missing-scope classification, `redirect: 'error'`, 10 MiB response
+  cap, multi-pass path normalization, optional `issuer`), `grantex-verifier`
+  (reject `use: 'enc'` JWKs, encoded-slash `_under_base()`, bounded caches,
+  chunked WSGI bodies, `RS256` status lists), `agent-passport*` (`use: 'sig'`
+  filter, strict HTTPS URL parsing), `agent-httpsig*` (exact directory
+  component parameters, guarded `jwkThumbprint()`, bounded `InMemoryNonceStore`),
+  `@grantex/dpdp` (`redirect: 'error'` + 30s timeout), and
+  `terraform-provider-grantex` (HTTPS enforcement outside loopback, redirect
+  refusal, trailing-slash trimming, bounded reads, context-aware requests,
+  sanitized error messages).
+
 ### Portal, Hosting & Auth Contracts - CSP/HSTS/rewrites, XSS validation, SSO logout, and UX integrity
 - Validate `org.website` (`http:` / `https:` only) on the backend
   (`apps/auth-service/src/routes/trust-registry.ts`) and in

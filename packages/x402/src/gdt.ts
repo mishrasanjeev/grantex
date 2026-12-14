@@ -149,14 +149,20 @@ export async function issueGDT(params: IssueGDTParams): Promise<GDTToken> {
 
   // Sign JWT
   const key = await importPrivateKey(signingKey, publicKey);
-  const token = await new SignJWT({ vc } as never)
+  const signer = new SignJWT({ vc } as never)
     .setProtectedHeader({ alg: 'EdDSA', typ: 'JWT' })
     .setIssuer(principalDID)
     .setSubject(agentDID)
     .setIssuedAt(iat)
     .setExpirationTime(exp)
-    .setJti(jti)
-    .sign(key);
+    .setJti(jti);
+  if (params.audience !== undefined) {
+    if (typeof params.audience !== 'string' || params.audience.length === 0) {
+      throw new Error('audience must be a non-empty string');
+    }
+    signer.setAudience(params.audience);
+  }
+  const token = await signer.sign(key);
 
   // Audit log
   const auditLog = getAuditLog();

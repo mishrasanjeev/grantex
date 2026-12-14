@@ -48,13 +48,6 @@ export async function issuePassport(
     throw new Error(`expiresIn exceeds maximum of ${MAX_EXPIRY_HOURS} hours (30 days)`);
   }
 
-  // Call the auth service — uses the internal HttpClient from the SDK
-  // We access the SDK's underlying HTTP layer via a passports.issue() method,
-  // but since we're a separate package, we use the SDK's generic HTTP capabilities.
-  // The SDK exposes an internal _http for peer packages, or we call fetch directly.
-  const baseUrl = (client as unknown as { _baseUrl?: string })._baseUrl ?? 'https://api.grantex.dev';
-  const apiKey = (client as unknown as { _apiKey?: string })._apiKey ?? '';
-
   const body = {
     agentId: options.agentId,
     grantId: options.grantId,
@@ -65,6 +58,20 @@ export async function issuePassport(
     ...(options.parentPassportId !== undefined ? { parentPassportId: options.parentPassportId } : {}),
   };
 
+  if (client?.passports && typeof client.passports.issue === 'function') {
+    const result = (await client.passports.issue(body)) as unknown as IssuePassportResponse;
+    return {
+      passportId: result.passportId,
+      credential: result.credential,
+      encodedCredential: result.encodedCredential,
+      expiresAt: new Date(result.expiresAt),
+    };
+  }
+
+  // Legacy fallback for unit test mocks that supply _baseUrl/_apiKey directly.
+  const baseUrl = ((client as unknown as { _baseUrl?: string })?._baseUrl ?? 'https://api.grantex.dev').replace(/\/$/, '');
+  const apiKey = (client as unknown as { _apiKey?: string })?._apiKey ?? '';
+
   const response = await fetch(`${baseUrl}/v1/passport/issue`, {
     method: 'POST',
     headers: {
@@ -73,6 +80,8 @@ export async function issuePassport(
       'Accept': 'application/json',
     },
     body: JSON.stringify(body),
+    redirect: 'error',
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!response.ok) {

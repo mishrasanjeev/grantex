@@ -116,6 +116,10 @@ export function x402Middleware(options: X402MiddlewareOptions = {}) {
       resource,
       amount,
       currency,
+      ...(options.trustedIssuers !== undefined ? { trustedIssuers: options.trustedIssuers } : {}),
+      ...(options.allowUntrustedDidKey !== undefined ? { allowUntrustedDidKey: options.allowUntrustedDidKey } : {}),
+      ...(options.audience !== undefined ? { audience: options.audience } : {}),
+      ...(options.spendLedger !== undefined ? { spendLedger: options.spendLedger } : {}),
     };
 
     // Verify GDT

@@ -91,6 +91,14 @@ export class PrepaidPaymentApprovalRequiredError extends Error {
   }
 }
 
+export interface PrepaidPolicyContext {
+  /** Caller-owned spend-policy labels; overrides and suppresses untrusted merchant extra.grantexContext. */
+  merchantId?: string;
+  purpose?: string;
+  projectId?: string;
+  costCenter?: string;
+}
+
 export interface X402AgentConfig {
   /**
    * Reserve prepaid funds and return a server-signed one-time authorization.
@@ -104,6 +112,15 @@ export interface X402AgentConfig {
   fetch?: typeof globalThis.fetch;
   /** Opt in to Base native USDC EIP-3009. Requires configured server custody and a stable request idempotencyKey. */
   baseUsdc?: BaseUsdcConfig;
+  /**
+   * Caller-owned spend-policy context. When provided, untrusted merchant
+   * extra.grantexContext values are ignored completely.
+   */
+  policyContext?: PrepaidPolicyContext;
+  /** Ignore merchant-supplied extra.grantexContext even when policyContext is omitted. */
+  ignoreMerchantContext?: boolean;
+  /** Optional allowlist of scopes a merchant 402 response may request. */
+  allowedScopes?: readonly string[];
 }
 
 export interface X402FetchOptions extends RequestInit {
@@ -116,6 +133,12 @@ export interface X402FetchOptions extends RequestInit {
   idempotencyKey?: string;
   /** Approved Grantex request returned by a prior PrepaidPaymentApprovalRequiredError. */
   approvalRequestId?: string;
+  /** Per-request caller-owned spend-policy context overriding config and merchant extra.grantexContext. */
+  policyContext?: PrepaidPolicyContext;
+  /** Per-request opt-out of merchant extra.grantexContext. */
+  ignoreMerchantContext?: boolean;
+  /** Per-request scope allowlist overriding config.allowedScopes. */
+  allowedScopes?: readonly string[];
 }
 
 interface PaymentCreationContext {
@@ -179,22 +202,34 @@ class GrantexBaseUsdcScheme implements SchemeNetworkClient {
   }
 }
 
+interface PrepaidSchemeOptions {
+  walletId?: string | undefined;
+  idempotencyKey?: string | undefined;
+  approvalRequestId?: string | undefined;
+  requestedUrl?: string | undefined;
+  policyContext?: PrepaidPolicyContext | undefined;
+  ignoreMerchantContext?: boolean | undefined;
+  allowedScopes?: readonly string[] | undefined;
+  onApprovalRequired?: ((error: PrepaidPaymentApprovalRequiredError) => void) | undefined;
+}
+
 class GrantexPrepaidScheme implements SchemeNetworkClient {
   readonly scheme = GRANTEX_PREPAID_SCHEME;
   readonly #resources = new WeakMap<object, ResourceInfo>();
 
   readonly schemeHooks = {
     onBeforePaymentCreation: async (context: PaymentCreationContext) => {
+      if (this.options.requestedUrl !== undefined
+          && context.paymentRequired.resource.url !== this.options.requestedUrl) {
+        throw new Error('x402 resource URL does not match the requested URL');
+      }
       this.#resources.set(context.selectedRequirements, context.paymentRequired.resource);
     },
   };
 
   constructor(
     private readonly authorizePayment: X402AgentConfig['authorizePayment'],
-    private readonly walletId?: string,
-    private readonly idempotencyKey?: string,
-    private readonly approvalRequestId?: string,
-    private readonly onApprovalRequired?: (error: PrepaidPaymentApprovalRequiredError) => void,
+    private readonly options: PrepaidSchemeOptions = {},
   ) {}
 
   async createPaymentPayload(x402Version: number, requirements: PaymentRequirements) {
@@ -215,12 +250,21 @@ class GrantexPrepaidScheme implements SchemeNetworkClient {
       ? extra['grantexScope']
       : undefined;
     if (!scope) throw new Error('x402 requirements must include extra.grantexScope');
-    const policyContext = extra && typeof extra['grantexContext'] === 'object'
+    if (this.options.allowedScopes !== undefined && !this.options.allowedScopes.includes(scope)) {
+      throw new Error('x402 merchant scope is not in allowedScopes');
+    }
+    const callerContext = this.options.policyContext;
+    const useMerchantContext = callerContext === undefined && this.options.ignoreMerchantContext !== true;
+    const merchantContext = useMerchantContext && extra && typeof extra['grantexContext'] === 'object'
       && extra['grantexContext'] !== null && !Array.isArray(extra['grantexContext'])
       ? extra['grantexContext'] as Record<string, unknown>
       : {};
-    const contextValue = (name: string) => typeof policyContext[name] === 'string'
-      ? policyContext[name] as string
+    const contextSource: Record<string, unknown> = callerContext
+      ? (callerContext as Record<string, unknown>)
+      : merchantContext;
+    const contextValue = (name: string) => typeof contextSource[name] === 'string'
+      && (contextSource[name] as string).length > 0
+      ? contextSource[name] as string
       : undefined;
     const merchantId = contextValue('merchantId');
     const purpose = contextValue('purpose');
@@ -228,10 +272,13 @@ class GrantexPrepaidScheme implements SchemeNetworkClient {
     const costCenter = contextValue('costCenter');
     const resource = this.#resources.get(requirements)?.url;
     if (!resource) throw new Error('x402 resource URL is unavailable during payment creation');
+    if (this.options.requestedUrl !== undefined && resource !== this.options.requestedUrl) {
+      throw new Error('x402 resource URL does not match the requested URL');
+    }
 
-    const idempotencyKey = this.idempotencyKey ?? randomUUID();
+    const idempotencyKey = this.options.idempotencyKey ?? randomUUID();
     const authorization = await this.authorizePayment({
-      ...(this.walletId ? { walletId: this.walletId } : {}),
+      ...(this.options.walletId ? { walletId: this.options.walletId } : {}),
       amount: requirements.amount,
       asset: requirements.asset,
       network: requirements.network,
@@ -240,7 +287,7 @@ class GrantexPrepaidScheme implements SchemeNetworkClient {
       scope,
       maxTimeoutSeconds: requirements.maxTimeoutSeconds,
       idempotencyKey,
-      ...(this.approvalRequestId ? { approvalRequestId: this.approvalRequestId } : {}),
+      ...(this.options.approvalRequestId ? { approvalRequestId: this.options.approvalRequestId } : {}),
       ...(merchantId ? { merchantId } : {}),
       ...(purpose ? { purpose } : {}),
       ...(projectId ? { projectId } : {}),
@@ -248,7 +295,7 @@ class GrantexPrepaidScheme implements SchemeNetworkClient {
     });
     if ('status' in authorization) {
       const error = new PrepaidPaymentApprovalRequiredError(authorization, idempotencyKey);
-      this.onApprovalRequired?.(error);
+      this.options.onApprovalRequired?.(error);
       throw error;
     }
     if (typeof authorization.authorization !== 'string' || authorization.authorization.length === 0) {
@@ -263,10 +310,9 @@ class GrantexPrepaidScheme implements SchemeNetworkClient {
 
 function prepaidClient(
   authorizePayment: X402AgentConfig['authorizePayment'],
-  walletId?: string,
-  idempotencyKey?: string,
-  approvalRequestId?: string,
+  options: Omit<PrepaidSchemeOptions, 'onApprovalRequired'> = {},
 ) {
+  const { idempotencyKey } = options;
   if (idempotencyKey !== undefined
       && (idempotencyKey.trim().length < 16 || idempotencyKey.length > 256)) {
     throw new Error('x402 idempotencyKey must contain 16 to 256 characters');
@@ -280,13 +326,10 @@ function prepaidClient(
     .setSpendControls({ allowedAssets: true, maxAmountPerPayment: false })
     .register(
       GRANTEX_PREPAID_NETWORK,
-      new GrantexPrepaidScheme(
-        authorizePayment,
-        walletId,
-        idempotencyKey,
-        approvalRequestId,
-        error => { approvalError = error; },
-      ),
+      new GrantexPrepaidScheme(authorizePayment, {
+        ...options,
+        onApprovalRequired: error => { approvalError = error; },
+      }),
     );
   return {
     client,
@@ -317,43 +360,60 @@ export function createX402Agent(config: X402AgentConfig) {
     throw new Error('createX402Agent requires authorizePayment; fake payment proofs are not supported');
   }
   if (config.baseUsdc && !config.baseUsdc.scope?.trim()) throw new Error('Base USDC requires a trusted application scope');
-  const baseClient = prepaidClient(config.authorizePayment, config.walletId);
-  const paymentFetch = wrapFetchWithPayment(config.fetch ?? globalThis.fetch, baseClient.client);
+  const baseClient = prepaidClient(config.authorizePayment, {
+    walletId: config.walletId,
+    policyContext: config.policyContext,
+    ignoreMerchantContext: config.ignoreMerchantContext,
+    allowedScopes: config.allowedScopes,
+  });
 
   return {
     client: baseClient.client,
     fetch(input: RequestInfo | URL, options: X402FetchOptions = {}) {
-      const { walletId, idempotencyKey, approvalRequestId, ...requestInit } = options;
-      if (!config.baseUsdc && idempotencyKey === undefined && approvalRequestId === undefined
-          && (walletId === undefined || walletId === config.walletId)) {
-        return preserveApprovalError(paymentFetch(input, requestInit), baseClient.takeApprovalError);
+      const {
+        walletId,
+        idempotencyKey,
+        approvalRequestId,
+        policyContext,
+        ignoreMerchantContext,
+        allowedScopes,
+        ...requestInit
+      } = options;
+      const requestedUrl = input instanceof Request ? input.url : String(input);
+      if (config.baseUsdc && !idempotencyKey) {
+        throw new Error('Base USDC requires a stable idempotencyKey to prevent duplicate payments');
       }
-      if (config.baseUsdc && !idempotencyKey) throw new Error('Base USDC requires a stable idempotencyKey to prevent duplicate payments');
-        const requestClient = prepaidClient(
-          config.authorizePayment, walletId ?? config.walletId, idempotencyKey, approvalRequestId,
-        );
-        let evmApproval: PrepaidPaymentApprovalRequiredError | undefined;
-        if (config.baseUsdc) {
-          const target = new URL(input instanceof Request ? input.url : String(input));
-          if (target.username || target.password || target.hash || (target.protocol !== 'https:'
-              && !(target.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(target.hostname)))) {
-            throw new Error('Base USDC requires an HTTPS resource (HTTP loopback is allowed for tests)');
-          }
-          requestInit.redirect = 'error';
-          const headers = new Headers(requestInit.headers ?? (input instanceof Request ? input.headers : undefined));
-          if (headers.has('Idempotency-Key') && headers.get('Idempotency-Key') !== idempotencyKey) {
-            throw new Error('HTTP and payment idempotency keys must match');
-          }
-          headers.set('Idempotency-Key', idempotencyKey!);
-          requestInit.headers = headers;
-          requestClient.client.register(BASE_USDC_NETWORK, new GrantexBaseUsdcScheme(config, target.href,
-            { walletId: walletId ?? config.walletId, idempotencyKey, approvalRequestId }, error => { evmApproval = error; }));
+      const requestClient = prepaidClient(config.authorizePayment, {
+        walletId: walletId ?? config.walletId,
+        idempotencyKey,
+        approvalRequestId,
+        requestedUrl,
+        policyContext: policyContext ?? config.policyContext,
+        ignoreMerchantContext: ignoreMerchantContext ?? config.ignoreMerchantContext,
+        allowedScopes: allowedScopes ?? config.allowedScopes,
+      });
+      let evmApproval: PrepaidPaymentApprovalRequiredError | undefined;
+      if (config.baseUsdc) {
+        const target = new URL(requestedUrl);
+        if (target.username || target.password || target.hash || (target.protocol !== 'https:'
+            && !(target.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(target.hostname)))) {
+          throw new Error('Base USDC requires an HTTPS resource (HTTP loopback is allowed for tests)');
         }
-        const request = wrapFetchWithPayment(
-          config.fetch ?? globalThis.fetch,
-          requestClient.client,
-        )(input, requestInit);
-        return preserveApprovalError(request, () => evmApproval ?? requestClient.takeApprovalError());
+        requestInit.redirect = 'error';
+        const headers = new Headers(requestInit.headers ?? (input instanceof Request ? input.headers : undefined));
+        if (headers.has('Idempotency-Key') && headers.get('Idempotency-Key') !== idempotencyKey) {
+          throw new Error('HTTP and payment idempotency keys must match');
+        }
+        headers.set('Idempotency-Key', idempotencyKey!);
+        requestInit.headers = headers;
+        requestClient.client.register(BASE_USDC_NETWORK, new GrantexBaseUsdcScheme(config, target.href,
+          { walletId: walletId ?? config.walletId, idempotencyKey, approvalRequestId }, error => { evmApproval = error; }));
+      }
+      const request = wrapFetchWithPayment(
+        config.fetch ?? globalThis.fetch,
+        requestClient.client,
+      )(input, requestInit);
+      return preserveApprovalError(request, () => evmApproval ?? requestClient.takeApprovalError());
     },
   };
 }

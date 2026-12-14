@@ -139,13 +139,20 @@ class WsgiVerifierMiddleware(_Base):
     def __call__(self, environ: Dict[str, Any], start_response: Callable[..., Any]) -> Iterable[bytes]:
         import io
 
-        try:
-            length = int(environ.get("CONTENT_LENGTH") or 0)
-        except ValueError:
-            length = -1
-        if length < 0 or length > self.max_body_bytes:
-            return self._refuse(start_response, 413, b'{"denial_code":"request_signature_invalid"}')
-        body = environ["wsgi.input"].read(length) if length else b""
+        raw_length = environ.get("CONTENT_LENGTH")
+        transfer_encoding = str(environ.get("HTTP_TRANSFER_ENCODING") or "").lower()
+        if raw_length in (None, "") and "chunked" in transfer_encoding:
+            body = environ["wsgi.input"].read(self.max_body_bytes + 1)
+            if len(body) > self.max_body_bytes:
+                return self._refuse(start_response, 413, b'{"denial_code":"request_signature_invalid"}')
+        else:
+            try:
+                length = int(raw_length or 0)
+            except ValueError:
+                length = -1
+            if length < 0 or length > self.max_body_bytes:
+                return self._refuse(start_response, 413, b'{"denial_code":"request_signature_invalid"}')
+            body = environ["wsgi.input"].read(length) if length else b""
         environ["wsgi.input"] = io.BytesIO(body)
         request = HttpRequest(environ.get("REQUEST_METHOD", "GET"), _wsgi_target(environ), _wsgi_headers(environ), body)
         result, refusal = self.decide(request)

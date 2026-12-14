@@ -335,8 +335,9 @@ class InMemoryNonceStore:
     both see it as unused (the NonceStore contract requires atomicity).
     """
 
-    def __init__(self, clock: Callable[[], int] = _now) -> None:
+    def __init__(self, clock: Callable[[], int] = _now, max_entries: int = 10_000) -> None:
         self._clock = clock
+        self._max_entries = max(1, int(max_entries))
         self._seen: Dict[Tuple[str, str], int] = {}
         self._lock = threading.Lock()
 
@@ -347,6 +348,8 @@ class InMemoryNonceStore:
                 del self._seen[k]
             if (keyid, nonce) in self._seen:
                 return False
+            while len(self._seen) >= self._max_entries:
+                del self._seen[next(iter(self._seen))]
             self._seen[(keyid, nonce)] = expires_at
             return True
 

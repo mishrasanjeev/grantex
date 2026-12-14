@@ -177,8 +177,15 @@ def verify_directory_response(
                 continue
             if created > current + clock_skew_seconds or current >= expires + clock_skew_seconds:
                 continue
-            covered = [str(c.value) + (";req" if "req" in c.params else "") for c in member.items]
-            if "@authority;req" not in covered or "content-digest" not in covered:
+            has_authority_req = any(
+                isinstance(c.value, str) and c.value == "@authority" and c.params == {"req": True}
+                for c in member.items
+            )
+            has_content_digest = any(
+                isinstance(c.value, str) and c.value == "content-digest" and not c.params
+                for c in member.items
+            )
+            if not has_authority_req or not has_content_digest:
                 continue
             jwk = next((k for k in keys if _thumbprint_or_none(k) == keyid), None)
             pub = None if jwk is None else public_key_object(public_jwk(jwk))

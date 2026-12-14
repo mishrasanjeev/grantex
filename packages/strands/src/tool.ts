@@ -42,8 +42,19 @@ export function createGrantexTool<
 export function getGrantScopes(grantToken: string): string[] {
   try {
     const payload = decodeJwtPayload(grantToken);
-    const scopes = payload['scp'];
-    return Array.isArray(scopes) ? scopes.filter((scope): scope is string => typeof scope === 'string') : [];
+    const scp = payload['scp'];
+    const scope = payload['scope'];
+    const isPre06 = payload['urn:grantex:grant'] === undefined && scp !== undefined;
+    if (!isPre06 && typeof scope === 'string') {
+      return scope.split(' ').filter((s) => s.length > 0);
+    }
+    if (Array.isArray(scp)) {
+      return scp.filter((s): s is string => typeof s === 'string');
+    }
+    if (typeof scope === 'string') {
+      return scope.split(' ').filter((s) => s.length > 0);
+    }
+    return [];
   } catch {
     return [];
   }

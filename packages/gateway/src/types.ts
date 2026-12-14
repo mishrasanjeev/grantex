@@ -20,6 +20,8 @@ export interface GatewayConfig extends EgressOptions {
   expectedAgentDid?: string;
   upstream: string;
   jwksUri: string;
+  /** Expected JWT issuer (`iss`) claim; forwarded to verifyGrantToken when set. */
+  issuer?: string;
   port: number;
   upstreamHeaders?: Record<string, string>;
   routes: RouteDefinition[];

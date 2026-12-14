@@ -209,7 +209,13 @@ export interface VerifiedPassport {
 }
 
 function isHttpsUrl(value: unknown): value is string {
-  return typeof value === 'string' && value.startsWith('https://') && value.length > 'https://'.length;
+  if (typeof value !== 'string' || !value.startsWith('https://')) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' && parsed.hostname.length > 0 && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -479,7 +485,10 @@ export async function verifyPassport(options: VerifyPassportOptions): Promise<Ve
   const keys = await resolveIssuerKeys(options.issuerKeys, iss);
   const matching = keys.filter(
     (k): k is Record<string, unknown> =>
-      isObject(k) && (header.kid === undefined || k.kid === header.kid) && (k.alg === undefined || k.alg === alg),
+      isObject(k)
+      && (header.kid === undefined || k.kid === header.kid)
+      && (k.alg === undefined || k.alg === alg)
+      && (k.use === undefined || k.use === 'sig'),
   );
   if (matching.some(hasPrivateMembers)) {
     // A private key from the resolver is a misconfiguration: refuse rather than use it.

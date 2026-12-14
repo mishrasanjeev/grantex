@@ -5,7 +5,7 @@
  * with Bearer grant token authorization headers.
  */
 
-import { decodeJwtPayload, isTokenExpired } from './_jwt.js';
+import { decodeJwtPayload, extractTokenScopes, isTokenExpired } from './_jwt.js';
 import type {
   A2AGrantexClientOptions,
   A2ATask,
@@ -31,11 +31,12 @@ export class A2AGrantexClient {
 
   private validateToken(): void {
     const payload = decodeJwtPayload(this.grantToken);
-    if (isTokenExpired(payload)) {
-      throw new Error('Grant token is expired');
+    if (payload.exp === undefined || isTokenExpired(payload)) {
+      throw new Error('Grant token is expired or missing exp claim');
     }
-    if (this.requiredScope && payload.scp) {
-      if (!payload.scp.includes(this.requiredScope)) {
+    if (this.requiredScope) {
+      const scopes = extractTokenScopes(payload);
+      if (!scopes.includes(this.requiredScope)) {
         throw new Error(`Grant token missing required scope: ${this.requiredScope}`);
       }
     }
@@ -56,6 +57,8 @@ export class A2AGrantexClient {
         'Authorization': `Bearer ${this.grantToken}`,
       },
       body: JSON.stringify(request),
+      redirect: 'error',
+      signal: AbortSignal.timeout(30_000),
     });
 
     if (!response.ok) {

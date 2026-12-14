@@ -3,6 +3,7 @@ import type { McpAuthConfig } from '../types.js';
 import { serverContext } from '../context.js';
 import { ClientMetadataError } from '../lib/client-metadata.js';
 import { createGrantexTokenVerifier, parseBasicAuth, secretMatches } from '../lib/verify.js';
+import { readGrantTokenClaims } from '../lib/grant-token.js';
 import { grantexCurrentGrantVerifier } from '../resource/grantex-current-grant.js';
 
 interface IntrospectBody {
@@ -83,12 +84,10 @@ export function registerIntrospectEndpoint(
           return reply.send({ active: false });
         }
 
-        // Build RFC 7662 introspection response
-        const scopes = Array.isArray(payload['scp'])
-          ? (payload['scp'] as string[]).join(' ')
-          : typeof payload['scp'] === 'string'
-            ? payload['scp']
-            : undefined;
+        // Build RFC 7662 introspection response supporting both 0.6/0.7 (`scope` +
+        // `urn:grantex:grant`) and pre-0.6 (`scp` + legacy alias) grant tokens.
+        const claims = readGrantTokenClaims(payload as Record<string, unknown>);
+        const scopes = claims.scopes.length > 0 ? claims.scopes.join(' ') : undefined;
 
         const response: Record<string, unknown> = {
           active: true,
@@ -103,23 +102,25 @@ export function registerIntrospectEndpoint(
         };
 
         // Grantex extension claims
-        if (payload['agt']) {
-          response['grantex_agent_did'] = payload['agt'];
+        if (claims.agentDid) {
+          response['grantex_agent_did'] = claims.agentDid;
         }
-        if (payload['dev']) {
-          response['client_id'] = payload['dev'];
+        if (claims.developerId) {
+          response['client_id'] = claims.developerId;
         }
-        if (payload['grnt']) {
-          response['grantex_grant_id'] = payload['grnt'];
+        if (claims.grantId) {
+          response['grantex_grant_id'] = claims.grantId;
         }
-        if (payload['delegationDepth'] !== undefined) {
-          response['grantex_delegation_depth'] = payload['delegationDepth'];
-        } else {
-          // Default to 0 (root grant)
-          response['grantex_delegation_depth'] = 0;
-        }
-        if (payload['parentAgt']) {
-          response['grantex_parent_agent'] = payload['parentAgt'];
+        response['grantex_delegation_depth'] = claims.delegationDepth ?? 0;
+
+        const grantRecord = payload['urn:grantex:grant'] as Record<string, unknown> | undefined;
+        const parentAgent = typeof grantRecord?.['parent_agent_did'] === 'string'
+          ? grantRecord['parent_agent_did']
+          : typeof payload['parentAgt'] === 'string'
+            ? payload['parentAgt']
+            : undefined;
+        if (parentAgent) {
+          response['grantex_parent_agent'] = parentAgent;
         }
         if (payload['bdg'] !== undefined) {
           response['grantex_budget_remaining'] = payload['bdg'];

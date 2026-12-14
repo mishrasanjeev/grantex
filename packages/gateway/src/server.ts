@@ -181,6 +181,7 @@ export function createGatewayServer(config: GatewayConfig): FastifyInstance {
     try {
       const grant = await verifyGrantToken(token, {
         jwksUri: config.jwksUri,
+        ...(config.issuer !== undefined ? { issuer: config.issuer } : {}),
         requiredScopes: match.route.requiredScopes,
         ...(currentAuthority !== undefined ? {
           currentAuthority,
@@ -249,7 +250,9 @@ export function createGatewayServer(config: GatewayConfig): FastifyInstance {
       if (err instanceof GrantexTokenError) {
         const isExpired = /expired|expiration|\bexp\b["']? claim/i.test(err.message);
         const code = isExpired ? 'TOKEN_EXPIRED' : 'TOKEN_INVALID';
-        const isScopeError = err.message.toLowerCase().includes('scope');
+        // Classify only explicit missing-scope enforcement failures as 403;
+        // malformed `scope`/`scp` claims remain 401 TOKEN_INVALID.
+        const isScopeError = /missing required scopes?/i.test(err.message);
 
         if (isScopeError) {
           // The SDKs' enforce() checks the audience before the scopes, so a

@@ -118,5 +118,13 @@ def create_grantex_tool(
 def get_tool_scopes(grant_token: str) -> list[str]:
     """Return the scopes embedded in a grant token (offline, no network call)."""
     payload = decode_jwt_payload(grant_token)
-    scopes: list[str] = payload.get("scp", [])
-    return scopes
+    scp = payload.get("scp")
+    scope = payload.get("scope")
+    is_pre_06 = "urn:grantex:grant" not in payload and scp is not None
+    if not is_pre_06 and isinstance(scope, str):
+        return [item for item in scope.split(" ") if item]
+    if isinstance(scp, list) and all(isinstance(item, str) for item in scp):
+        return list(scp)
+    if isinstance(scope, str):
+        return [item for item in scope.split(" ") if item]
+    return []

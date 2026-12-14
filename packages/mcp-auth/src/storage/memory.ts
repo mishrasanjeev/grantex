@@ -58,6 +58,7 @@ export class InMemoryStorage implements McpAuthStorage {
   readonly #refresh = new ExpiringMap<RefreshTokenBinding>();
   readonly #consents = new ExpiringMap<ConsentRecord>();
   readonly #revocations = new ExpiringMap<RevocationRecord>();
+  readonly #accessTokens = new ExpiringMap<{ clientId: string; expiresAt: number }>();
 
   constructor() {
     if (process.env['NODE_ENV'] === 'production') {
@@ -122,5 +123,17 @@ export class InMemoryStorage implements McpAuthStorage {
 
   async isTokenRevoked(jti: string): Promise<boolean> {
     return this.#revocations.has(jti);
+  }
+
+  async putAccessTokenBinding(jti: string, binding: { clientId: string; expiresAt: number }): Promise<void> {
+    this.#accessTokens.put(secretKey(jti), binding);
+  }
+
+  async getAccessTokenClient(jti: string): Promise<string | undefined> {
+    const key = secretKey(jti);
+    const record = this.#accessTokens.take(key);
+    if (record === undefined) return undefined;
+    this.#accessTokens.put(key, record);
+    return record.clientId;
   }
 }

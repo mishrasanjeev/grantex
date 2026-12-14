@@ -58,14 +58,24 @@ class A2AGrantexClient:
 
     def _validate_token(self) -> None:
         payload = decode_jwt_payload(self._grant_token)
-        if is_token_expired(payload):
-            raise ValueError("Grant token is expired")
+        if payload.get("exp") is None or is_token_expired(payload):
+            raise ValueError("Grant token is expired or missing exp claim")
         if self._required_scope:
-            scopes = payload.get("scp", [])
-            if not isinstance(scopes, list) or not all(
-                isinstance(scope, str) for scope in scopes
-            ):
-                raise ValueError("Grant token scp claim must be a list of strings")
+            raw_scp = payload.get("scp")
+            raw_scope = payload.get("scope")
+            is_pre_06 = "urn:grantex:grant" not in payload and raw_scp is not None
+            if not is_pre_06 and isinstance(raw_scope, str):
+                scopes = [s for s in raw_scope.split(" ") if s]
+            elif raw_scp is not None:
+                if not isinstance(raw_scp, list) or not all(
+                    isinstance(scope, str) for scope in raw_scp
+                ):
+                    raise ValueError("Grant token scp claim must be a list of strings")
+                scopes = list(raw_scp)
+            elif isinstance(raw_scope, str):
+                scopes = [s for s in raw_scope.split(" ") if s]
+            else:
+                scopes = []
             if self._required_scope not in scopes:
                 raise ValueError(
                     f"Grant token missing required scope: {self._required_scope}"

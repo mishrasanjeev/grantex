@@ -99,6 +99,7 @@ export interface VerifyPassportOptions {
   trustedIssuers?: string[];
   requiredCategories?: MPPCategory[];
   maxAmount?: number;
+  currency?: string;
   checkRevocation?: boolean;
   revocationEndpoint?: string;
 }

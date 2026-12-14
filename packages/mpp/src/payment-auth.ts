@@ -151,8 +151,8 @@ export interface CreateChallengeOptions {
 /** A challenge with its id bound to its parameters. */
 export function createPaymentChallenge(options: CreateChallengeOptions): PaymentChallenge {
   if (!METHOD.test(options.method)) throw new PaymentAuthError('method-unsupported', 'method must be a lowercase payment method id');
-  if (!TOKEN.test(options.intent)) throw new PaymentAuthError('invalid-challenge', 'intent must be a token');
-  if (options.realm.length === 0) throw new PaymentAuthError('invalid-challenge', 'realm is required');
+  if (!TOKEN.test(options.intent) || options.intent.includes('|')) throw new PaymentAuthError('invalid-challenge', 'intent must be a token without "|"');
+  if (options.realm.length === 0 || options.realm.includes('|')) throw new PaymentAuthError('invalid-challenge', 'realm is required and must not contain "|"');
   const expires = options.expires
     ?? (options.expiresIn !== undefined ? new Date((options.now ?? new Date()).getTime() + options.expiresIn * 1000).toISOString() : undefined);
   if (expires !== undefined && !RFC3339.test(expires)) throw new PaymentAuthError('invalid-challenge', 'expires must be RFC 3339');
@@ -303,19 +303,27 @@ export interface VerifyCredentialOptions {
   realm: string;
   /** The methods this server accepts. */
   methods: readonly string[];
-  /** The request body, required when the challenge carries `digest`. */
+  /** Accepted route offers; when supplied, challenge method, intent, request, and opaque must match one offer. */
+  offers?: readonly PaymentOffer[];
+  /** The request body, required when the challenge carries `digest` or `requireDigest` is true. */
   body?: string | Uint8Array;
+  /** Reject credentials lacking a `digest` parameter (enforced when `bindBody: true`). */
+  requireDigest?: boolean;
   now?: Date;
 }
 
 /**
  * Checks the echoed challenge: the id is this server's binding of exactly
  * these parameters, the realm and method are this server's, it has not
- * expired, and a bound body matches. Throws a PaymentAuthError with the
- * section 8 code; the method's proof (`payload`) is the caller's to verify.
+ * expired, it matches the accepted route offers (when supplied), and a bound
+ * body matches. Throws a PaymentAuthError with the section 8 code; the
+ * method's proof (`payload`) is the caller's to verify.
  */
 export function verifyPaymentCredential(credential: PaymentCredential, options: VerifyCredentialOptions): PaymentCredential {
   const c = credential.challenge;
+  if (c.realm.includes('|') || c.intent.includes('|')) {
+    throw new PaymentAuthError('invalid-challenge', 'challenge parameters must not contain "|"');
+  }
   const { id, ...unsigned } = c;
   const expected = paymentChallengeId(options.secret, unsigned);
   const a = Buffer.from(id);
@@ -327,6 +335,26 @@ export function verifyPaymentCredential(credential: PaymentCredential, options: 
     const at = Date.parse(c.expires);
     if (Number.isNaN(at)) throw new PaymentAuthError('invalid-challenge', 'expires is not a time');
     if ((options.now ?? new Date()).getTime() >= at) throw new PaymentAuthError('payment-expired', 'the challenge has expired');
+  }
+  if (options.offers !== undefined) {
+    const matchedOffer = options.offers.some((offer) => {
+      if (offer.method !== c.method || offer.intent !== c.intent) return false;
+      const expectedRequest = b64url(canonicalJson(offer.request));
+      if (c.request !== expectedRequest) return false;
+      if (offer.opaque !== undefined) {
+        const expectedOpaque = b64url(canonicalJson(offer.opaque));
+        if (c.opaque !== expectedOpaque) return false;
+      } else if (c.opaque !== undefined) {
+        return false;
+      }
+      return true;
+    });
+    if (!matchedOffer) {
+      throw new PaymentAuthError('invalid-challenge', 'the challenge does not match any accepted payment offer for this request');
+    }
+  }
+  if (options.requireDigest && c.digest === undefined) {
+    throw new PaymentAuthError('verification-failed', 'the challenge must include a body digest for this endpoint');
   }
   if (c.digest !== undefined) {
     if (options.body === undefined || bodyDigest(options.body) !== c.digest) {
@@ -390,6 +418,12 @@ export interface RequirePaymentOptions {
   /** Bind each challenge to the request body (the `digest` parameter). Needs a raw body on `req.body`. */
   bindBody?: boolean;
   /**
+   * Optional distributed single-use replay store. Return `true` on first use
+   * of `challengeId` and `false` on replay. Defaults to a bounded in-memory
+   * single-use set per middleware instance.
+   */
+  consumeChallenge?: (challengeId: string, expiresAtMs: number) => Promise<boolean> | boolean;
+  /**
    * Verifies the payment method's proof and returns the receipt reference.
    * Throw a PaymentAuthError (`verification-failed`, `payment-insufficient`)
    * to refuse. Grantex settles nothing; this is the method's verifier.
@@ -417,14 +451,38 @@ function rawBody(req: Request): string | Uint8Array | undefined {
   return undefined;
 }
 
+function createInMemoryChallengeConsumer(maxEntries = 10_000) {
+  const consumed = new Map<string, number>();
+  return (challengeId: string, expiresAtMs: number): boolean => {
+    const now = Date.now();
+    const existing = consumed.get(challengeId);
+    if (existing !== undefined && existing > now) {
+      return false;
+    }
+    if (consumed.size >= maxEntries) {
+      for (const [key, exp] of consumed) {
+        if (exp <= now || consumed.size >= maxEntries) {
+          consumed.delete(key);
+          if (consumed.size < maxEntries) break;
+        }
+      }
+    }
+    consumed.set(challengeId, expiresAtMs);
+    return true;
+  };
+}
+
 /**
  * Express middleware for the 402 flow: no credential answers 402 with the
- * challenges; a credential is checked (binding, realm, method, expiry,
- * digest) and handed to `verifyPayload`; success sets `Payment-Receipt` and
- * `req.payment`. Refusals are RFC 9457 problem details with fresh challenges.
+ * challenges; a credential is checked (binding, realm, method, offer match,
+ * expiry, digest, replay) and handed to `verifyPayload`; success sets
+ * `Payment-Receipt` and `req.payment`. Refusals are RFC 9457 problem details
+ * with fresh challenges.
  */
 export function requirePayment(options: RequirePaymentOptions): RequestHandler {
   const expiresIn = options.expiresIn ?? 300;
+  const consumeChallenge = options.consumeChallenge ?? createInMemoryChallengeConsumer();
+
   const challenge = async (req: Request, res: Response, problem: PaymentProblem) => {
     const offers = await options.offers(req);
     const body = options.bindBody ? rawBody(req) : undefined;
@@ -456,15 +514,25 @@ export function requirePayment(options: RequirePaymentOptions): RequestHandler {
       let credential: PaymentCredential;
       try {
         credential = parsePaymentCredential(header);
-        const methods = (await options.offers(req)).map((o) => o.method);
+        const offers = await options.offers(req);
+        const methods = offers.map((o) => o.method);
         const body = rawBody(req);
         verifyPaymentCredential(credential, {
           secret: options.secret,
           realm: options.realm,
           methods,
+          offers,
+          ...(options.bindBody ? { requireDigest: true } : {}),
           ...(body !== undefined ? { body } : {}),
         });
         const { reference } = await options.verifyPayload(credential, req);
+        const expiresAtMs = credential.challenge.expires
+          ? Date.parse(credential.challenge.expires)
+          : Date.now() + expiresIn * 1000;
+        const firstUse = await consumeChallenge(credential.challenge.id, expiresAtMs);
+        if (!firstUse) {
+          throw new PaymentAuthError('invalid-challenge', 'the payment challenge has already been redeemed');
+        }
         const receiptValue = formatPaymentReceipt({ method: credential.challenge.method, reference });
         req.payment = { credential, receipt: parsePaymentReceipt(receiptValue) };
         res.setHeader(PAYMENT_RECEIPT_HEADER, receiptValue);

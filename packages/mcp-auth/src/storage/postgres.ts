@@ -160,6 +160,22 @@ export class PostgresStorage implements McpAuthStorage {
     return rows.length > 0;
   }
 
+  async putAccessTokenBinding(jti: string, binding: { clientId: string; expiresAt: number }): Promise<void> {
+    // Domain-separated with `at:` (which base64url secretKey never produces) so it
+    // can never collide with or be consumed by refresh-token lookups.
+    await this.#put('mcp_auth_refresh_token_bindings', `at:${secretKey(jti)}`, binding.clientId, binding);
+  }
+
+  async getAccessTokenClient(jti: string): Promise<string | undefined> {
+    const { rows } = await this.#db.query(
+      `SELECT client_id FROM mcp_auth_refresh_token_bindings
+       WHERE key = $1 AND expires_at > to_timestamp($2::double precision / 1000)`,
+      [`at:${secretKey(jti)}`, Date.now()],
+    );
+    const row = rows[0];
+    return typeof row?.['client_id'] === 'string' ? row['client_id'] : undefined;
+  }
+
   /**
    * Deletes expired rows. Expired rows are already invisible to every read;
    * call this on a schedule (for example every few minutes) to bound table
