@@ -9,9 +9,9 @@ RUN npm run build
 FROM node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb
 ENV NODE_ENV=production
 # The pinned base image can lag Alpine security fixes; take the fixed
-# busybox (CVE-2026-140044) and OpenSSL (CVE-2026-107494, CVE-2026-124709)
-# builds so the container scan stays clean.
-RUN apk upgrade --no-cache busybox libcrypto3 libssl3 ssl_client
+# busybox (CVE-2026-140044, CVE-2026-124747) and OpenSSL
+# (CVE-2026-107494, CVE-2026-124709) builds so the container scan stays clean.
+RUN apk upgrade --no-cache busybox busybox-binsh libcrypto3 libssl3 ssl_client
 WORKDIR /app
 COPY package.json package-lock.json ./
 # The service runs with `node` only, so npm and npx (and the dependencies npm

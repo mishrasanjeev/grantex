@@ -10,12 +10,12 @@
     "@ai-sdk/openai": "^4.0.130",
     "@grantex/sdk": "^0.9.0",
     "@grantex/vercel-ai": "^0.1.7",
-    "ai": "^7.1.1",
+    "ai": "^7.1.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
-    "tsx": "^4.23.15",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2"
   },
   "author": {

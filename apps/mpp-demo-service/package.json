@@ -11,13 +11,13 @@
   },
   "dependencies": {
     "express": "^5.3.0",
-    "express-rate-limit": "^8.7.5"
+    "express-rate-limit": "^8.7.6"
   },
   "devDependencies": {
     "@grantex/mpp": "file:../../packages/mpp",
     "@grantex/sdk": "file:../../packages/sdk-ts",
     "@types/express": "^5.0.6",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "typescript": "^7.0.2"
   },
   "overrides": {

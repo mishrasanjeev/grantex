@@ -2026,3 +2026,19 @@ the pull request that references it.
   `spec/examples/enforce-tool-qualified-scopes.json`. The Go SDK has no
   `enforce`. The conformance suite case waits on the auth service issuing
   tool-qualified scopes in its live flow.
+
+## G-145 — Alpine 3.25 aarch64 lags x86_64 for busybox CVE-2026-124747
+
+- **Found:** container scan of the `linux/arm64` build of `apps/auth-service`
+  (2026-12-18).
+- **What:** `apps/auth-service/Dockerfile` runs `apk upgrade --no-cache busybox
+  busybox-binsh libcrypto3 libssl3 ssl_client`, which upgrades `x86_64` to
+  `busybox` 1.38.0-r13 (fixing CVE-2026-124747, heap buffer overflow in `wget`
+  FTP resume). Upstream Alpine `v3.25/main/aarch64` still serves `1.38.0-r9`,
+  causing Trivy to report three fixable HIGH findings on the `arm64` archive
+  alone (`busybox`, `busybox-binsh`, `ssl_client`). The runtime image runs
+  Node.js directly and never invokes `busybox wget` over FTP.
+- **Fix:** once Alpine `v3.25/main/aarch64` publishes `busybox >= 1.38.0-r12`
+  (or the base digest advances past it), rebuild and rescan `arm64` and drop
+  the `CVE-2026-124747` entry from `.trivyignore.yaml`. The temporary
+  `aarch64`-only exception expires `2027-01-02`.

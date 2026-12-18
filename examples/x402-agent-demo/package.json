@@ -12,10 +12,10 @@
     "@grantex/sdk": "^0.9.0",
     "@grantex/x402": "^0.4.1",
     "jose": "^6.3.1",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.16"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "typescript": "^7.0.2"
   },
   "overrides": {

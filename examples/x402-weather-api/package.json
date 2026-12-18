@@ -10,14 +10,14 @@
   },
   "dependencies": {
     "@grantex/x402": "file:../../packages/x402",
-    "@x402/core": "^2.33.0",
+    "@x402/core": "^2.34.0",
     "express": "^5.3.0",
-    "express-rate-limit": "^8.7.5",
+    "express-rate-limit": "^8.7.6",
     "tsx": "^4.23.15"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "typescript": "^7.0.2"
   },
   "overrides": {
