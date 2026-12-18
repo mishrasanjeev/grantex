@@ -85,3 +85,10 @@ vulnerabilities:
       - "pkg:golang/stdlib@v1.26.4"
     statement: "Go-built native TypeScript compiler binary present in the production image's node_modules; the runtime does not need it. FINDINGS G-3."
     expired_at: 2026-10-14
+  - id: CVE-2026-124747
+    purls:
+      - "pkg:apk/alpine/busybox@1.38.0-r9?arch=aarch64&distro=3.25.0"
+      - "pkg:apk/alpine/busybox-binsh@1.38.0-r9?arch=aarch64&distro=3.25.0"
+      - "pkg:apk/alpine/ssl_client@1.38.0-r9?arch=aarch64&distro=3.25.0"
+    statement: "Alpine 3.25 x86_64 already upgrades busybox to 1.38.0-r13, but upstream Alpine 3.25 aarch64 has not published >=1.38.0-r12 yet; auth-service never invokes busybox wget FTP resume. FINDINGS G-145."
+    expired_at: 2027-01-02
