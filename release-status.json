@@ -262,12 +262,12 @@
       "label": "Strands Python",
       "ecosystem": "pypi",
       "name": "grantex-strands",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "status": "published-with-known-limitations",
-      "installCommand": "python -m pip install grantex-strands==0.2.2 grantex==0.9.0",
+      "installCommand": "python -m pip install grantex-strands==0.2.3 grantex==0.9.0",
       "runtime": "Python 3.11+; grantex >=0.7.1 <1",
       "registryUrl": "https://pypi.org/pypi/grantex-strands/json",
-      "packageUrl": "https://pypi.org/project/grantex-strands/0.2.2/",
+      "packageUrl": "https://pypi.org/project/grantex-strands/0.2.3/",
       "documentationUrl": "https://docs.grantex.dev/integrations/strands",
       "limitations": [
         {

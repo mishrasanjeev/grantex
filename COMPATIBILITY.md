@@ -34,22 +34,22 @@ The repository contains 35 packages under `packages/`. Each row maps a directory
 | 8 | `packages/autogen` | @grantex/autogen | 0.1.8 | Published on npm; CI tarball verified |
 | 9 | `packages/vercel-ai` | @grantex/vercel-ai | 0.1.8 | Published on npm; CI tarball verified |
 | 10 | `packages/anthropic` | @grantex/anthropic | 0.1.3 | Published on npm; CI tarball verified |
-| 11 | `packages/crewai` | grantex-crewai | 0.1.9 (source: 0.1.10) | Published on PyPI; source candidate `0.1.10` CI-verified |
-| 12 | `packages/openai-agents` | grantex-openai-agents | 0.1.8 (source: 0.1.9) | Published on PyPI; source candidate `0.1.9` CI-verified |
-| 13 | `packages/google-adk` | grantex-adk | 0.1.8 (source: 0.1.9) | Published on PyPI; source candidate `0.1.9` CI-verified |
-| 14 | `packages/strands-py` | grantex-strands | 0.2.2 (source: 0.2.3) | Published on PyPI; source candidate `0.2.3` CI-verified |
+| 11 | `packages/crewai` | grantex-crewai | 0.1.10 | Published on PyPI; CI wheel & sdist verified |
+| 12 | `packages/openai-agents` | grantex-openai-agents | 0.1.9 | Published on PyPI; CI wheel & sdist verified |
+| 13 | `packages/google-adk` | grantex-adk | 0.1.9 | Published on PyPI; CI wheel & sdist verified |
+| 14 | `packages/strands-py` | grantex-strands | 0.2.3 | Published on PyPI; CI wheel & sdist verified |
 | 15 | `packages/strands` | @grantex/strands | 0.2.2 | Published on npm; CI tarball verified |
 | 16 | `packages/express` | @grantex/express | 0.1.7 | Published on npm; CI tarball verified |
-| 17 | `packages/fastapi` | grantex-fastapi | 0.1.7 (source: 0.1.8) | Published on PyPI; source candidate `0.1.8` CI-verified |
+| 17 | `packages/fastapi` | grantex-fastapi | 0.1.8 | Published on PyPI; CI wheel & sdist verified |
 | 18 | `packages/gateway` | @grantex/gateway | 0.3.1 | Published on npm; CI tarball verified |
 | 19 | `packages/conformance` | @grantex/conformance | 0.1.10 | Published on npm; CI tarball verified |
 | 20 | `packages/adapters` | @grantex/adapters | 0.2.2 | Published on npm; CI tarball verified |
 | 21 | `packages/destinations` | @grantex/destinations | 0.1.3 | Published on npm; typecheck, build, and unit tests verified |
 | 22 | `packages/dpdp` | @grantex/dpdp | 0.3.0 | Published on npm; CI tarball verified |
 | 23 | `packages/gemma` | @grantex/gemma | 0.1.3 | Offline authorization (TS); published on npm; CI tarball verified |
-| 24 | `packages/gemma-py` | grantex-gemma | 0.1.2 (source: 0.1.3) | Published on PyPI; source candidate `0.1.3` CI-verified |
+| 24 | `packages/gemma-py` | grantex-gemma | 0.1.3 | Published on PyPI; CI wheel & sdist verified |
 | 25 | `packages/a2a` | @grantex/a2a | 0.1.5 | Published on npm; CI tarball verified |
-| 26 | `packages/a2a-py` | grantex-a2a | 0.1.6 (source: 0.1.7) | Published on PyPI; source candidate `0.1.7` CI-verified |
+| 26 | `packages/a2a-py` | grantex-a2a | 0.1.7 | Published on PyPI; CI wheel & sdist verified |
 | 27 | `packages/mpp` | @grantex/mpp | 0.1.4 | Published on npm; CI tarball verified |
 | 28 | `packages/x402` | @grantex/x402 | 0.4.2 | Official x402 v2 layered-wallet integration with opt-in Base USDC; published on npm |
 | 29 | `packages/terraform-provider-grantex` | terraform-provider-grantex | Go module (Go 1.25.0) | Source-only Terraform provider; public registry returned 404 on 2026-09-07 |
@@ -69,13 +69,12 @@ The repository contains 35 packages under `packages/`. Each row maps a directory
 - **DPDP clients:** published `@grantex/sdk` 0.10.0, `grantex` 0.9.0, `@grantex/dpdp`
   0.3.0, and `@grantex/cli` 0.5.0 include the DPDP breach register, `Registry`,
   `ConsentBundles`, `EmergencyStop`, and SSO enforcement/logout. Published Go `v0.5.0`
-  precedes source candidate `v0.6.0` (CI-verified on `main`, awaiting `GO_SDK_RELEASE_TOKEN`
-  or maintainer tag push).
-- **Integration artifact parity:** all 19 npm packages and Python `grantex==0.9.0` were
-  published and verified live against npm and PyPI on 2026-12-19; the 7 auxiliary PyPI
-  integrations (`grantex-strands`, `grantex-crewai`, `grantex-openai-agents`, `grantex-adk`,
-  `grantex-fastapi`, `grantex-a2a`, `grantex-gemma`) remain at their prior PyPI versions
-  pending per-project PyPI trusted-publisher setup or maintainer upload.
+  precedes source candidate `v0.6.0` (CI-verified on `main`, awaiting `GRANTEX_GO_RELEASE_TOKEN`
+  push permissions or maintainer tag push).
+- **Integration artifact parity:** all 19 npm packages and all 8 PyPI packages (`grantex==0.9.0`,
+  `grantex-strands==0.2.3`, `grantex-crewai==0.1.10`, `grantex-openai-agents==0.1.9`,
+  `grantex-adk==0.1.9`, `grantex-fastapi==0.1.8`, `grantex-a2a==0.1.7`, `grantex-gemma==0.1.3`)
+  were published and verified live against npm and PyPI on 2026-12-19.
 - **Current SDK enforcement:** Node.js 22.12+ is required for all published npm
   packages; Python 3.10+ is required for `grantex==0.9.0`. Local verification is
   not current-state enforcement; legacy aliases remain enabled until explicitly disabled.
@@ -86,7 +85,7 @@ The repository contains 35 packages under `packages/`. Each row maps a directory
 | --- | --- | --- |
 | Wallet governance | Layered policy, exact approvals, reload limits, safe assignment defaults, and durable decisions are implemented across the auth service and primary SDKs. | External custody, issuer controls, and merchant result recovery remain separately operated dependencies. |
 | Standard-auth throughput | Auth service source enforces Redis-backed Free/Pro/Enterprise budgets of 100/500/2,000 requests per minute per developer on API-key routes handled by the standard auth plugin, after the active Fastify per-IP policy (5,000/min default, shareable in Redis via `FASTIFY_RATE_LIMIT_REDIS_ENABLED=true`, or route override). Revocation and emergency-stop routes use a 2,000/min containment budget instead, which is not refused when Redis is unavailable; the revocation feed and status reads use a 6,000/min status budget. Commerce, SCIM Bearer data-plane, admin, and other custom-auth routes remain outside these plan buckets. | Source completion does not confirm managed-service deployment. |
-| Dec 2026 server, portal, and SDK parity | `auth-service` and `portal` on `main` include `safeFetch` SSRF enforcement, `/livez` + coalesced `/health`, authenticated `/metrics`, `TRUST_PROXY` 1–8, production `CORS_ALLOWED_ORIGINS` validation, `DELETE /v1/sso/sessions/current`, `POLICY_DENY_BEFORE_ALLOW`, advisory-locked workers (`withWorkerLock`), `EventSubscriberHub`, and opt-in hardening flags (`BILLING_ENFORCE_ACTIVE_STATUS`, `GRANTEX_V1_REFRESH_REUSE_REVOKES_GRANT`, `SCIM_DEPROVISION_REVOKES_GRANTS`, `WEBAUTHN_REQUIRE_ACTION_BINDING`, `VC_STRICT_REVOCATION_CHECK`, `CONSENT_BUNDLES_REQUIRE_EXISTING_GRANT`, `DELEGATE_ENFORCE_GRANT_QUOTA`, `COMMERCE_ENFORCE_INVENTORY_AND_STALENESS`, `ACP_ALLOWANCE_BIND_REQUESTED_AMOUNT`). Cross-SDK parity (`Registry`, `ConsentBundles`, `EmergencyStop`, DPDP breaches, SSO enforcement/logout, Go fail-closed `Enforce`/`ToolManifest`, CLI registry fix) is merged on `main` and CI-verified in run `50486981776`. | `auth-service`, `portal`, Python `grantex==0.9.0`, and all 19 npm packages (`@grantex/sdk@0.10.0`, `@grantex/cli@0.5.0`, `@grantex/dpdp@0.3.0`, `@grantex/mcp-auth@4.2.1`, `@grantex/mcp@0.1.13`, `@grantex/x402@0.4.2`, `@grantex/destinations@0.1.3`, and all 12 npm integrations) are published/deployed and registry-verified; Go `v0.6.0` and the 7 auxiliary PyPI integrations have CI-verified release candidates pending Go tag push / per-project PyPI upload. |
+| Dec 2026 server, portal, and SDK parity | `auth-service` and `portal` on `main` include `safeFetch` SSRF enforcement, `/livez` + coalesced `/health`, authenticated `/metrics`, `TRUST_PROXY` 1–8, production `CORS_ALLOWED_ORIGINS` validation, `DELETE /v1/sso/sessions/current`, `POLICY_DENY_BEFORE_ALLOW`, advisory-locked workers (`withWorkerLock`), `EventSubscriberHub`, and opt-in hardening flags (`BILLING_ENFORCE_ACTIVE_STATUS`, `GRANTEX_V1_REFRESH_REUSE_REVOKES_GRANT`, `SCIM_DEPROVISION_REVOKES_GRANTS`, `WEBAUTHN_REQUIRE_ACTION_BINDING`, `VC_STRICT_REVOCATION_CHECK`, `CONSENT_BUNDLES_REQUIRE_EXISTING_GRANT`, `DELEGATE_ENFORCE_GRANT_QUOTA`, `COMMERCE_ENFORCE_INVENTORY_AND_STALENESS`, `ACP_ALLOWANCE_BIND_REQUESTED_AMOUNT`). Cross-SDK parity (`Registry`, `ConsentBundles`, `EmergencyStop`, DPDP breaches, SSO enforcement/logout, Go fail-closed `Enforce`/`ToolManifest`, CLI registry fix) is merged on `main` and CI-verified in run `50486981776`. | `auth-service`, `portal`, all 8 PyPI packages (`grantex==0.9.0` and all 7 Python integrations), and all 19 npm packages (`@grantex/sdk@0.10.0`, `@grantex/cli@0.5.0`, `@grantex/dpdp@0.3.0`, `@grantex/mcp-auth@4.2.1`, `@grantex/mcp@0.1.13`, `@grantex/x402@0.4.2`, `@grantex/destinations@0.1.3`, and all 12 npm integrations) are published/deployed and registry-verified; Go `v0.6.0` is a CI-verified release candidate pending Go tag push. |
 
 ## Installation Guidance
 

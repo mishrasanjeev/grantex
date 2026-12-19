@@ -9,16 +9,18 @@ keywords: ["Grantex CLI version", "Grantex SDK versions", "AI agent authorizatio
 
 The current primary SDKs are TypeScript `0.10.0`, Python `0.9.0`, and Go
 `v0.5.0`. MCP Auth is `4.2.1`; the independently versioned CLI is `0.5.0`.
-On December 19, 2026, Python `grantex==0.9.0` (Python 3.10+, via PyPI trusted
-publishing with digital attestations) and all 19 npm packages
-(`@grantex/sdk@0.10.0`, `@grantex/cli@0.5.0`, `@grantex/dpdp@0.3.0`,
-`@grantex/mcp-auth@4.2.1`, `@grantex/mcp@0.1.13`, `@grantex/x402@0.4.2`,
-`@grantex/destinations@0.1.3`, and all 12 npm integrations) were published
-live, adding `Registry`, `ConsentBundles`, `EmergencyStop`, DPDP breach
-register, SSO enforcement/logout, `budgets.allocations`, `me`/`livez`/`health`,
-the CLI registry fix, and explicit `null` policy clears. Source candidates
-still pending external upload are Go `grantex-go@v0.6.0` and the 7 auxiliary
-PyPI integrations.
+On December 19, 2026, all 8 PyPI packages (`grantex==0.9.0` on Python 3.10+ via
+PyPI trusted publishing with digital attestations, plus `grantex-strands==0.2.3`,
+`grantex-crewai==0.1.10`, `grantex-openai-agents==0.1.9`, `grantex-adk==0.1.9`,
+`grantex-fastapi==0.1.8`, `grantex-a2a==0.1.7`, and `grantex-gemma==0.1.3`) and
+all 19 npm packages (`@grantex/sdk@0.10.0`, `@grantex/cli@0.5.0`,
+`@grantex/dpdp@0.3.0`, `@grantex/mcp-auth@4.2.1`, `@grantex/mcp@0.1.13`,
+`@grantex/x402@0.4.2`, `@grantex/destinations@0.1.3`, and all 12 npm
+integrations) were published live, adding `Registry`, `ConsentBundles`,
+`EmergencyStop`, DPDP breach register, SSO enforcement/logout,
+`budgets.allocations`, `me`/`livez`/`health`, the CLI registry fix, and explicit
+`null` policy clears. The remaining source candidate pending external tag push is
+Go `grantex-go@v0.6.0`.
 See [the compatibility matrix](https://github.com/mishrasanjeev/grantex/blob/main/COMPATIBILITY.md)
 for every package and [the migration guide](/migration-enforcement) for
 runtime requirements, revocation, trusted amounts, and integration limits.
@@ -27,9 +29,9 @@ Latest registry publication verified: **December 19, 2026**. Python
 `grantex==0.9.0` and TypeScript `@grantex/sdk@0.10.0` both passed clean
 public-index installation and API import checks. All 19 npm packages (including
 `@grantex/mcp-auth@4.2.1`, `@grantex/x402@0.4.2`, `@grantex/cli@0.5.0`,
-`@grantex/dpdp@0.3.0`, `@grantex/mcp@0.1.13`, `@grantex/destinations@0.1.3`)
-and Go `github.com/mishrasanjeev/grantex-go@v0.5.0` were verified live against
-npm, PyPI, and the public Go proxy on December 19, 2026.
+`@grantex/dpdp@0.3.0`, `@grantex/mcp@0.1.13`, `@grantex/destinations@0.1.3`),
+all 8 PyPI packages, and Go `github.com/mishrasanjeev/grantex-go@v0.5.0` were
+verified live against npm, PyPI, and the public Go proxy on December 19, 2026.
 
 Server feature availability is deployment-specific; confirm the rollout with
 the authenticated policy endpoint and an enrollment test on the public origin.
@@ -72,7 +74,7 @@ repository.
 | Gateway | `@grantex/gateway@0.3.1` | CI tarball published & registry verified | Node.js 22.12+; SDK 0.8+ |
 | Adapters | `@grantex/adapters@0.2.2` | CI tarball published & registry verified | Node.js 22.12+; SDK 0.8+ |
 | Strands TypeScript | `@grantex/strands@0.2.2` | CI tarball published & registry verified | Node.js 22.12+; SDK 0.8+ |
-| Strands Python | `grantex-strands==0.2.2` | Registry verified (source candidate `0.2.3` CI-verified) | Python 3.11+; grantex 0.7+ |
+| Strands Python | `grantex-strands==0.2.3` | CI wheel published & registry verified | Python 3.11+; grantex 0.7+ |
 | x402 | `@grantex/x402@0.4.2` | CI tarball published & registry verified; custody remains external | Node.js 22.12+; ESM |
 | Go SDK | `github.com/mishrasanjeev/grantex-go@v0.5.0` | Public Go proxy verified (source candidate `v0.6.0` CI-verified) | Go 1.26.1+ |
 | OpenAPI | `0.5.0` | Repository contract, independently versioned | Independent of SDK versions |
@@ -96,15 +98,17 @@ custody, principal notification delivery, or merchant idempotency storage; see
 On December 19, 2026, Python `grantex==0.9.0` was published to PyPI through
 GitHub Actions trusted publishing with digital attestations in
 [release workflow run `50486981776`](https://github.com/mishrasanjeev/grantex/actions/runs/50486981776),
-and all 19 npm packages (`@grantex/sdk@0.10.0`, `@grantex/cli@0.5.0`,
-`@grantex/dpdp@0.3.0`, `@grantex/mcp-auth@4.2.1`, `@grantex/mcp@0.1.13`,
-`@grantex/x402@0.4.2`, `@grantex/destinations@0.1.3`, and all 12 npm
-integrations) were published to npm from the CI-verified release artifacts.
-Clean public-index installations and API import checks passed for both
-`grantex==0.9.0` and `@grantex/sdk@0.10.0`. Go `grantex-go@v0.6.0` and the 7
-auxiliary PyPI integrations passed full CI verification in run `50486981776`
-and await `GO_SDK_RELEASE_TOKEN` / per-project PyPI trusted-publisher setup or
-maintainer upload.
+all 7 Python integration packages (`grantex-strands==0.2.3`,
+`grantex-crewai==0.1.10`, `grantex-openai-agents==0.1.9`,
+`grantex-adk==0.1.9`, `grantex-fastapi==0.1.8`, `grantex-a2a==0.1.7`, and
+`grantex-gemma==0.1.3`) were published to PyPI, and all 19 npm packages
+(`@grantex/sdk@0.10.0`, `@grantex/cli@0.5.0`, `@grantex/dpdp@0.3.0`,
+`@grantex/mcp-auth@4.2.1`, `@grantex/mcp@0.1.13`, `@grantex/x402@0.4.2`,
+`@grantex/destinations@0.1.3`, and all 12 npm integrations) were published to
+npm from the CI-verified release artifacts. Clean public-index installations
+and API import checks passed for both `grantex==0.9.0` and `@grantex/sdk@0.10.0`.
+Go `grantex-go@v0.6.0` passed full CI verification in run `50486981776` and
+awaits `GRANTEX_GO_RELEASE_TOKEN` push permissions or maintainer tag push.
 
 On October 4, 2026, TypeScript `0.8.2`, Python `0.7.2`, Go `v0.4.3`,
 DPDP `0.2.0`, MCP Auth `4.1.0`, gateway `0.3.0`, MCP `0.1.11`,

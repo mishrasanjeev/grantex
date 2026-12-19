@@ -372,17 +372,18 @@ See [release limitations](https://docs.grantex.dev/release-status#known-limitati
 | Gateway | `@grantex/gateway` `0.3.1` | `0.3.1` | `npm install @grantex/gateway@0.3.1 @grantex/sdk@0.10.0` |
 | Service adapters | `@grantex/adapters` `0.2.2` | `0.2.2` | `npm install @grantex/adapters@0.2.2 @grantex/sdk@0.10.0` |
 | Strands TypeScript | `@grantex/strands` `0.2.2` | `0.2.2` | `npm install @grantex/strands@0.2.2 @grantex/sdk@0.10.0` |
-| Strands Python | `grantex-strands` `0.2.2` | `0.2.3` | `python -m pip install grantex-strands==0.2.2 grantex==0.9.0` |
+| Strands Python | `grantex-strands` `0.2.3` | `0.2.3` | `python -m pip install grantex-strands==0.2.3 grantex==0.9.0` |
 
-Python `grantex==0.9.0` (PyPI trusted publishing with digital attestations)
-and all 19 npm packages (`@grantex/sdk@0.10.0`, `@grantex/cli@0.5.0`,
-`@grantex/dpdp@0.3.0`, `@grantex/mcp-auth@4.2.1`, `@grantex/mcp@0.1.13`,
-`@grantex/x402@0.4.2`, `@grantex/destinations@0.1.3`, and all 12 npm
-integrations) were published and verified live on December 19, 2026; clean
-public-index installations passed for both `grantex==0.9.0` and
-`@grantex/sdk@0.10.0`. Go `v0.5.0` and auxiliary PyPI integrations were
-verified on their public registries the same day while Go `v0.6.0` and the 7
-auxiliary Python integration candidates passed full CI release verification.
+All 8 PyPI packages (`grantex==0.9.0` via PyPI trusted publishing with digital
+attestations, plus `grantex-strands==0.2.3`, `grantex-crewai==0.1.10`,
+`grantex-openai-agents==0.1.9`, `grantex-adk==0.1.9`, `grantex-fastapi==0.1.8`,
+`grantex-a2a==0.1.7`, and `grantex-gemma==0.1.3`) and all 19 npm packages
+(`@grantex/sdk@0.10.0`, `@grantex/cli@0.5.0`, `@grantex/dpdp@0.3.0`,
+`@grantex/mcp-auth@4.2.1`, `@grantex/mcp@0.1.13`, `@grantex/x402@0.4.2`,
+`@grantex/destinations@0.1.3`, and all 12 npm integrations) were published and
+verified live on December 19, 2026; clean public-index installations passed for
+both `grantex==0.9.0` and `@grantex/sdk@0.10.0`. Go `v0.5.0` was verified on the
+public Go proxy the same day while Go `v0.6.0` passed full CI release verification.
 Earlier Docker testing applies to the versions in the historical
 [validation report](https://docs.grantex.dev/sdk-release-validation).
 
@@ -1837,24 +1838,24 @@ check its registry page and compatibility notes before choosing a version.
 
 | Framework | Package | Install | Status |
 |-----------|---------|---------|--------|
-| **Gemma 4 (Offline Auth)** | `@grantex/gemma` (`0.1.2`) | `npm install @grantex/gemma@0.1.2` | Published package |
-| **Gemma 4 (Python)** | `grantex-gemma` (`0.1.2`) | `pip install grantex-gemma==0.1.2` | Published package |
-| **DPDP Compliance** | `@grantex/dpdp` (`0.2.0`) | `npm install @grantex/dpdp@0.2.0` | Published package |
-| **Adapters** | `@grantex/adapters` | `npm install @grantex/adapters` | Published package |
-| **MCP Tool Server** | `@grantex/mcp` (`0.1.11`) | `npm install @grantex/mcp@0.1.11` | Published package |
+| **Gemma 4 (Offline Auth)** | `@grantex/gemma` (`0.1.3`) | `npm install @grantex/gemma@0.1.3` | Published package |
+| **Gemma 4 (Python)** | `grantex-gemma` (`0.1.3`) | `pip install grantex-gemma==0.1.3` | Published package |
+| **DPDP Compliance** | `@grantex/dpdp` (`0.3.0`) | `npm install @grantex/dpdp@0.3.0` | Published package |
+| **Adapters** | `@grantex/adapters` (`0.2.2`) | `npm install @grantex/adapters@0.2.2` | Published package |
+| **MCP Tool Server** | `@grantex/mcp` (`0.1.13`) | `npm install @grantex/mcp@0.1.13` | Published package |
 | **MCP Authorization Server** | `@grantex/mcp-auth` (`4.2.1`) | `npm install @grantex/mcp-auth@4.2.1 @grantex/sdk@0.10.0` | Published; configure durable state, principal handoff and revocation |
 | **Gateway** | `@grantex/gateway` (`0.3.1`) | `npm install @grantex/gateway@0.3.1 @grantex/sdk@0.10.0` | Published package |
-| **Express.js** | `@grantex/express` | `npm install @grantex/express` | Published package |
-| **FastAPI** | `grantex-fastapi` (`0.1.7`) | `pip install grantex-fastapi==0.1.7` | Published package |
-| **LangChain** | `@grantex/langchain` | `npm install @grantex/langchain` | Published package |
-| **AutoGen / OpenAI** | `@grantex/autogen` | `npm install @grantex/autogen` | Published package |
-| **CrewAI** | `grantex-crewai` (`0.1.9`) | `pip install grantex-crewai==0.1.9` | Published package |
-| **OpenAI Agents SDK** | `grantex-openai-agents` (`0.1.8`) | `pip install grantex-openai-agents==0.1.8` | Published package |
-| **Google ADK** | `grantex-adk` (`0.1.8`) | `pip install grantex-adk==0.1.8` | Published package |
-| **Strands Agents SDK (TypeScript)** | `@grantex/strands` | `npm install @grantex/strands` | Published package |
-| **Strands Agents SDK (Python)** | `grantex-strands` (`0.2.2`) | `pip install grantex-strands==0.2.2` | Published package |
-| **Anthropic SDK** | `@grantex/anthropic` | `npm install @grantex/anthropic` | Published package |
-| **Vercel AI SDK** | `@grantex/vercel-ai` | `npm install @grantex/vercel-ai` | Published package |
+| **Express.js** | `@grantex/express` (`0.1.7`) | `npm install @grantex/express@0.1.7` | Published package |
+| **FastAPI** | `grantex-fastapi` (`0.1.8`) | `pip install grantex-fastapi==0.1.8` | Published package |
+| **LangChain** | `@grantex/langchain` (`0.1.9`) | `npm install @grantex/langchain@0.1.9` | Published package |
+| **AutoGen / OpenAI** | `@grantex/autogen` (`0.1.8`) | `npm install @grantex/autogen@0.1.8` | Published package |
+| **CrewAI** | `grantex-crewai` (`0.1.10`) | `pip install grantex-crewai==0.1.10` | Published package |
+| **OpenAI Agents SDK** | `grantex-openai-agents` (`0.1.9`) | `pip install grantex-openai-agents==0.1.9` | Published package |
+| **Google ADK** | `grantex-adk` (`0.1.9`) | `pip install grantex-adk==0.1.9` | Published package |
+| **Strands Agents SDK (TypeScript)** | `@grantex/strands` (`0.2.2`) | `npm install @grantex/strands@0.2.2` | Published package |
+| **Strands Agents SDK (Python)** | `grantex-strands` (`0.2.3`) | `pip install grantex-strands==0.2.3` | Published package |
+| **Anthropic SDK** | `@grantex/anthropic` (`0.1.3`) | `npm install @grantex/anthropic@0.1.3` | Published package |
+| **Vercel AI SDK** | `@grantex/vercel-ai` (`0.1.8`) | `npm install @grantex/vercel-ai@0.1.8` | Published package |
 | **TypeScript SDK** | `@grantex/sdk` (`0.10.0`) | `npm install @grantex/sdk@0.10.0` | Registry-verified published package |
 | **Python SDK** | `grantex` (`0.9.0`) | `python -m pip install grantex==0.9.0` | Registry-verified published package |
 | **Go SDK** | `grantex-go` (`v0.5.0`, Go 1.26.1+) | `go get github.com/mishrasanjeev/grantex-go@v0.5.0` | Tag and public Go-proxy verified |
@@ -1862,10 +1863,10 @@ check its registry page and compatibility notes before choosing a version.
 | **Hermes Agent** | `@grantex/cli` 0.3.0+ + Agent Skills | `grantex agent install --target hermes` | Published in 0.3.0; no dedicated SDK needed |
 | **OpenClaw** | `@grantex/cli` 0.3.0+ + Agent Skills | `grantex agent install --target openclaw` | Published in 0.3.0; no dedicated SDK needed |
 | **Portable Agent Skills** | `@grantex/cli` 0.3.0+ + `SKILL.md` | `grantex agent install --target portable` | Published in 0.3.0 |
-| **Conformance Suite** | `@grantex/conformance` (`0.1.9`) | `npm install -g @grantex/conformance@0.1.9` | Published package |
-| **A2A Bridge (TS)** | `@grantex/a2a` | `npm install @grantex/a2a` | Published package |
-| **A2A Bridge (Py)** | `grantex-a2a` (`0.1.6`) | `pip install grantex-a2a==0.1.6` | Published package |
-| **Event Destinations** | `@grantex/destinations` | `npm install @grantex/destinations` | Published package |
+| **Conformance Suite** | `@grantex/conformance` (`0.1.10`) | `npm install -g @grantex/conformance@0.1.10` | Published package |
+| **A2A Bridge (TS)** | `@grantex/a2a` (`0.1.5`) | `npm install @grantex/a2a@0.1.5` | Published package |
+| **A2A Bridge (Py)** | `grantex-a2a` (`0.1.7`) | `pip install grantex-a2a==0.1.7` | Published package |
+| **Event Destinations** | `@grantex/destinations` (`0.1.3`) | `npm install @grantex/destinations@0.1.3` | Published package |
 | **Terraform Provider** | `terraform-provider-grantex` | [Source-build evaluation](https://docs.grantex.dev/guides/terraform) | Source only; public registry lookup returned 404 on September 7, 2026 |
 | **x402 Payment Protocol** | `@grantex/x402` (`0.4.2`) | `npm install @grantex/x402@0.4.2 @grantex/sdk@0.10.0` | Registry-verified layered x402 v2 release; external custody remains operator-supplied |
 
