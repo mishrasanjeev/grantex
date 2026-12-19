@@ -2,9 +2,12 @@
 
 ## Unreleased
 
-### 4.2.0 Source Candidate
+### 4.2.1
 
-This version is prepared for validation; this entry does not establish publication.
+- Align `@grantex/sdk` dev lockfile metadata and release packaging with
+  `@grantex/sdk` `0.10.0` (retaining `>=0.8.1 <1` peer compatibility).
+
+## 4.2.0
 
 - `commerce.ucpIdentityLinking` offers the six well-known UCP
   identity-linking scopes (UCP 2026-04-08 / 2026-08-25) and
