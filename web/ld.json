@@ -207,7 +207,7 @@
           "name": "Which Grantex SDK should I install?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Use the registry-verified @grantex/sdk@0.9.0 for TypeScript, grantex==0.9.0 for Python, and github.com/mishrasanjeev/grantex-go@v0.5.0 for Go. See release status for exact evidence and limitations."
+            "text": "Use the registry-verified @grantex/sdk@0.10.0 for TypeScript, grantex==0.9.0 for Python, and github.com/mishrasanjeev/grantex-go@v0.5.0 for Go. See release status for exact evidence and limitations."
           }
         },
         {
@@ -231,7 +231,7 @@
           "name": "What must I configure for MCP Auth 4.1?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "MCP Auth 4.2.0 requires a host-authenticated human-principal resolver and trusted current-grant verification. Configure durable shared state, resource binding and explicit local token revocation. Rendered consent does not replace human login or passkeys. Independent cross-vendor certification is not claimed."
+            "text": "MCP Auth 4.2.1 requires a host-authenticated human-principal resolver and trusted current-grant verification. Configure durable shared state, resource binding and explicit local token revocation. Rendered consent does not replace human login or passkeys. Independent cross-vendor certification is not claimed."
           }
         },
         {
