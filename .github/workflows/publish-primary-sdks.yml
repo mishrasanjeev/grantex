@@ -540,7 +540,7 @@ jobs:
             echo "$GO_TAG already exists" >&2
             exit 1
           fi
-          rsync -a --delete --exclude='.git' grantex/packages/go-sdk/ grantex-go/
+          rsync -a --delete --exclude='.git' --exclude='.github' --exclude='.gitleaksignore' grantex/packages/go-sdk/ grantex-go/
           go -C grantex-go test ./...
           git -C grantex-go config user.name 'grantex-release-bot'
           git -C grantex-go config user.email 'mishra.sanjeev@gmail.com'
