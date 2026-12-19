@@ -292,10 +292,21 @@ export function ssoCommand(): Command {
   // ── SSO enforcement ─────────────────────────────────────────────────────
   cmd
     .command('enforce')
-    .description('Enable or disable SSO enforcement')
+    .description('Inspect, enable, or disable SSO enforcement')
+    .option('--status', 'Read current SSO enforcement status')
     .option('--enable', 'Enable SSO enforcement')
     .option('--disable', 'Disable SSO enforcement')
-    .action(async (opts: { enable?: true; disable?: true }) => {
+    .action(async (opts: { status?: true; enable?: true; disable?: true }) => {
+      if (opts.status) {
+        const client = await requireClient();
+        const res = await client.sso.getEnforcement();
+        if (isJsonMode()) {
+          console.log(JSON.stringify(res, null, 2));
+          return;
+        }
+        console.log(`SSO enforcement: ${res.enforce ? 'enabled' : 'disabled'}`);
+        return;
+      }
       if (!opts.enable && !opts.disable) {
         console.error('Error: specify --enable or --disable.');
         process.exit(1);
@@ -351,6 +362,19 @@ export function ssoCommand(): Command {
     });
 
   cmd.addCommand(sessions);
+
+  cmd
+    .command('logout')
+    .description('Revoke the currently active SSO session')
+    .action(async () => {
+      const client = await requireClient();
+      await client.sso.logoutCurrentSession();
+      if (isJsonMode()) {
+        console.log(JSON.stringify({ loggedOut: true }));
+        return;
+      }
+      console.log(chalk.green('✓') + ' Current SSO session revoked.');
+    });
 
   // ── Legacy commands (backward compatible) ───────────────────────────────
   cmd

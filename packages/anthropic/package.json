@@ -1,6 +1,6 @@
 {
   "name": "@grantex/anthropic",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Anthropic SDK integration for the Grantex delegated authorization protocol",
   "author": {
     "name": "Sanjeev Kumar",
@@ -46,7 +46,7 @@
     "esbuild": ">=0.25.0"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.12.0"
   },
   "keywords": [
     "grantex",

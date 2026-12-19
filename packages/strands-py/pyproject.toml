@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "grantex-strands"
-version = "0.2.2"
+version = "0.2.3"
 description = "Scope-checked Strands Agents tools backed by Grantex grant tokens"
 readme = "README.md"
 requires-python = ">=3.11"

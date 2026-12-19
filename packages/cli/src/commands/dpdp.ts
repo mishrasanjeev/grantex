@@ -962,5 +962,192 @@ export function dpdpCommand(): Command {
       if (res.nextCursor) console.log(`Next cursor: ${res.nextCursor}`);
     });
 
+  // ── breaches ───────────────────────────────────────────────────────────
+  const breaches = new Command('breaches').description(
+    'Manage DPDP personal data breach register (DPDP Act s.8(6); Rules 2025 r.7)',
+  );
+
+  breaches
+    .command('record')
+    .description('Record a personal data breach')
+    .requiredOption('--description <desc>', 'Breach description')
+    .requiredOption('--nature <nature>', 'Nature of the breach')
+    .requiredOption('--extent <extent>', 'Extent of the breach')
+    .option('--affected-count <n>', 'Number of affected data principals')
+    .option('--principal-ids <ids>', 'Comma-separated affected data principal IDs')
+    .option('--aware-at <iso>', 'When the Data Fiduciary became aware (ISO 8601)')
+    .option('--occurred-at <iso>', 'When the breach occurred (ISO 8601)')
+    .option('--location <loc>', 'Location of the breach')
+    .option('--likely-impact <impact>', 'Likely impact description')
+    .option('--mitigation <text>', 'Mitigation measures taken')
+    .action(
+      async (opts: {
+        description: string;
+        nature: string;
+        extent: string;
+        affectedCount?: string;
+        principalIds?: string;
+        awareAt?: string;
+        occurredAt?: string;
+        location?: string;
+        likelyImpact?: string;
+        mitigation?: string;
+      }) => {
+        const body: Record<string, unknown> = {
+          description: opts.description,
+          nature: opts.nature,
+          extent: opts.extent,
+        };
+        if (opts.affectedCount !== undefined) body['affectedCount'] = Number(opts.affectedCount);
+        if (opts.principalIds !== undefined) {
+          body['affectedDataPrincipalIds'] = opts.principalIds
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+        }
+        if (opts.awareAt !== undefined) body['awareAt'] = opts.awareAt;
+        if (opts.occurredAt !== undefined) body['occurredAt'] = opts.occurredAt;
+        if (opts.location !== undefined) body['location'] = opts.location;
+        if (opts.likelyImpact !== undefined) body['likelyImpact'] = opts.likelyImpact;
+        if (opts.mitigation !== undefined) body['mitigation'] = opts.mitigation;
+
+        const { data: res } = await apiPost<Record<string, unknown>>('/v1/dpdp/breaches', body);
+        if (isJsonMode()) {
+          console.log(JSON.stringify(res, null, 2));
+          return;
+        }
+        console.log(chalk.green('✓') + ` Breach recorded: ${String(res['breachId'] ?? res['id'] ?? '')}`);
+        printRecord({
+          breachId: orDash(res['breachId'] ?? res['id']),
+          status: orDash(res['status']),
+          affectedCount: orDash(res['affectedCount']),
+          boardDetailedReportDueAt: dateOrDash(res['boardDetailedReportDueAt'] as string | undefined),
+        });
+      },
+    );
+
+  breaches
+    .command('list')
+    .description('List recorded personal data breaches')
+    .option('--status <status>', 'Filter by status (open, initial_intimated, reported, closed)')
+    .option('--limit <n>', 'Page size, 1 to 200')
+    .option('--cursor <cursor>', 'Pagination cursor')
+    .action(async (opts: { status?: string; limit?: string; cursor?: string }) => {
+      const limit = limitOf(opts.limit);
+      const res = await apiGet<{ breaches: Array<Record<string, unknown>>; nextCursor?: string | null }>(
+        `/v1/dpdp/breaches${query({ status: opts.status, limit, cursor: opts.cursor })}`,
+      );
+      printTable(
+        (res.breaches ?? []).map((b) => ({
+          ID: orDash(b['breachId'] ?? b['id']),
+          STATUS: orDash(b['status']),
+          NATURE: orDash(b['nature']),
+          AFFECTED: orDash(b['affectedCount']),
+          DUE: dateOrDash(b['boardDetailedReportDueAt'] as string | undefined),
+        })),
+        ['ID', 'STATUS', 'NATURE', 'AFFECTED', 'DUE'],
+        (res.breaches ?? []).map((b) => ({ ...b })),
+      );
+      printPage(res);
+    });
+
+  breaches
+    .command('get <breachId>')
+    .description('Get a recorded personal data breach')
+    .action(async (breachId: string) => {
+      const res = await apiGet<Record<string, unknown>>(`/v1/dpdp/breaches/${seg(breachId)}`);
+      if (isJsonMode()) {
+        console.log(JSON.stringify(res, null, 2));
+        return;
+      }
+      printRecord({
+        breachId: orDash(res['breachId'] ?? res['id']),
+        status: orDash(res['status']),
+        nature: orDash(res['nature']),
+        affectedCount: orDash(res['affectedCount']),
+        awareAt: dateOrDash(res['awareAt'] as string | undefined),
+        boardDetailedReportDueAt: dateOrDash(res['boardDetailedReportDueAt'] as string | undefined),
+      });
+    });
+
+  breaches
+    .command('update <breachId>')
+    .description('Update a recorded personal data breach')
+    .option('--status <status>', 'New status: initial_intimated, reported, or closed')
+    .option('--board-initial-sent-at <iso>', 'Timestamp of initial Board intimation (ISO 8601)')
+    .option('--board-report-sent-at <iso>', 'Timestamp of detailed Board report (ISO 8601)')
+    .option('--detailed-report <json>', 'Detailed report fields as JSON object')
+    .action(
+      async (
+        breachId: string,
+        opts: {
+          status?: string;
+          boardInitialSentAt?: string;
+          boardReportSentAt?: string;
+          detailedReport?: string;
+        },
+      ) => {
+        const body: Record<string, unknown> = {};
+        if (opts.status !== undefined) body['status'] = opts.status;
+        if (opts.boardInitialSentAt !== undefined) body['boardInitialIntimationSentAt'] = opts.boardInitialSentAt;
+        if (opts.boardReportSentAt !== undefined) body['boardDetailedReportSentAt'] = opts.boardReportSentAt;
+        if (opts.detailedReport !== undefined) {
+          const parsed = parseJson(opts.detailedReport, '--detailed-report');
+          if (!isPlainObject(parsed)) fail('--detailed-report must be a JSON object.');
+          body['detailedReport'] = parsed;
+        }
+        const { data: res } = await apiPatch<Record<string, unknown>>(`/v1/dpdp/breaches/${seg(breachId)}`, body);
+        if (isJsonMode()) {
+          console.log(JSON.stringify(res, null, 2));
+          return;
+        }
+        console.log(chalk.green('✓') + ` Breach updated: ${String(res['breachId'] ?? breachId)}`);
+      },
+    );
+
+  breaches
+    .command('intimate <breachId>')
+    .description('Record intimations sent to affected data principals')
+    .requiredOption('--channel <channel>', 'Notification channel (e.g. email, sms, in_app)')
+    .requiredOption('--principal-ids <ids>', 'Comma-separated data principal IDs notified')
+    .option('--intimated-at <iso>', 'When intimation was sent (ISO 8601)')
+    .option('--content-included <json>', 'JSON object describing content included')
+    .action(
+      async (
+        breachId: string,
+        opts: {
+          channel: string;
+          principalIds: string;
+          intimatedAt?: string;
+          contentIncluded?: string;
+        },
+      ) => {
+        const body: Record<string, unknown> = {
+          channel: opts.channel,
+          dataPrincipalIds: opts.principalIds
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+        };
+        if (opts.intimatedAt !== undefined) body['intimatedAt'] = opts.intimatedAt;
+        if (opts.contentIncluded !== undefined) {
+          const parsed = parseJson(opts.contentIncluded, '--content-included');
+          if (!isPlainObject(parsed)) fail('--content-included must be a JSON object.');
+          body['contentIncluded'] = parsed;
+        }
+        const { data: res } = await apiPost<Record<string, unknown>>(
+          `/v1/dpdp/breaches/${seg(breachId)}/principal-intimations`,
+          body,
+        );
+        if (isJsonMode()) {
+          console.log(JSON.stringify(res, null, 2));
+          return;
+        }
+        console.log(chalk.green('✓') + ` Principal intimations recorded for breach ${breachId}`);
+      },
+    );
+
+  cmd.addCommand(breaches);
+
   return cmd;
 }

@@ -1,6 +1,6 @@
 {
   "name": "@grantex/a2a",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Google A2A protocol bridge for Grantex — inject grant tokens into agent-to-agent communication",
   "author": {
     "name": "Sanjeev Kumar",
@@ -44,7 +44,7 @@
     "esbuild": ">=0.25.0"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.12.0"
   },
   "keywords": [
     "grantex",

@@ -853,16 +853,23 @@ class CreatePolicyParams:
         return body
 
 
+class _UnsetType:
+    """Sentinel distinguishing omitted fields from explicit JSON null clears."""
+
+
+_UNSET = _UnsetType()
+
+
 @dataclass
 class UpdatePolicyParams:
     name: str | None = None
     effect: str | None = None
     priority: int | None = None
-    agent_id: str | None = None
-    principal_id: str | None = None
-    scopes: list[str] | None = None
-    time_of_day_start: str | None = None
-    time_of_day_end: str | None = None
+    agent_id: str | None | _UnsetType = _UNSET
+    principal_id: str | None | _UnsetType = _UNSET
+    scopes: list[str] | None | _UnsetType = _UNSET
+    time_of_day_start: str | None | _UnsetType = _UNSET
+    time_of_day_end: str | None | _UnsetType = _UNSET
 
     def to_dict(self) -> dict[str, Any]:
         body: dict[str, Any] = {}
@@ -872,15 +879,15 @@ class UpdatePolicyParams:
             body["effect"] = self.effect
         if self.priority is not None:
             body["priority"] = self.priority
-        if self.agent_id is not None:
+        if not isinstance(self.agent_id, _UnsetType):
             body["agentId"] = self.agent_id
-        if self.principal_id is not None:
+        if not isinstance(self.principal_id, _UnsetType):
             body["principalId"] = self.principal_id
-        if self.scopes is not None:
+        if not isinstance(self.scopes, _UnsetType):
             body["scopes"] = self.scopes
-        if self.time_of_day_start is not None:
+        if not isinstance(self.time_of_day_start, _UnsetType):
             body["timeOfDayStart"] = self.time_of_day_start
-        if self.time_of_day_end is not None:
+        if not isinstance(self.time_of_day_end, _UnsetType):
             body["timeOfDayEnd"] = self.time_of_day_end
         return body
 
@@ -1556,13 +1563,13 @@ class SsoEnforcementParams:
 @dataclass(frozen=True)
 class SsoEnforcementResponse:
     enforce: bool
-    developer_id: str
+    developer_id: str = ""
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "SsoEnforcementResponse":
         return cls(
-            enforce=data["enforce"],
-            developer_id=data["developerId"],
+            enforce=bool(data["enforce"]),
+            developer_id=str(data.get("developerId", "")),
         )
 
 

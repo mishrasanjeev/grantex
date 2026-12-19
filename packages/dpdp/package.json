@@ -1,6 +1,6 @@
 {
   "name": "@grantex/dpdp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "DPDP Act 2023 & EU AI Act compliance module for AI agents using the Grantex authorization protocol",
   "author": {
     "name": "Sanjeev Kumar",
@@ -31,7 +31,7 @@
     "test:watch": "vitest"
   },
   "peerDependencies": {
-    "@grantex/sdk": ">=0.3.0"
+    "@grantex/sdk": ">=0.10.0 <1"
   },
   "devDependencies": {
     "@grantex/sdk": "file:../sdk-ts",
@@ -43,7 +43,7 @@
     "esbuild": ">=0.25.0"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.12.0"
   },
   "keywords": [
     "grantex",

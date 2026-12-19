@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### SDK Parity, CLI Fixes, DPDP Breach Register & Package Hygiene
+- **TypeScript SDK (`@grantex/sdk` `0.10.0`) & Python SDK (`grantex` `0.9.0`):**
+  - Add `RegistryClient` (`lookupOrg`, `listTrustRecords`, `listOrgs`, `getOrg`, `registerOrg`, `verifyDns`, `verifyOrgDns`), `ConsentBundlesClient` (`create`, `list`, `get`, `getAudit`, `getRevocationStatus`, `refresh`, `revoke`, `offlineAuditSync`), and `EmergencyStopClient` (`stop`, `unfreeze`, `list`).
+  - Add `sso.getEnforcement()` / `sso.logoutCurrentSession()`, `dpdp` breach register operations (`recordBreach`, `listBreaches`, `getBreach`, `updateBreach`, `recordBreachIntimations`), `budgets.allocations()`, `me()`, `livez()`, `health()`, and wire `walletSpendPolicies` onto the `Grantex` TypeScript client.
+  - Fix `UpdatePolicyParams` in Python with a typed `_UNSET` sentinel so callers can distinguish omitted fields from explicit JSON `null` resets; make `SsoEnforcementResponse.developer_id` optional for `GET /v1/sso/enforce`.
+- **Go SDK (`grantex-go` `v0.6.0`):**
+  - Add fail-closed `ToolManifest`, `Permission`, `Client.LoadManifest`, and `Client.Enforce` with local JWKS JWT verification, audience checking, online revocation checks, scope hierarchy, and amount cap enforcement.
+  - Add `Registry`, `ConsentBundles`, `EmergencyStop`, `Revocations`, and `Decisions` services; add `AuthorizeParams.Purpose`, `UpdatePolicyParams.ClearFields` (explicit JSON `null` serialization), `Me`, `UpdateSettings`, `Livez`, `Health`, `SSO.GetEnforcement` / `LogoutCurrentSession`, and `DPDP` breach register methods.
+- **CLI (`@grantex/cli` `0.5.0`):**
+  - Fix `grantex registry lookup` and `grantex registry verify-dns` to call the typed `client.registry.*` API instead of a non-existent `client.request()` helper; add `grantex registry orgs`, `grantex sso enforce --status`, `grantex sso logout`, and `grantex dpdp breaches` (`record`, `list`, `get`, `update`, `intimate`).
+- **DPDP Package (`@grantex/dpdp` `0.3.0`):**
+  - Add personal data breach register helpers (`recordBreach`, `listBreaches`, `getBreach`, `updateBreach`, `recordBreachIntimations`) and `BreachError`.
+- **Packaging, Hygiene & Release Automation:**
+  - Modernize `engines.node` to `>=22.12.0` across published npm packages, add `<1` upper bounds on `@grantex/sdk` in `@grantex/mcp`, `@grantex/mpp`, and `@grantex/dpdp`, align lockstep version constants and all 21 affected `package-lock.json` files, prune 16 expired entries from `.trivyignore.yaml`, and add non-overlapping `publish_auxiliary_extras` support to `.github/workflows/publish-primary-sdks.yml`.
+
 ### Documentation & Published Web Pages
 - **Published Site (`web/`, `firebase.json`):** Add `https://app.agenticorg.ai`
   to the site-wide Firebase Hosting `connect-src` CSP so the homepage contact

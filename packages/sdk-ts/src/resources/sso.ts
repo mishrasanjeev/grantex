@@ -60,6 +60,11 @@ export class SsoClient {
 
   // ── SSO enforcement ──────────────────────────────────���──────────────────
 
+  /** Get current org-wide SSO enforcement configuration. */
+  getEnforcement(): Promise<{ enforce: boolean; developerId?: string }> {
+    return this.#http.get<{ enforce: boolean; developerId?: string }>('/v1/sso/enforce');
+  }
+
   /** Enable or disable org-wide SSO enforcement. */
   setEnforcement(params: SsoEnforcementParams): Promise<SsoEnforcementResponse> {
     return this.#http.post<SsoEnforcementResponse>('/v1/sso/enforce', params);
@@ -70,6 +75,11 @@ export class SsoClient {
   /** List active SSO sessions. */
   listSessions(): Promise<SsoSessionListResponse> {
     return this.#http.get<SsoSessionListResponse>('/v1/sso/sessions');
+  }
+
+  /** Revoke the currently active SSO session (DELETE /v1/sso/sessions/current). */
+  logoutCurrentSession(): Promise<void> {
+    return this.#http.delete<void>('/v1/sso/sessions/current');
   }
 
   /** Revoke an SSO session by ID. */

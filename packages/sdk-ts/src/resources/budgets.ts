@@ -54,4 +54,9 @@ export class BudgetsClient {
       `/v1/budget/transactions/${encodeURIComponent(grantId)}${qs ? `?${qs}` : ''}`,
     );
   }
+
+  /** List all budget allocations for the developer account. */
+  allocations(): Promise<{ allocations: BudgetAllocation[] }> {
+    return this.#http.get<{ allocations: BudgetAllocation[] }>('/v1/budget/allocations');
+  }
 }

@@ -295,3 +295,40 @@ class DpdpClient:
         """
         data = self._http.get(f"/v1/dpdp/exports/{_seg(export_id)}")
         return ComplianceExport.from_dict(data)
+
+    # ── Breach register (DPDP Act s.8(6); DPDP Rules 2025 r.7) ────────────
+
+    def record_breach(self, params: dict[str, object]) -> dict[str, object]:
+        """Record a personal data breach (POST /v1/dpdp/breaches)."""
+        return dict(self._http.post("/v1/dpdp/breaches", params, retry=False))
+
+    def list_breaches(
+        self,
+        *,
+        status: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, object]:
+        """List recorded personal data breaches, newest first (GET /v1/dpdp/breaches)."""
+        qs = _query({"status": status, "limit": limit, "cursor": cursor})
+        return dict(self._http.get(f"/v1/dpdp/breaches{qs}"))
+
+    def get_breach(self, breach_id: str) -> dict[str, object]:
+        """Read a recorded personal data breach (GET /v1/dpdp/breaches/:breachId)."""
+        return dict(self._http.get(f"/v1/dpdp/breaches/{_seg(breach_id)}"))
+
+    def update_breach(self, breach_id: str, params: dict[str, object]) -> dict[str, object]:
+        """Update a recorded personal data breach (PATCH /v1/dpdp/breaches/:breachId)."""
+        return dict(self._http.patch(f"/v1/dpdp/breaches/{_seg(breach_id)}", params, retry=False))
+
+    def record_breach_intimations(
+        self, breach_id: str, params: dict[str, object]
+    ) -> dict[str, object]:
+        """Record intimations sent to affected Data Principals for a breach."""
+        return dict(
+            self._http.post(
+                f"/v1/dpdp/breaches/{_seg(breach_id)}/principal-intimations",
+                params,
+                retry=False,
+            )
+        )

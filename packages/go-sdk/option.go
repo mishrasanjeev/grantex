@@ -6,11 +6,15 @@ import (
 )
 
 type clientConfig struct {
-	baseURL       string
-	timeout       time.Duration
-	httpClient    *http.Client
-	maxRetries    int
-	maxRetriesSet bool
+	baseURL         string
+	timeout         time.Duration
+	httpClient      *http.Client
+	maxRetries      int
+	maxRetriesSet   bool
+	jwksURI         string
+	issuer          string
+	audience        string
+	revocationCheck RevocationCheckMode
 }
 
 // Option configures a Grantex client.
@@ -43,5 +47,34 @@ func WithMaxRetries(n int) Option {
 	return func(c *clientConfig) {
 		c.maxRetries = n
 		c.maxRetriesSet = true
+	}
+}
+
+// WithJwksURI overrides the JWKS URL used by Client.Enforce for local JWT verification.
+func WithJwksURI(uri string) Option {
+	return func(c *clientConfig) {
+		c.jwksURI = uri
+	}
+}
+
+// WithIssuer sets the expected JWT issuer for Client.Enforce.
+func WithIssuer(issuer string) Option {
+	return func(c *clientConfig) {
+		c.issuer = issuer
+	}
+}
+
+// WithAudience sets the expected JWT audience for Client.Enforce.
+func WithAudience(audience string) Option {
+	return func(c *clientConfig) {
+		c.audience = audience
+	}
+}
+
+// WithRevocationCheck sets the revocation check mode for Client.Enforce.
+// Defaults to RevocationCheckOnline.
+func WithRevocationCheck(mode RevocationCheckMode) Option {
+	return func(c *clientConfig) {
+		c.revocationCheck = mode
 	}
 }

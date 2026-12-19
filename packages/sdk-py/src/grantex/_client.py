@@ -42,6 +42,9 @@ from .resources._credentials import CredentialsClient
 from .resources._passports import PassportsClient
 from .resources._dpdp import DpdpClient
 from .resources._commerce import CommerceClient
+from .resources._registry import RegistryClient
+from .resources._consent_bundles import ConsentBundlesClient
+from .resources._emergency_stop import EmergencyStopClient
 from .prepaid_wallets import WalletSpendPoliciesClient
 from .manifest import ManifestValidationError, ToolManifest, Permission, EnforceResult
 from .denials import (
@@ -437,6 +440,9 @@ class Grantex:
         self.passports = PassportsClient(self._http)
         self.dpdp = DpdpClient(self._http)
         self.commerce = CommerceClient(self._http)
+        self.registry = RegistryClient(self._http)
+        self.consent_bundles = ConsentBundlesClient(self._http)
+        self.emergency_stop = EmergencyStopClient(self._http)
         self.wallet_spend_policies = WalletSpendPoliciesClient(self._http)
         self.decisions = DecisionsClient(self._http)
         self._decision_consumer: DecisionConsumer = (
@@ -488,12 +494,24 @@ class Grantex:
         data = self._http.post("/v1/keys/rotate", retry=False)
         return RotateKeyResponse.from_dict(data)
 
+    def me(self) -> dict[str, Any]:
+        """Read the authenticated developer account profile (GET /v1/me)."""
+        return dict(self._http.get("/v1/me"))
+
     def update_settings(
         self, params: UpdateDeveloperSettingsParams
     ) -> UpdateDeveloperSettingsResponse:
         """Update developer settings (e.g. FIDO/WebAuthn requirements)."""
         data = self._http.patch("/v1/me", params.to_dict())
         return UpdateDeveloperSettingsResponse.from_dict(data)
+
+    def livez(self) -> dict[str, Any]:
+        """Probe process liveness without external DB/Redis I/O (GET /livez)."""
+        return dict(self._http.get("/livez"))
+
+    def health(self) -> dict[str, Any]:
+        """Probe service readiness including database and Redis status (GET /health)."""
+        return dict(self._http.get("/health"))
 
     def authorize(self, params: AuthorizeParams) -> AuthorizationRequest:
         """Initiate the delegated authorization flow for a user.

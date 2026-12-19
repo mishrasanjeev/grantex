@@ -22,6 +22,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -53,15 +54,27 @@ type Client struct {
 	DPDP                *DPDPService
 	Commerce            *CommerceService
 	WalletSpendPolicies *WalletSpendPoliciesService
+	Registry            *RegistryService
+	ConsentBundles      *ConsentBundlesService
+	EmergencyStop       *EmergencyStopService
+	Revocations         *RevocationsService
+	Decisions           *DecisionsService
 
-	http *httpClient
+	http            *httpClient
+	manifestsMu     sync.RWMutex
+	manifests       map[string]*ToolManifest
+	jwksURI         string
+	issuer          string
+	audience        string
+	revocationCheck RevocationCheckMode
 }
 
 // NewClient creates a new Grantex API client.
 func NewClient(apiKey string, opts ...Option) *Client {
 	cfg := &clientConfig{
-		baseURL: defaultBaseURL,
-		timeout: defaultTimeout,
+		baseURL:         defaultBaseURL,
+		timeout:         defaultTimeout,
+		revocationCheck: RevocationCheckOnline,
 	}
 	for _, opt := range opts {
 		opt(cfg)
@@ -85,7 +98,19 @@ func NewClient(apiKey string, opts ...Option) *Client {
 		maxRetriesSet: cfg.maxRetriesSet,
 	}
 
-	c := &Client{http: h}
+	jwksURI := cfg.jwksURI
+	if jwksURI == "" {
+		jwksURI = strings.TrimRight(cfg.baseURL, "/") + "/.well-known/jwks.json"
+	}
+
+	c := &Client{
+		http:            h,
+		manifests:       make(map[string]*ToolManifest),
+		jwksURI:         jwksURI,
+		issuer:          cfg.issuer,
+		audience:        cfg.audience,
+		revocationCheck: cfg.revocationCheck,
+	}
 	c.Agents = &AgentsService{http: h}
 	c.Tokens = &TokensService{http: h}
 	c.Grants = &GrantsService{http: h}
@@ -109,6 +134,11 @@ func NewClient(apiKey string, opts ...Option) *Client {
 	c.DPDP = &DPDPService{http: h}
 	c.Commerce = &CommerceService{http: h}
 	c.WalletSpendPolicies = &WalletSpendPoliciesService{http: h}
+	c.Registry = &RegistryService{http: h}
+	c.ConsentBundles = &ConsentBundlesService{http: h}
+	c.EmergencyStop = &EmergencyStopService{http: h}
+	c.Revocations = &RevocationsService{http: h}
+	c.Decisions = &DecisionsService{http: h}
 
 	return c
 }
@@ -157,4 +187,36 @@ func (c *Client) Authorize(ctx context.Context, params AuthorizeParams) (*Author
 // RotateKey rotates the developer API key.
 func (c *Client) RotateKey(ctx context.Context) (*RotateKeyResponse, error) {
 	return unmarshal[RotateKeyResponse](c.http.postNoRetry(ctx, "/v1/keys/rotate", nil))
+}
+
+// Me retrieves the authenticated developer account profile (GET /v1/me).
+func (c *Client) Me(ctx context.Context) (map[string]interface{}, error) {
+	res, err := unmarshal[map[string]interface{}](c.http.get(ctx, "/v1/me"))
+	if err != nil || res == nil {
+		return nil, err
+	}
+	return *res, nil
+}
+
+// UpdateSettings updates developer settings such as FIDO/WebAuthn requirements (PATCH /v1/me).
+func (c *Client) UpdateSettings(ctx context.Context, params UpdateDeveloperSettingsParams) (*UpdateDeveloperSettingsResponse, error) {
+	return unmarshal[UpdateDeveloperSettingsResponse](c.http.patch(ctx, "/v1/me", params))
+}
+
+// Livez probes process liveness without DB/Redis I/O (GET /livez).
+func (c *Client) Livez(ctx context.Context) (map[string]interface{}, error) {
+	res, err := unmarshal[map[string]interface{}](c.http.get(ctx, "/livez"))
+	if err != nil || res == nil {
+		return nil, err
+	}
+	return *res, nil
+}
+
+// Health probes service readiness including database and Redis status (GET /health).
+func (c *Client) Health(ctx context.Context) (map[string]interface{}, error) {
+	res, err := unmarshal[map[string]interface{}](c.http.get(ctx, "/health"))
+	if err != nil || res == nil {
+		return nil, err
+	}
+	return *res, nil
 }

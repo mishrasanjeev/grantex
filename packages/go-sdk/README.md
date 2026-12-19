@@ -1,5 +1,11 @@
 # Grantex Go SDK
 
+Version v0.6.0 adds local fail-closed `Enforce` / `ToolManifest` enforcement,
+`Registry`, `ConsentBundles`, `EmergencyStop`, `Revocations`, and `Decisions`
+services, `AuthorizeParams.Purpose`, `UpdatePolicyParams.ClearFields`, developer
+settings (`Me`, `UpdateSettings`), health probes (`Livez`, `Health`), SSO
+enforcement/logout methods, and DPDP breach register methods.
+
 Version v0.5.0 is the release candidate for OACP artifact and mandate
 verification APIs and budget-debit idempotency keys. A key
 only prevents duplicate debits when the server's replay flag is enabled;

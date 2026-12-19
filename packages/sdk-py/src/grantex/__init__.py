@@ -217,6 +217,9 @@ from .prepaid_wallets import (
     WalletSpendPoliciesClient,
     generate_dpop_key,
 )
+from .resources._registry import RegistryClient
+from .resources._consent_bundles import ConsentBundlesClient
+from .resources._emergency_stop import EmergencyStopClient
 
 # ─── Aliases for cross-SDK naming consistency ────────────────────────────────
 # The TypeScript SDK uses SsoConnectionListResponse / SsoSessionListResponse
@@ -225,7 +228,7 @@ from .prepaid_wallets import (
 SsoConnectionListResponse = ListSsoConnectionsResponse
 SsoSessionListResponse = ListSsoSessionsResponse
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 
 __all__ = [
     # Main client
@@ -233,6 +236,9 @@ __all__ = [
     "AgentPrepaidWalletClient",
     "PrincipalPrepaidWalletClient",
     "WalletSpendPoliciesClient",
+    "RegistryClient",
+    "ConsentBundlesClient",
+    "EmergencyStopClient",
     "generate_dpop_key",
     # Signup
     "SignupParams",

@@ -125,6 +125,8 @@ type ListAgentsResponse struct {
 // AuthorizeParams are the parameters for creating an authorization request.
 type AuthorizeParams struct {
 	Audience string `json:"audience,omitempty"`
+	// Purpose binds the grant to a declared data processing purpose.
+	Purpose string `json:"purpose,omitempty"`
 	// DataRegion is the region the grant's data may be processed in ("in", "eu", ...),
 	// carried in the token's urn:grantex:tools:v1 entries.
 	DataRegion          string   `json:"dataRegion,omitempty"`
@@ -449,6 +451,9 @@ type CreatePolicyParams struct {
 }
 
 // UpdatePolicyParams are the parameters for updating a policy.
+// To clear an optional nullable field on the server (emitting explicit JSON null),
+// include its JSON field name in ClearFields ("agentId", "principalId", "scopes",
+// "timeOfDayStart", "timeOfDayEnd").
 type UpdatePolicyParams struct {
 	Name           *string  `json:"name,omitempty"`
 	Effect         *string  `json:"effect,omitempty"`
@@ -458,6 +463,44 @@ type UpdatePolicyParams struct {
 	Scopes         []string `json:"scopes,omitempty"`
 	TimeOfDayStart *string  `json:"timeOfDayStart,omitempty"`
 	TimeOfDayEnd   *string  `json:"timeOfDayEnd,omitempty"`
+	ClearFields    []string `json:"-"`
+}
+
+// MarshalJSON omits nil fields unless explicitly listed in ClearFields, in which
+// case the field is serialized as JSON null.
+func (p UpdatePolicyParams) MarshalJSON() ([]byte, error) {
+	payload := make(map[string]interface{}, 8)
+	if p.Name != nil {
+		payload["name"] = *p.Name
+	}
+	if p.Effect != nil {
+		payload["effect"] = *p.Effect
+	}
+	if p.Priority != nil {
+		payload["priority"] = *p.Priority
+	}
+	if p.AgentID != nil {
+		payload["agentId"] = *p.AgentID
+	}
+	if p.PrincipalID != nil {
+		payload["principalId"] = *p.PrincipalID
+	}
+	if p.Scopes != nil {
+		payload["scopes"] = p.Scopes
+	}
+	if p.TimeOfDayStart != nil {
+		payload["timeOfDayStart"] = *p.TimeOfDayStart
+	}
+	if p.TimeOfDayEnd != nil {
+		payload["timeOfDayEnd"] = *p.TimeOfDayEnd
+	}
+	for _, field := range p.ClearFields {
+		switch field {
+		case "agentId", "principalId", "scopes", "timeOfDayStart", "timeOfDayEnd":
+			payload[field] = nil
+		}
+	}
+	return json.Marshal(payload)
 }
 
 // ListPoliciesResponse is the response from listing policies.
@@ -829,10 +872,10 @@ type SsoEnforcementParams struct {
 	Enforce bool `json:"enforce"`
 }
 
-// SsoEnforcementResponse is the response from setting SSO enforcement.
+// SsoEnforcementResponse is the response from reading or setting SSO enforcement.
 type SsoEnforcementResponse struct {
 	Enforce     bool   `json:"enforce"`
-	DeveloperID string `json:"developerId"`
+	DeveloperID string `json:"developerId,omitempty"`
 }
 
 // SsoSession represents an active SSO session.
@@ -898,4 +941,17 @@ type PrincipalSessionResponse struct {
 	SessionToken string `json:"sessionToken"`
 	DashboardURL string `json:"dashboardUrl"`
 	ExpiresAt    string `json:"expiresAt"`
+}
+
+// --- Developer Settings ---
+
+// UpdateDeveloperSettingsParams are the parameters for PATCH /v1/me.
+type UpdateDeveloperSettingsParams struct {
+	FidoRequired *bool  `json:"fidoRequired,omitempty"`
+	FidoRpName   string `json:"fidoRpName,omitempty"`
+}
+
+// UpdateDeveloperSettingsResponse is the response from PATCH /v1/me.
+type UpdateDeveloperSettingsResponse struct {
+	Updated bool `json:"updated"`
 }

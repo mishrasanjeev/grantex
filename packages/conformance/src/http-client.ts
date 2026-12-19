@@ -1,6 +1,6 @@
 import type { HttpResponse } from './types.js';
 
-const USER_AGENT = '@grantex/conformance/0.1.3';
+const USER_AGENT = '@grantex/conformance/0.1.10';
 
 /** Upper bound on how long a single 429 retry will wait. */
 export const MAX_RETRY_DELAY_SEC = 60;
