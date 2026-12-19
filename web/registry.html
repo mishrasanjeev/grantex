@@ -9,15 +9,15 @@
 
   <!-- SEO -->
   <title>Grantex Trust Registry — Verify AI Agent Identity</title>
-  <meta name="description" content="A public directory of AI agent publishers with DNS-verified domain ownership, DID-based organization profiles, and published verification keys.">
-  <meta name="keywords" content="Grantex, Trust Registry, AI agent identity, DID verification, DNS domain verification, agent publisher directory, Decentralized Identifier, agent trust, AI security">
+  <meta name="description" content="Public registry of AI agent publishers with DNS-verified domains, DID organization profiles, accredited issuers, attestations, and verification keys.">
+  <meta name="keywords" content="Grantex, Trust Registry, AI agent identity, DID verification, DNS domain verification, agent publisher registry, Decentralized Identifier, Web Bot Auth, Visa TAP, RFC 9421, AI security">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="canonical" href="https://grantex.dev/registry">
   <link rel="alternate" type="text/plain" href="/llms.txt" title="Grantex LLM index">
 
   <!-- OpenGraph -->
   <meta property="og:title" content="Grantex Trust Registry — Verify AI Agent Identity">
-  <meta property="og:description" content="A public directory of AI agent publishers with DNS-verified domain ownership, DID-based organization profiles, and published verification keys.">
+  <meta property="og:description" content="Public registry of AI agent publishers with DNS-verified domains, DID organization profiles, accredited issuers, attestations, and verification keys.">
   <meta property="og:url" content="https://grantex.dev/registry">
   <meta property="og:image" content="https://grantex.dev/og-image.png">
   <meta property="og:image:width" content="1200">
@@ -31,12 +31,12 @@
   <meta name="twitter:site" content="@grantex_dev">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Grantex Trust Registry — Verify AI Agent Identity">
-  <meta name="twitter:description" content="A public directory of AI agent publishers with DNS-verified domain ownership, DID-based organization profiles, and published verification keys.">
+  <meta name="twitter:description" content="A public registry of AI agent publishers with DNS-verified domain ownership, DID-based organization profiles, accredited issuers, attestations, and verification keys.">
   <meta name="twitter:image" content="https://grantex.dev/og-image.png">
   <meta name="twitter:image:alt" content="Grantex AI agent publisher registry">
 
   <!-- JSON-LD Structured Data -->
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://grantex.dev/registry#webpage","url":"https://grantex.dev/registry","name":"Grantex Trust Registry — Verify AI Agent Identity","description":"A public directory of AI agent publishers with DNS-verified domain ownership, DID-based organization profiles, and published verification keys.","isPartOf":{"@id":"https://grantex.dev/#website"},"about":{"@id":"https://grantex.dev/registry#application"},"breadcrumb":{"@id":"https://grantex.dev/registry#breadcrumb"},"dateModified":"2026-07-12","inLanguage":"en"},{"@type":"WebApplication","@id":"https://grantex.dev/registry#application","name":"Grantex Trust Registry","url":"https://grantex.dev/registry","description":"A public directory of AI agent publishers with DNS-verified domain ownership, DID-based organization profiles, and published verification keys.","applicationCategory":"DeveloperApplication","operatingSystem":"Any","license":"https://github.com/mishrasanjeev/grantex/blob/main/LICENSE","author":{"@id":"https://grantex.dev/#organization"},"publisher":{"@id":"https://grantex.dev/#organization"},"mainEntityOfPage":{"@id":"https://grantex.dev/registry#webpage"}},{"@type":"BreadcrumbList","@id":"https://grantex.dev/registry#breadcrumb","itemListElement":[{"@type":"ListItem","position":1,"name":"Grantex","item":"https://grantex.dev/"},{"@type":"ListItem","position":2,"name":"Grantex Trust Registry — Verify AI Agent Identity","item":"https://grantex.dev/registry"}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://grantex.dev/registry#webpage","url":"https://grantex.dev/registry","name":"Grantex Trust Registry — Verify AI Agent Identity","description":"A public registry of AI agent publishers with DNS-verified domain ownership, DID-based organization profiles, accredited issuers, attestations, and verification keys.","isPartOf":{"@id":"https://grantex.dev/#website"},"about":{"@id":"https://grantex.dev/registry#application"},"breadcrumb":{"@id":"https://grantex.dev/registry#breadcrumb"},"dateModified":"2026-12-19","inLanguage":"en"},{"@type":"WebApplication","@id":"https://grantex.dev/registry#application","name":"Grantex Trust Registry","url":"https://grantex.dev/registry","description":"A public registry of AI agent publishers with DNS-verified domain ownership, DID-based organization profiles, accredited issuers, attestations, and verification keys.","applicationCategory":"DeveloperApplication","operatingSystem":"Any","license":"https://github.com/mishrasanjeev/grantex/blob/main/LICENSE","author":{"@id":"https://grantex.dev/#organization"},"publisher":{"@id":"https://grantex.dev/#organization"},"mainEntityOfPage":{"@id":"https://grantex.dev/registry#webpage"}},{"@type":"BreadcrumbList","@id":"https://grantex.dev/registry#breadcrumb","itemListElement":[{"@type":"ListItem","position":1,"name":"Grantex","item":"https://grantex.dev/"},{"@type":"ListItem","position":2,"name":"Grantex Trust Registry — Verify AI Agent Identity","item":"https://grantex.dev/registry"}]}]}</script>
 
     <style>
     /* ── Design tokens ─────────────────────────────────────────────────────── */
@@ -666,13 +666,16 @@
   </div>
 </nav>
 
+<main>
 <!-- ── Hero ──────────────────────────────────────────────────────────────── -->
 <section class="hero">
   <div class="container">
     <h1>Trust Before Authorization</h1>
     <p>
-      A public directory of registered AI agent publishers. Look up an organization by DID,
-      inspect its agents, and confirm DNS-verified domain ownership before authorizing access.
+      A public registry of registered AI agent publishers, accredited issuers, and agent
+      attestations. Look up an organization by DID, inspect DNS-verified domain ownership,
+      check Token Status Lists and Bitstring Status Lists, and resolve RFC 9421 / Web Bot Auth /
+      Visa TAP verification keys before authorizing access.
     </p>
     <div class="hero-ctas">
       <a href="/dashboard/registry/register" class="btn btn-primary"
@@ -690,7 +693,7 @@
 <section>
   <div class="container">
     <div style="text-align:center;">
-      <div class="section-label">Public Directory</div>
+      <div class="section-label">Public Registry</div>
       <h2 class="section-title">Look up a registered organization</h2>
       <p class="section-sub" style="margin:0 auto 36px;">
         Search the live registry by name, DID, or domain. Results are returned by the public registry API.
@@ -701,7 +704,7 @@
       <svg class="search-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
         <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
       </svg>
-      <input type="text" placeholder="Search organizations by name or DID..." id="registry-search" />
+      <input type="text" placeholder="Search organizations by name, domain, or DID..." id="registry-search" />
       <span class="search-hint">Enter</span>
     </div>
     <p style="text-align:center;color:var(--muted);font-size:13px;margin-top:18px;">
@@ -712,16 +715,28 @@
 <!-- ── How Verification Works ───────────────────────────────────────────── -->
 <section>
   <div class="container">
-    <div class="section-label">Verification</div>
-    <h2 class="section-title">Prove control with DNS</h2>
-    <p class="section-sub">DNS TXT is the verification method currently implemented by the API and portal.</p>
+    <div class="section-label">Verification &amp; Standards</div>
+    <h2 class="section-title">DNS ownership, accredited issuers, and HTTP request signing</h2>
+    <p class="section-sub">The Trust Registry combines DNS TXT domain proofs with accredited-issuer attestations, status lists, scheme agent IDs, and opt-in RFC 9421 signing key discovery.</p>
 
     <div class="methods-grid">
       <div class="method-card">
         <span class="method-icon">&#127760;</span>
-        <h3>DNS TXT Record</h3>
-        <p>Add the one-time value returned at registration to <code style="font-size:13px;color:var(--accent2);">_grantex-verify.your-domain.com</code>, then trigger verification in the portal.</p>
+        <h3>DNS TXT Domain Proof</h3>
+        <p>Add the one-time value returned at registration to <code style="font-size:13px;color:var(--accent2);">_grantex-verify.your-domain.example</code>, then trigger verification in the portal.</p>
         <span class="method-tag recommended">Supported</span>
+      </div>
+      <div class="method-card">
+        <span class="method-icon">&#128274;</span>
+        <h3>Accredited Issuers, Attestations &amp; KYA Tiers</h3>
+        <p>Bind accredited-issuer SD-JWT / VC attestations, Know-Your-Agent tiers, scheme agent IDs, and Token Status List / Bitstring Status List revocation indices to registered agent profiles.</p>
+        <span class="method-tag recommended">Server API</span>
+      </div>
+      <div class="method-card">
+        <span class="method-icon">&#128273;</span>
+        <h3>RFC 9421, Web Bot Auth &amp; Visa TAP</h3>
+        <p>Opt-in key discovery at <code style="font-size:13px;color:var(--accent2);">/.well-known/http-message-signatures-directory</code> (<code style="font-size:13px;color:var(--accent2);">HTTP_SIGNATURE_DIRECTORY_ENABLED</code>, off by default) publishes agent verification keys; helper signing packages stay in repository source.</p>
+        <span class="method-tag">Opt-in flag</span>
       </div>
     </div>
   </div>
@@ -760,7 +775,7 @@
         <button class="copy-btn" onclick="copyCodeSnippet(this, 'api-ts')">Copy</button>
         <pre id="api-ts"><span class="cm">// Search the registry (no auth needed)</span>
 <span class="kw">const</span> res = <span class="kw">await</span> <span class="fn">fetch</span>(
-  <span class="str">'https://api.grantex.dev/v1/registry/orgs?q=acme'</span>
+  <span class="str">'https://api.grantex.dev/v1/registry/orgs?q=merchant'</span>
 );
 <span class="kw">const</span> { data, meta } = <span class="kw">await</span> res.<span class="fn">json</span>();
 </pre>
@@ -773,7 +788,7 @@
 
 res = httpx.<span class="fn">get</span>(
     <span class="str">"https://api.grantex.dev/v1/registry/orgs"</span>,
-    params={<span class="str">"q"</span>: <span class="str">"acme"</span>}
+    params={<span class="str">"q"</span>: <span class="str">"merchant"</span>}
 )
 orgs = res.<span class="fn">json</span>()[<span class="str">"data"</span>]
 </pre>
@@ -788,7 +803,7 @@ orgs = res.<span class="fn">json</span>()[<span class="str">"data"</span>]
     <h2>Build Trust Into Your Agent Infrastructure</h2>
     <p>
       Register your organization, prove control of its DID domain, and publish a profile that
-      developers can inspect before issuing a grant.
+      relying parties can inspect before issuing a grant.
     </p>
     <div class="hero-ctas">
       <a href="/dashboard/registry/register" class="btn btn-primary"
@@ -801,6 +816,7 @@ orgs = res.<span class="fn">json</span>()[<span class="str">"data"</span>]
     </div>
   </div>
 </section>
+</main>
 
 <!-- ── Footer ──────────────────────────────────────────────────────────── -->
 <footer>
@@ -833,13 +849,10 @@ orgs = res.<span class="fn">json</span>()[<span class="str">"data"</span>]
     if (e.key === 'Enter') {
       const q = searchInput.value.trim();
       if (!q) return;
-      // There is no /dashboard/registry portal route. A DID resolves against
-      // the public trust-registry lookup API; anything else goes to the
-      // trust-registry docs, which describe how organizations are listed.
       if (/^did:/i.test(q)) {
         window.location.href = 'https://api.grantex.dev/v1/trust-registry/' + encodeURIComponent(q);
       } else {
-        window.location.href = 'https://docs.grantex.dev/features/trust-registry';
+        window.location.href = 'https://api.grantex.dev/v1/registry/orgs?q=' + encodeURIComponent(q);
       }
     }
   });

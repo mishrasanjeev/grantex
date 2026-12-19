@@ -10,7 +10,7 @@ Grantex provides real-time event streaming endpoints that push authorization lif
 ```
 ┌─────────────────┐     SSE / WebSocket     ┌──────────────────┐
 │  Grantex Auth    │ ─────────────────────► │  EventSource      │
-│  Service         │                         │  (@grantex/       │
+│  Service         │   (EventSubscriberHub) │  (@grantex/       │
 │                  │                         │   destinations)   │
 └─────────────────┘                         └────────┬─────────┘
                                                      │
@@ -18,10 +18,10 @@ Grantex provides real-time event streaming endpoints that push authorization lif
                                           │          │          │
                                           ▼          ▼          ▼
                                        Datadog    Splunk      S3
-                                       Splunk     BigQuery    Kafka
+                                       BigQuery   Kafka       Custom
 ```
 
-The `EventSource` class connects to the SSE stream and dispatches each event to one or more **destinations** you configure. Destinations buffer events and flush them in batches for efficiency.
+The `EventSource` class connects to the SSE stream and dispatches each event to one or more **destinations** you configure. Destinations buffer events and flush them in batches for efficiency. On the server side, `EventSubscriberHub` multiplexes Redis pub/sub subscriptions across all SSE and WebSocket clients connected to an auth-service instance instead of opening a dedicated Redis subscriber connection per stream.
 
 ## Event Types
 

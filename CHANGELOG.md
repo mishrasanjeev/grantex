@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Documentation & Published Web Pages
+- **Published Site (`web/`, `firebase.json`):** Add `https://app.agenticorg.ai`
+  to the site-wide Firebase Hosting `connect-src` CSP so the homepage contact
+  form works in production; refresh `web/index.html`, `web/ld.json`,
+  `web/commerce.html`, `web/registry.html`, `web/dpdp.html`, `web/anomaly.html`,
+  `web/playground.html`, `web/x402/`, `web/x402-playground/`, `web/mpp-demo/`,
+  `web/gemma.html`, `web/report/state-of-agent-security-2026.html`,
+  `web/for/**`, `web/vs/**`, `web/llms.txt`, `web/llms-full.txt`, and
+  `web/sitemap.xml` to align versions, deployed OACP/registry/DPDP/hardening
+  capabilities, synthetic examples, and house terminology.
+- **Documentation & OpenAPI (`docs/`, `DEPLOYMENT.md`, `SECURITY.md`,
+  `ROADMAP.md`, `COMPATIBILITY.md`, `apps/auth-service/.env.example`):** Add
+  `GET /livez` and `DELETE /v1/sso/sessions/current` to `docs/openapi.yaml` and
+  Mintlify (`docs/api-reference/system/livez.mdx`), fix `GET /health` response
+  schemas and `GET /metrics` bearer authentication docs, register operator
+  runbooks (`docs/runbooks/gcp-iam-split-and-scaling.md` and
+  `docs/runbooks/status-list-incident.md`) in `docs/docs.json`, reconcile
+  `docs/protocol/specification.mdx` with `SPEC.md`, and update operations,
+  self-hosting, security hardening, rate limits, supply-chain security, DID,
+  WebAuthn, VC, DPDP, MPP, delegation, consent bundles, gateway, event
+  streaming, and trust registry guides to match current source and published
+  releases.
+
 ### Core SDKs, Middleware Parity, Policy Engine & SPEC Reconciliation
 - **Policy Engine (`apps/auth-service`):** Add opt-in default-off feature flag
   `POLICY_DENY_BEFORE_ALLOW=true` (`config.ts`, `lib/policy.ts`,

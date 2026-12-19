@@ -16,8 +16,10 @@ Every response from the auth service includes the following security headers:
 | `X-Content-Type-Options` | `nosniff` | Prevents browsers from MIME-sniffing responses |
 | `X-Frame-Options` | `DENY` | Prevents the service from being embedded in iframes (clickjacking protection) |
 | `X-XSS-Protection` | `0` | Disables legacy XSS auditors (modern CSP is preferred) |
-| `Referrer-Policy` | `strict-origin-when-cross-origin` | Limits referrer leakage across origins |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` | Limits referrer leakage across origins (stricter `no-referrer` on consent routes carrying one-shot tokens) |
 | `Permissions-Policy` | `camera=(), microphone=(), geolocation=()` | Denies access to sensitive browser APIs |
+| `Cache-Control` | `no-store` | Prevents intermediary or browser caching of API responses and credentials unless overridden |
+| `Content-Security-Policy` | `default-src 'none'; frame-ancestors 'none'; base-uri 'none'` | Default API CSP; portal and hosted consent pages enforce their own strict CSPs |
 
 <Note>
 If you are running behind a reverse proxy (Nginx, Cloudflare, AWS ALB), make sure HSTS is not duplicated. The proxy typically handles TLS termination and HSTS, while the auth service adds the defense-in-depth headers.
@@ -31,11 +33,11 @@ that mode Fastify ignores `X-Forwarded-For` and uses the direct peer address.
 Enable it only when network controls force every request through your known
 proxy chain.
 
-A numeric value trusts the closest `1` to `16` hops. Use it only when the path is
+A numeric value trusts the closest `1` to `8` hops. Use it only when the path is
 fixed and backend access is restricted to those proxies. If a shorter path can
 reach the service, attacker-supplied entries may fall within the trusted hop
 count. Prefer a comma-separated IP/CIDR allowlist for stable proxy addresses.
-Blanket values (`true`, `*`, `0.0.0.0/0`, and `::/0`) are rejected.
+Blanket values (`true`, `*`, `0.0.0.0/0`, and `::/0`) and hop counts outside `1`–`8` are rejected at startup.
 
 ## Rate Limiting
 
@@ -52,66 +54,69 @@ The auth service applies fixed-window limits. Fastify enforces either its 5,000 
 | `POST /v1/authorize` | 10 req | 1 minute |
 | `POST /v1/token` | 20 req | 1 minute |
 | `POST /v1/token/refresh` | 20 req | 1 minute |
+| `GET /metrics` | 10 req (IP) | 1 minute |
+| `/v1/admin/*` | 20 req (IP) | 1 minute |
 | `GET /.well-known/jwks.json` | **Exempt** | -- |
 
 A route-specific Fastify `config.rateLimit` replaces the 5,000 req/min Fastify default for that route; it does not create a second Fastify layer. The Redis-backed standard developer plan budget remains additional whenever standard API-key authentication applies.
 
 Commerce, the SCIM Bearer data-plane routes under `/scim/v2/*`, admin, and other custom-auth routes remain outside the standard developer plan bucket. Their active Fastify policy still applies. The standard API-key-authenticated `/v1/scim/tokens` management routes do consume the plan bucket.
 
-When a client exceeds its limit, the API returns `429 Too Many Requests`; `Retry-After` gives the minimum seconds to wait. Rate-limited responses expose `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` (seconds until reset). If Redis cannot complete the standard developer plan or revocation-status transaction, the request fails closed with `503` and `RATE_LIMIT_UNAVAILABLE`. Containment routes draw on their own budget instead of the plan and fail open when Redis is unavailable, counted per instance against the same ceiling, so a cache outage cannot block a revocation. The allow-listed JWKS endpoint is exempt and need not include those headers.
+When a client exceeds its limit, the API returns `429 Too Many Requests` with `code: "RATE_LIMIT_EXCEEDED"`; `Retry-After` gives the minimum seconds to wait. Rate-limited responses expose `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` (seconds until reset). If Redis cannot complete the standard developer plan or revocation-status transaction, the request fails closed with `503` and `RATE_LIMIT_UNAVAILABLE`. Containment routes draw on their own budget instead of the plan and fail open when Redis is unavailable, counted per instance against the same ceiling, so a cache outage cannot block a revocation. The allow-listed JWKS endpoint is exempt and need not include those headers.
 
 See the full [Rate Limits guide](/guides/rate-limits) for SDK integration examples and retry strategies.
 
 ### Self-hosted tuning
 
 Rate limits are configured in `apps/auth-service/src/server.ts` (Fastify default), `apps/auth-service/src/plugins/dynamicRateLimit.ts` (standard developer plan), and individual route files (Fastify overrides). A route override replaces the Fastify default, while the standard developer plan remains additional. Keep the default IP ceiling above the largest plan budget and share Redis across instances for the plan counters.
-Active Fastify default/route counters are process-local; configure a shared store or equivalent ingress enforcement when deployment-wide Fastify ceilings are required:
+Active Fastify pre-auth IP counters are process-local by default; set `FASTIFY_RATE_LIMIT_REDIS_ENABLED=true` to share Fastify IP counters in Redis across replicas (with `skipOnError: true` so a transient Redis blip does not break public liveness/JWKS):
 
-```typescript
-await app.register(rateLimit, {
-  max: 5_000,            // default requests per IP and window
-  timeWindow: '1 minute',
-  allowList: (req) => {
-    return req.url === '/.well-known/jwks.json'
-      || req.url.startsWith('/.well-known/jwks.json?');
-  },
-});
+```bash
+FASTIFY_RATE_LIMIT_REDIS_ENABLED=true
 ```
 
 ## CORS Policy
 
-The auth service enables credentialed CORS only for exact origins listed in the comma-separated `CORS_ALLOWED_ORIGINS` setting. Repository defaults allow `https://grantex.dev`, `https://portal.grantex.dev`, and `http://localhost:5173`; an empty value disables browser cross-origin access. Same-origin and non-browser callers do not send an `Origin` header and continue normally.
+The auth service enables credentialed CORS only for exact origins listed in the comma-separated `CORS_ALLOWED_ORIGINS` setting. In production (`NODE_ENV=production`), defaults allow only `https://grantex.dev` and `https://portal.grantex.dev` (non-production adds `http://localhost:5173`), and startup validation rejects wildcard `*` or loopback (`localhost`, `127.0.0.1`, `::1`) origins in `CORS_ALLOWED_ORIGINS`. An empty value disables browser cross-origin access. Same-origin and non-browser callers do not send an `Origin` header and continue normally.
 
-Self-hosted deployments should replace the repository defaults with the exact production origins they trust. Do not use wildcard origins with credentialed requests:
+Self-hosted deployments should set `CORS_ALLOWED_ORIGINS` to the exact HTTPS production origins they trust:
 
 ```bash
 CORS_ALLOWED_ORIGINS=https://your-app.com,https://portal.your-app.com
 ```
 
-## Admin API Authentication
+## Outbound SSRF Protection (`safeFetch`)
 
-The admin endpoints (`/v1/admin/*`) use a separate `ADMIN_API_KEY` environment variable. The key is validated against the `Authorization: Bearer <key>` header. If `ADMIN_API_KEY` is not set, all admin endpoints return `503 Service Unavailable`.
+All server-initiated outbound HTTP requests — including webhook delivery, OIDC discovery and JWKS fetches, issuer status-list polling, and custom domain verification — pass through `safeFetch` (`apps/auth-service/src/lib/url-security.ts`):
+
+- Validates URL schemes (`https:` required in production unless explicitly opted out via `SSO_ALLOW_INSECURE_URLS` or `WEBHOOK_ALLOW_INSECURE_URLS`)
+- Resolves DNS and blocks loopback, link-local, cloud metadata (`169.254.169.254`), and RFC 1918/private IPv4/IPv6 ranges before opening a socket (preventing DNS-rebinding and redirect-based SSRF)
+- Re-validates every redirect target and caps redirect hops, response size, and socket timeouts
+
+## Admin & Metrics Authentication
+
+The admin endpoints (`/v1/admin/*`) use a separate `ADMIN_API_KEY` environment variable validated with `crypto.timingSafeEqual` against `Authorization: Bearer <key>` (required in production; returns `503 Service Unavailable` when unset). Similarly, `GET /metrics` requires `Authorization: Bearer <METRICS_API_KEY>` whenever `METRICS_REQUIRE_AUTH` is active (`true` by default in production).
 
 <Warning>
 The admin API key grants full platform access (developer management, plan changes, stats). Use a strong random value (64+ characters) and rotate it regularly.
 </Warning>
 
-## SSO State Parameter
+## SSO State Parameter & Session Logout
 
-During SSO login flows (OIDC, SAML, LDAP), the auth service encodes session context (organization ID and connection ID) into a `state` parameter. The state is serialized as a base64url-encoded JSON payload and validated on callback to prevent CSRF attacks.
+During SSO login flows (OIDC, SAML, LDAP), the auth service signs session context (organization ID, connection ID, `iat`, and a 128-bit random `nonce`) with HMAC-SHA256 (`<base64url-payload>.<base64url-hmac>`) using `SSO_STATE_SECRET` (or a key derived from `RSA_PRIVATE_KEY`, `EC_PRIVATE_KEY`, or `VAULT_ENCRYPTION_KEY` so all horizontal replicas agree). Callbacks verify the HMAC in constant time, enforce a 10-minute `iat` freshness window, validate OIDC `nonce` and discovery `issuer` equality, and refuse logins for SCIM-deactivated principals.
 
-The SSO callback endpoints verify the state parameter structure before accepting any authentication response. Invalid or missing state values return `400 Bad Request`.
+Portal logout calls `DELETE /v1/sso/sessions/current` to revoke the caller's server-side SSO session row immediately rather than only clearing client state.
 
 ## JWT Expiry Validation
 
-Every grant token is a RS256-signed JWT. Token verification (both online via `POST /v1/tokens/verify` and offline via `verifyGrantToken()`) always checks the `exp` claim. Expired tokens are rejected regardless of signature validity.
+Every grant token is signed with RS256 (minimum 2048-bit RSA modulus) or ES256. Token verification (both online via `POST /v1/tokens/verify` and offline via `verifyGrantToken()`) always checks the `exp` claim, rejects `alg: none` and symmetric algorithms (HS256), and rejects cross-algorithm key confusion (`kid` algorithm mismatch). Expired tokens are rejected regardless of signature validity.
 
 Default token lifetimes:
 
 | Token type | Default TTL |
 |------------|-------------|
 | Grant token | Matches the `expiresIn` parameter on authorization (e.g., `24h`) |
-| Refresh token | Up to 30 days, capped by grant expiration, single-use |
+| Refresh token | Up to 30 days, capped by grant expiration, single-use (enable `GRANTEX_V1_REFRESH_REUSE_REVOKES_GRANT=true` to cascade-revoke the grant tree on replay) |
 | Principal session token | Matches `expiresIn` from `POST /v1/principal-sessions` |
 
 <Tip>
@@ -165,12 +170,13 @@ API keys are never stored in plaintext. The auth service hashes every API key wi
 
 ## Production Hardening Checklist
 
-<Check>Rate limiting is enabled (Redis required)</Check>
-<Check>CORS origins are restricted for browser-facing deployments</Check>
-<Check>ADMIN_API_KEY is set to a strong random value</Check>
-<Check>RSA_PRIVATE_KEY is a real 2048-bit key (not auto-generated)</Check>
+<Check>Rate limiting is enabled (Redis required; enable `FASTIFY_RATE_LIMIT_REDIS_ENABLED=true` for shared IP limits across replicas)</Check>
+<Check>`CORS_ALLOWED_ORIGINS` is restricted to exact HTTPS production origins (no wildcard or loopback)</Check>
+<Check>`ADMIN_API_KEY`, `VAULT_ENCRYPTION_KEY`, and `METRICS_API_KEY` are set to strong random values</Check>
+<Check>`RSA_PRIVATE_KEY` (2048-bit+) or `EC_PRIVATE_KEY` is configured (`AUTO_GENERATE_KEYS` disabled)</Check>
+<Check>`POLICY_DENY_BEFORE_ALLOW=true` is enabled if you rely on deny-before-allow built-in policy precedence</Check>
 <Check>TLS is terminated at the reverse proxy or load balancer</Check>
-<Check>`TRUST_PROXY` is disabled or restricted to the verified proxy chain</Check>
+<Check>`TRUST_PROXY` is disabled or restricted to a verified proxy IP/CIDR list or hop count (`1`–`8`)</Check>
 <Check>Database and Redis are on private networks, not publicly accessible</Check>
 <Check>JWT_ISSUER matches your exact public URL</Check>
 <Check>Grant tokens use short TTLs with refresh tokens for long workflows</Check>

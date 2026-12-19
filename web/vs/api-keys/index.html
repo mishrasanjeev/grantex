@@ -108,7 +108,7 @@
           <tr><td>Permissions</td><td>Provider-defined key roles or scopes</td><td>Narrow grant scopes that the receiving service must enforce</td></tr>
           <tr><td>Lifetime</td><td>Provider-dependent; keys may be long-lived</td><td>Time-limited JWT with explicit expiry</td></tr>
           <tr><td>Delegation</td><td>Copying a key does not attenuate authority</td><td>A child grant must be a narrower scope subset and records delegation depth</td></tr>
-          <tr><td>Revocation</td><td>Rotating a shared key affects every consumer</td><td>Revoke a grant centrally; local verifiers still need current state</td></tr>
+          <tr><td>Revocation</td><td>Rotating a shared key affects every relying party</td><td>Revoke a grant centrally; local verifiers still need current state</td></tr>
           <tr><td>Audit context</td><td>Provider logs may identify the key</td><td>Optional audit records can attribute actions to agent, grant, and principal</td></tr>
         </tbody>
       </table>

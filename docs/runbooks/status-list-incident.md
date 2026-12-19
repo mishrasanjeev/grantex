@@ -1,4 +1,8 @@
-# Runbook: issuer status list incidents
+---
+title: "Issuer Status List Incident Runbook"
+sidebarTitle: "Status List Incidents"
+description: "Operator runbook for handling unreadable accredited issuer status lists and mass passport status flips under registry status reconciliation."
+---
 
 For registry operators running the auth service with
 `REGISTRY_STATUS_RECONCILIATION_ENABLED=true`. How reconciliation works is in

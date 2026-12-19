@@ -136,7 +136,7 @@
           "height": 630,
           "caption": "Grantex AI agent authorization"
         },
-        "dateModified": "2026-10-04",
+        "dateModified": "2026-12-19",
         "inLanguage": "en"
       },
       {
@@ -1546,6 +1546,8 @@
                onclick="gtag('event','playground_click',{event_category:'nav'})">Playground</a></li>
         <li><a href="/gemma">Gemma 4</a></li>
         <li><a href="/mcp">MCP Auth</a></li>
+        <li><a href="/commerce">OACP</a></li>
+        <li><a href="/x402">x402</a></li>
         <li><a href="/dpdp">DPDP</a></li>
         <li><a href="/registry">Registry</a></li>
         <li><a href="#answers">Answers</a></li>
@@ -1606,7 +1608,7 @@
       <a href="https://docs.grantex.dev" class="btn btn-secondary"
          onclick="gtag('event','docs_click',{event_category:'hero'})">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-          <path d="M1 2.5A2.5 2.5 0 013.5 0h8.75a.75.75 0 01.75.75v12.5a.75.75 0 01-.75.75h-2.5a.75.75 0 110-1.5h1.75v-2h-8a1 1 0 00-.714 1.7.75.75 0 01-1.072 1.05A2.495 2.495 0 011 11.5v-9zm3.5-1a1 1 0 00-1 1v6.06A2.5 2.5 0 013.5 8.5H11V1.5H4.5zM5 4h4.75a.75.75 0 010 1.5H5A.75.75 0 015 4zm0 2.5h4.75a.75.75 0 010 1.5H5A.75.75 0 015 6.5z"/>
+          <path d="M1 2.5A2.5 2.5 0 013.5 0h8.75a.75.75 0 01.75.75v12.5a.75.75 0 01-.75.75h-2.5a.75.75 0 110-1.5h1.75v-2h-8a1 1 0 00-.714 1.7.75.75 0 01-1.072 1.05A2.495 2.495 0 011 11.5v-9zm3.5-1a1 1 0 00-1 1v6.06A2.5 2.5 0 013.5 8.5H11V1.5H4.5zM5 4h4.75a.75.75 0 010 1.5H5A75.75 0 015 4zm0 2.5h4.75a.75.75 0 010 1.5H5A.75.75 0 015 6.5z"/>
         </svg>
         Read the docs
       </a>
@@ -1652,7 +1654,7 @@
         <h2 class="section-title">Primary SDK release state</h2>
         <p class="release-intro">
           Release snapshot verified on 4 October 2026. TypeScript 0.8.2,
-          Python 0.7.2, Go v0.4.3, and x402 0.4.1 are registry-verified.
+          Python 0.7.2, Go v0.4.3, CLI 0.4.2, and x402 0.4.1 are registry-verified.
           The three primary SDKs include hosted passkey enrollment, typed
           portable evidence, and account-level irregularity response controls.
           Enrollment and evidence are enabled on the Grantex-hosted service;
@@ -1671,10 +1673,10 @@
     </div>
 
     <div class="release-grid">
-      <a class="release-card" href="https://www.npmjs.com/package/@grantex/cli/v/0.4.1">
+      <a class="release-card" href="https://www.npmjs.com/package/@grantex/cli/v/0.4.2">
         <span class="release-language">Agent CLI</span>
         <span class="release-name">@grantex/cli</span>
-        <strong class="release-version">0.4.1</strong>
+        <strong class="release-version">0.4.2</strong>
         <span class="release-meta">npm &middot; Node.js 22.12+ &middot; Agent Skills</span>
       </a>
       <a class="release-card" href="https://www.npmjs.com/package/@grantex/sdk/v/0.8.2">
@@ -1774,14 +1776,14 @@
           <span class="status-tag blue">TRUST</span>
           <span class="snapshot-card-title">Trust Registry</span>
         </div>
-        <p>Public directory of registered AI agent publishers with DID profiles, public keys, and DNS ownership verification; no compliance certification or embeddable badge widget is implied.</p>
+        <p>Public registry of registered AI agent publishers with DID profiles, accredited issuers, attestations, public keys, and DNS ownership verification; no compliance certification is implied.</p>
       </a>
       <a class="snapshot-card" href="/anomaly">
         <div class="snapshot-card-header">
           <span class="status-tag blue">SECURITY</span>
-          <span class="snapshot-card-title">Anomaly Detection</span>
+          <span class="snapshot-card-title">Irregularity Detection</span>
         </div>
-        <p>Four SQL-backed activity checks, finding lifecycle APIs, and stored custom-rule and channel configuration.</p>
+        <p>Four SQL-backed activity checks, finding lifecycle APIs, account-level response policy, and SSRF-validated channel configuration.</p>
       </a>
       <a class="snapshot-card" href="https://docs.grantex.dev/cli/verify">
         <div class="snapshot-card-header">
@@ -1795,7 +1797,7 @@
           <span class="status-tag purple">OPERATIONS</span>
           <span class="snapshot-card-title">Enterprise Hardening</span>
         </div>
-        <p>Rate limiting, HTTP security headers, SDK retry, structured logging, deep health checks, transactions, and graceful shutdown.</p>
+        <p>SSRF-hardened outbound fetch, deny-before-allow policies, immutable audit triggers, SCIM-to-SSO revocation, WebAuthn action binding, Redis rate limits, and <code>/livez</code> probes.</p>
       </a>
       <a class="snapshot-card" href="#scope-enforcement">
         <div class="snapshot-card-header">
@@ -2564,7 +2566,7 @@ func main() {
           <div style="font-size:13px;font-weight:700;color:var(--text);margin-bottom:4px;">Merchant</div>
           <div style="font-size:11px;color:var(--muted);line-height:1.5;">Verifies locally<br>with cached JWKS</div>
           <div style="margin-top:10px;background:rgba(63,185,80,0.1);border:1px solid rgba(63,185,80,0.3);border-radius:6px;padding:6px 10px;">
-            <div style="font-family:var(--mono);font-size:10px;color:var(--accent);">&#x2713; valid &middot; alice &middot; acme.com</div>
+            <div style="font-family:var(--mono);font-size:10px;color:var(--accent);">&#x2713; valid &middot; alice &middot; merchant.example</div>
           </div>
         </div>
         <!-- Arrow -->
@@ -2612,7 +2614,7 @@ func main() {
 
 <span class="cm">// req.agentPassport is populated:</span>
 <span class="cm">//   humanDID:    did:grantex:user_alice</span>
-<span class="cm">//   orgDID:      did:web:acme.com</span>
+<span class="cm">//   orgDID:      did:web:merchant.example</span>
 <span class="cm">//   categories:  [inference, compute]</span>
 <span class="cm">//   maxAmount:   50 USDC</span>
 <span class="cm">//   depth:       0 (direct grant)</span></pre>
@@ -2644,7 +2646,7 @@ func main() {
            onclick="gtag('event','mpp_docs_click',{event_category:'mpp'})">
           Read the docs &rarr;
         </a>
-        <a href="/mpp-demo/" class="btn btn-secondary"
+        <a href="/mpp-demo" class="btn btn-secondary"
            onclick="gtag('event','mpp_demo_click',{event_category:'mpp'})">
           Try the demo
         </a>
@@ -2788,9 +2790,9 @@ func main() {
     <!-- ── Install + CTA ──────────────────────────────────────────────── -->
     <div style="margin-top:40px;">
       <div class="install-commands">
-        <button type="button" class="install-cmd" onclick="copyInstall('git clone https://github.com/mishrasanjeev/grantex.git', this)">
-          <span class="install-label">source</span>
-          <code>git clone https://github.com/mishrasanjeev/grantex.git</code>
+        <button type="button" class="install-cmd" onclick="copyInstall('npm install @grantex/x402@0.4.1 @grantex/sdk@0.8.2', this)">
+          <span class="install-label">npm</span>
+          <code>npm install @grantex/x402@0.4.1 @grantex/sdk@0.8.2</code>
           <span class="install-copy">Copy</span>
         </button>
       </div>
@@ -2802,7 +2804,7 @@ func main() {
         <a href="https://docs.grantex.dev/guides/agent-wallet-governance" class="btn btn-secondary">
           Governance boundaries
         </a>
-        <a href="/x402-playground/" class="btn btn-secondary"
+        <a href="/x402-playground" class="btn btn-secondary"
            onclick="gtag('event','x402_playground_click',{event_category:'x402'})">
           Try the playground
         </a>
@@ -3300,10 +3302,10 @@ grantex agent install --dir /path/to/skills</pre>
         <div class="trust-label">Testing</div>
         <h3>Automated Test Coverage</h3>
         <p>
-          The 29-package monorepo runs unit, integration, end-to-end, and security workflows.
+          The 35-package monorepo runs unit, integration, end-to-end, and security workflows.
           GitHub Actions is the source of truth for current pass/fail status.
         </p>
-        <div class="auditor">29 packages &middot; Current status on GitHub Actions</div>
+        <div class="auditor">35 packages &middot; Current status on GitHub Actions</div>
       </div>
     </div>
   </div>
@@ -3364,14 +3366,14 @@ grantex agent install --dir /path/to/skills</pre>
             <span class="check">&#x2713;</span>
             <div>
               <h3>Policy engine</h3>
-              <p>Define fine-grained scope restrictions, rate limits, and time-bound grants per agent or team.</p>
+              <p>Define fine-grained scope restrictions, opt-in deny-before-allow evaluation (<code>POLICY_DENY_BEFORE_ALLOW</code>), rate limits, and time-bound grants per agent or team.</p>
             </div>
           </div>
           <div class="enterprise-feature">
             <span class="check">&#x2713;</span>
             <div>
               <h3>SCIM 2.0 provisioning</h3>
-              <p>Sync agents and principals from your identity provider automatically.</p>
+              <p>Sync agents and principals from your identity provider automatically, with atomic SCIM deactivation cascading into SSO session revocation.</p>
             </div>
           </div>
           <div class="enterprise-feature">
@@ -3385,14 +3387,14 @@ grantex agent install --dir /path/to/skills</pre>
             <span class="check">&#x2713;</span>
             <div>
               <h3>Irregularity detection</h3>
-              <p>Scheduled and on-demand checks for four implemented activity patterns, with lifecycle APIs for stored findings.</p>
+              <p>Scheduled (advisory-locked) and on-demand checks for four implemented activity patterns, account-level response policies, and lifecycle APIs for stored findings.</p>
             </div>
           </div>
           <div class="enterprise-feature">
             <span class="check">&#x2713;</span>
             <div>
-              <h3>Compliance exports</h3>
-              <p>JSON exports of grant and audit records for internal control and evidence review.</p>
+              <h3>Compliance exports &amp; immutable audit</h3>
+              <p>JSON exports of grant and audit records backed by PostgreSQL append-only audit immutability triggers and hash-chained entries.</p>
             </div>
           </div>
           <div class="enterprise-feature">
@@ -3420,7 +3422,7 @@ grantex agent install --dir /path/to/skills</pre>
             <span class="check">&#x2713;</span>
             <div>
               <h3><a href="https://docs.grantex.dev/guides/event-streaming" style="color:inherit;text-decoration:none;">Event Streaming</a></h3>
-              <p>Real-time SSE and WebSocket streams; optional <code>@grantex/destinations</code> consumers can forward events to Datadog, Splunk, S3, BigQuery, or Kafka.</p>
+              <p>Real-time SSE and WebSocket streams backed by a shared <code>EventSubscriberHub</code>; optional <code>@grantex/destinations</code> forwarders send events to Datadog, Splunk, S3, BigQuery, or Kafka.</p>
             </div>
           </div>
           <div class="enterprise-feature">
@@ -3434,7 +3436,7 @@ grantex agent install --dir /path/to/skills</pre>
             <span class="check">&#x2713;</span>
             <div>
               <h3>Observability</h3>
-              <p>Structured JSON logging (pino), Prometheus metrics, OpenTelemetry tracing, and Grafana dashboard templates out of the box.</p>
+              <p>Structured JSON logging (pino), bearer-authenticated Prometheus <code>/metrics</code>, OpenTelemetry tracing, and Grafana dashboard templates out of the box.</p>
             </div>
           </div>
           <div class="enterprise-feature">
@@ -3483,7 +3485,7 @@ grantex agent install --dir /path/to/skills</pre>
             <span class="check">&#x2713;</span>
             <div>
               <h3><a href="https://docs.grantex.dev/features/fido-webauthn" style="color:inherit;text-decoration:none;">FIDO2 / WebAuthn</a></h3>
-              <p>Live consent uses passkeys. Hosted enrollment is enabled, and new grants and opt-in credentials can carry portable assertion evidence through refresh, delegation, and revocation. Published TypeScript, Python, and Go SDKs expose typed evidence; self-hosted operators enable these server features separately.</p>
+              <p>Live consent uses passkeys with action-bound WebAuthn challenges. Hosted enrollment is enabled, and new grants and opt-in credentials can carry portable assertion evidence through refresh, delegation, and revocation. Published TypeScript, Python, and Go SDKs expose typed evidence; self-hosted operators enable these server features separately.</p>
             </div>
           </div>
           <div class="enterprise-feature">
@@ -3511,7 +3513,7 @@ grantex agent install --dir /path/to/skills</pre>
             <span class="check">&#x2713;</span>
             <div>
               <h3><a href="https://docs.grantex.dev/guides/security-hardening" style="color:inherit;text-decoration:none;">Security Hardening</a></h3>
-              <p>Fastify per-IP defaults or route overrides, plus additional standard-auth plan budgets (with JWKS exempt), HTTP security headers, HMAC-signed SSO state, timing-safe auth, scope validation, bounded refresh-token recovery, and 1MB body limits.</p>
+              <p>SSRF-hardened outbound <code>safeFetch</code>, opt-in Redis-backed rate limits, strict portal CSP/HSTS and server-side SSO logout, HMAC-signed SSO state, timing-safe auth, scope validation, bounded refresh-token recovery, and 1MB body limits.</p>
             </div>
           </div>
           <div class="enterprise-feature">
@@ -3532,7 +3534,7 @@ grantex agent install --dir /path/to/skills</pre>
             <span class="check">&#x2713;</span>
             <div>
               <h3><a href="https://docs.grantex.dev/guides/operations" style="color:inherit;text-decoration:none;">Production Operations</a></h3>
-              <p>Deep health checks (DB + Redis), config validation on startup, graceful shutdown, connection pooling, database transactions, and structured JSON logging.</p>
+              <p>Liveness (<code>/livez</code>) and deep readiness (<code>/health</code> DB + Redis) probes, advisory-locked background workers, config validation on startup, graceful shutdown, connection pooling, database transactions, and structured JSON logging.</p>
             </div>
           </div>
         </div>
@@ -3585,9 +3587,11 @@ grantex agent install --dir /path/to/skills</pre>
           <li><a href="https://github.com/mishrasanjeev/grantex">GitHub</a></li>
           <li><a href="/gemma">Gemma 4</a></li>
           <li><a href="/mcp">MCP Auth</a></li>
+          <li><a href="/commerce">OACP</a></li>
+          <li><a href="/x402">x402</a></li>
           <li><a href="/dpdp">DPDP</a></li>
           <li><a href="/registry">Registry</a></li>
-          <li><a href="/anomaly">Anomaly</a></li>
+          <li><a href="/anomaly">Irregularity</a></li>
           <li><a href="https://datatracker.ietf.org/doc/draft-mishra-oauth-agent-grants/">IETF Draft</a></li>
           <li><a href="https://github.com/mishrasanjeev/grantex/blob/main/LICENSING.md">Source licences (SDKs Apache 2.0)</a></li>
         </ul>

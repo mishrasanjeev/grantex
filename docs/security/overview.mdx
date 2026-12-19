@@ -9,15 +9,19 @@ description: "Supported versions, vulnerability reporting, and coordinated discl
 | Component | Version | Supported |
 |-----------|---------|-----------|
 | Protocol spec | v1.0 | Yes |
-| `@grantex/sdk` | 0.1.x | Yes |
-| `grantex` (Python) | 0.1.x | Yes |
-| `@grantex/langchain` | 0.1.x | Yes |
-| `@grantex/autogen` | 0.1.x | Yes |
-| `@grantex/vercel-ai` | 0.1.x | Yes |
-| `grantex-crewai` | 0.1.x | Yes |
-| `@grantex/cli` | 0.1.x | Yes |
+| `auth-service` & `portal` | Latest `main` | Yes |
+| `@grantex/sdk` | 0.8.x | Yes |
+| `grantex` (Python) | 0.7.x | Yes |
+| `github.com/mishrasanjeev/grantex-go` | v0.4.x | Yes |
+| `@grantex/cli` | 0.4.x | Yes |
+| `@grantex/mcp-auth` | 4.1.x | Yes |
+| `@grantex/x402` | 0.4.x | Yes |
+| `@grantex/gateway` | 0.3.x | Yes |
+| `@grantex/adapters` | 0.2.x | Yes |
+| `@grantex/strands` / `grantex-strands` | 0.2.x | Yes |
+| Framework & protocol packages | Latest published minor | Yes |
 
-If you are running a version not listed above, please upgrade before reporting.
+See the [Release Status](/release-status) page for the current registry-verified package versions. If you are running an older major or minor series, please upgrade before reporting.
 
 ## Reporting a Vulnerability
 
@@ -25,10 +29,10 @@ If you are running a version not listed above, please upgrade before reporting.
 Do not open a public GitHub issue for security vulnerabilities.
 </Warning>
 
-Send a report to **sanjeev@orchestrum.in or mishra.sanjeev@gmail.com** with:
+Send a report to **sanjeev@orchestrum.in or mishra.sanjeev@gmail.com** (or open a private [GitHub Security Advisory](https://github.com/mishrasanjeev/grantex/security/advisories/new)) with:
 
 - A clear description of the vulnerability and its potential impact
-- The affected component(s): `auth-service`, `sdk-ts`, `sdk-py`, `cli`, or `SPEC.md`
+- The affected component(s): `auth-service`, `sdk-ts`, `sdk-py`, `go-sdk`, `cli`, `x402`, `mcp-auth`, `gateway`, `portal`, or `SPEC.md`
 - Steps to reproduce or a minimal proof-of-concept
 - Any suggested mitigations you have identified
 
@@ -36,36 +40,42 @@ For encrypted reporting, email `sanjeev@orchestrum.in or mishra.sanjeev@gmail.co
 
 ## Response SLA
 
+Remediation targets use the CVSS v3.1 qualitative scale:
+
 | Stage | Target |
 |-------|--------|
-| Acknowledgement | 48 hours |
-| Substantive response | 7 business days |
-| Patch (Critical / High) | 30 days from confirmation |
-| Patch (Medium / Low) | Next scheduled release |
+| Acknowledgement | Within 48 hours (business hours, IST/UTC) |
+| Substantive triage response | Within 5 business days |
+| Remediation — Critical | Within 7 calendar days of confirmation |
+| Remediation — High | Within 14 calendar days of confirmation |
+| Remediation — Medium | Within 30 calendar days of confirmation |
+| Remediation — Low | Within 90 calendar days of confirmation, or next scheduled release |
+| Status updates | Every 7 calendar days while remediation is open |
 
 ## Coordinated Disclosure
 
 1. Reporter submits vulnerability to `sanjeev@orchestrum.in or mishra.sanjeev@gmail.com`
-2. Triage, reproduce, and confirm within 7 business days
+2. Triage, reproduce, and confirm within 5 business days
 3. Develop and test a fix, keeping the reporter in the loop
 4. Publish a patched release and a CVE (if applicable)
 5. Reporter is credited (or anonymously, at their choice) in release notes
-6. Reporter may publish their write-up 30 days after the patch ships
+6. Reporter may publish their write-up 30 days after the patch ships, or earlier by mutual agreement
 
 ## Scope
 
 ### In scope
 
 | Component | Examples |
-|-----------|---------|
-| `auth-service` | Token issuance, verification, revocation, delegation |
+|-----------|----------|
+| `auth-service` | Token issuance, verification, revocation, delegation, OACP, wallets, registry |
 | `sdk-ts` | Client-side token handling, JWT verify |
 | `sdk-py` | Same surface as sdk-ts |
-| `langchain` | Scope enforcement, audit callbacks |
-| `autogen` | Function registry, scope enforcement |
-| `vercel-ai` | Tool scope checks, audit logging |
-| `crewai` | Tool scope enforcement |
+| `go-sdk` | Go SDK token verification and API client |
+| `x402` / `mpp` | Payment mandates, receipts, and wallet flows |
+| `langchain` / `autogen` / `vercel-ai` / `crewai` / `strands` | Scope enforcement, audit callbacks |
 | `cli` | CLI tool, credential handling |
+| `gateway` / `mcp-auth` | Reverse-proxy and MCP OAuth 2.1 auth server |
+| `dpdp` / `gemma` | DPDP compliance and offline consent bundles |
 | `portal` | Developer portal, auth flow, API key handling |
 | `SPEC.md` | Protocol design flaws |
 

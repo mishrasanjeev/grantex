@@ -33,7 +33,7 @@
   <meta name="twitter:image:alt" content="Grantex Open Agentic Commerce Protocol authority overview">
 
   <!-- Connected structured data -->
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://grantex.dev/#organization","name":"Grantex","url":"https://grantex.dev/"},{"@type":"WebSite","@id":"https://grantex.dev/#website","name":"Grantex","url":"https://grantex.dev/","publisher":{"@id":"https://grantex.dev/#organization"}},{"@type":"WebPage","@id":"https://grantex.dev/commerce#webpage","url":"https://grantex.dev/commerce","name":"Grantex OACP Authority — Agentic Commerce Trust Artifacts","description":"OACP trust, policy, artifact, verification, and adapter authority for agentic commerce, with clear AgenticOrg, merchant, POS, order, and payment boundaries.","inLanguage":"en","isPartOf":{"@id":"https://grantex.dev/#website"},"about":{"@id":"https://grantex.dev/commerce#oacp-overview"},"mainEntity":{"@id":"https://grantex.dev/commerce#oacp-overview"},"dateModified":"2026-07-12"},{"@type":"TechArticle","@id":"https://grantex.dev/commerce#oacp-overview","headline":"Grantex OACP Authority for Agentic Commerce","description":"OACP trust, policy, artifact, verification, and adapter authority for agentic commerce, with clear AgenticOrg, merchant, POS, order, and payment boundaries.","url":"https://grantex.dev/commerce","mainEntityOfPage":{"@id":"https://grantex.dev/commerce#webpage"},"author":{"@id":"https://grantex.dev/#organization"},"publisher":{"@id":"https://grantex.dev/#organization"},"articleSection":"Agentic commerce trust and interoperability","keywords":["Open Agentic Commerce Protocol","OACP","agentic commerce trust","commerce authority artifacts","protocol adapters","AgenticOrg"],"isAccessibleForFree":true,"license":"https://github.com/mishrasanjeev/grantex/blob/main/LICENSE","citation":["https://docs.grantex.dev/guides/oacp/overview","https://docs.grantex.dev/guides/oacp/agenticorg-integration"]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://grantex.dev/#organization","name":"Orchestrum Technologies LLP","alternateName":"Grantex","url":"https://grantex.dev/"},{"@type":"WebSite","@id":"https://grantex.dev/#website","name":"Grantex","url":"https://grantex.dev/","publisher":{"@id":"https://grantex.dev/#organization"}},{"@type":"WebPage","@id":"https://grantex.dev/commerce#webpage","url":"https://grantex.dev/commerce","name":"Grantex OACP Authority — Agentic Commerce Trust Artifacts","description":"OACP trust, policy, artifact, verification, and adapter authority for agentic commerce, with clear AgenticOrg, merchant, POS, order, and payment boundaries.","inLanguage":"en","isPartOf":{"@id":"https://grantex.dev/#website"},"about":{"@id":"https://grantex.dev/commerce#oacp-overview"},"mainEntity":{"@id":"https://grantex.dev/commerce#oacp-overview"},"dateModified":"2026-12-19"},{"@type":"TechArticle","@id":"https://grantex.dev/commerce#oacp-overview","headline":"Grantex OACP Authority for Agentic Commerce","description":"OACP trust, policy, artifact, verification, and adapter authority for agentic commerce, with clear AgenticOrg, merchant, POS, order, and payment boundaries.","url":"https://grantex.dev/commerce","mainEntityOfPage":{"@id":"https://grantex.dev/commerce#webpage"},"author":{"@id":"https://grantex.dev/#organization"},"publisher":{"@id":"https://grantex.dev/#organization"},"articleSection":"Agentic commerce trust and interoperability","keywords":["Open Agentic Commerce Protocol","OACP","agentic commerce trust","commerce authority artifacts","protocol adapters","AgenticOrg"],"isAccessibleForFree":true,"license":"https://github.com/mishrasanjeev/grantex/blob/main/LICENSE","citation":["https://docs.grantex.dev/guides/oacp/overview","https://docs.grantex.dev/guides/oacp/agenticorg-integration"]}]}</script>
   <style>
     :root {
       color-scheme: light;
@@ -185,6 +185,7 @@
     </div>
   </nav>
 
+  <main>
   <header class="hero">
     <div class="wrap hero-grid">
       <div>
@@ -204,10 +205,10 @@
       <div class="panel">
         <h3>What Grantex does</h3>
         <div class="mini-grid">
-          <div><strong>Authority</strong><p>For allowlisted AgenticOrg tenants, the implemented authority route issues or refuses canonical internal OACP artifacts.</p></div>
-          <div><strong>Policy</strong><p>Defines source, freshness, TTL, revocation, and risk rules.</p></div>
-          <div><strong>Verification</strong><p>Checks issuer, signature metadata, payload hash, scope, and safety.</p></div>
-          <div><strong>Adapters</strong><p>Governs compatibility mappings for client and partner payloads.</p></div>
+          <div><strong>Authority</strong><p>Issues ES256-signed canonical OACP artifacts, service-tenant enrolments, and catalog uploads for allowlisted tenants.</p></div>
+          <div><strong>Policy &amp; Status</strong><p>Enforces source, freshness, TTL, Token Status List revocation (<code>/status/oacp/&lt;list&gt;</code>), and risk rules.</p></div>
+          <div><strong>Mandates &amp; Arbiter</strong><p>Issues Intent, Cart, and Payment ES256 JWT mandates (AP2 v0.2 mapped), countersigns arbiter decisions, and seals audit witness checkpoints.</p></div>
+          <div><strong>Adapters</strong><p>Renders UCP business profiles, ACP delegate-payment allowances, A2A, MCP, OpenAPI, and Schema.org outputs.</p></div>
         </div>
       </div>
     </div>
@@ -219,7 +220,7 @@
       <div class="diagram" aria-label="OACP architecture diagram">
         <div class="node"><h3>Merchant and POS systems</h3><p>Shopify, POS, OMS, inventory, policy, support, and order systems keep operational truth.</p></div>
         <div class="node"><h3>AgenticOrg runtime</h3><p>Seller Commerce Agent onboarding, Shopify sync, buyer sessions, channel bridges, OACP cache, and Offline POS handoff orchestration.</p></div>
-        <div class="node"><h3>Grantex authority</h3><p>Trust, policy, canonical OACP artifacts, artifact verification, and protocol adapters.</p></div>
+        <div class="node"><h3>Grantex authority</h3><p>Trust, policy, ES256-signed canonical OACP artifacts, Token Status List revocation, Intent/Cart/Payment mandates, arbiter countersignatures, and protocol adapters.</p></div>
         <div class="node"><h3>Provider and POS rails</h3><p>Pine Labs Plural/P3P, POS, and payment providers own mandate, payment, receipt, and final transaction status.</p></div>
       </div>
     </div>
@@ -228,7 +229,7 @@
   <section id="artifacts">
     <div class="wrap">
       <h2>Artifact families</h2>
-      <p>OACP artifacts carry source, freshness, policy, adapter, and capability evidence.</p>
+      <p>OACP artifacts are signed with ES256 detached JWS, linked to Token Status List revocation indices, and carry source, freshness, policy, mandate, commitment, and capability evidence.</p>
       <div>
         <span class="badge">merchant_profile</span>
         <span class="badge">seller_agent_card</span>
@@ -241,23 +242,25 @@
         <span class="badge">mandate_capability</span>
         <span class="badge">protocol_adapter</span>
         <span class="badge">authority_request_status</span>
+        <span class="badge">revocation</span>
+        <span class="badge">commitment_evidence</span>
       </div>
     </div>
   </section>
 
   <section id="adapters">
     <div class="wrap">
-      <h2>Protocol adapter support</h2>
+      <h2>Protocol adapter and mandate support</h2>
       <table>
-        <thead><tr><th>Adapter</th><th>OACP meaning</th><th>Boundary</th></tr></thead>
+        <thead><tr><th>Surface</th><th>OACP implementation</th><th>Boundary</th></tr></thead>
         <tbody>
-          <tr><td>Schema.org</td><td>Product and Offer JSON-LD derived from merchant source artifacts.</td><td>No source-of-record change.</td></tr>
-          <tr><td>UCP-style</td><td>Capability profile derived from policy and artifact families.</td><td>Compatibility mapping only.</td></tr>
-          <tr><td>ACP-style</td><td>Commerce interaction profile for clients.</td><td>No checkout creation.</td></tr>
-          <tr><td>AP2-style</td><td>Mandate/payment evidence profile shape.</td><td>No mandate or payment execution.</td></tr>
-          <tr><td>A2A</td><td>Agent card and task metadata.</td><td>No execution approval.</td></tr>
-          <tr><td>MCP</td><td>Tool metadata for ChatGPT/Claude-style clients.</td><td>AgenticOrg runtime still enforces cache and policy.</td></tr>
-          <tr><td>OpenAPI</td><td>Buyer-safe schema for Gemini/Perplexity-style clients.</td><td>No private merchant payloads.</td></tr>
+          <tr><td>Schema.org</td><td>Product and Offer JSON-LD derived from verified merchant source artifacts.</td><td>No source-of-record change.</td></tr>
+          <tr><td>UCP</td><td>UCP business profiles (<code>2026-04-08</code> and <code>2026-08-25</code>), checkout/cart/order authority bindings, and signed capability profiles.</td><td>Execution stays on the merchant runtime and approved payment rail.</td></tr>
+          <tr><td>ACP</td><td>Delegate-payment allowances plus <code>order_create</code> and <code>order_update</code> webhook/event bindings.</td><td>Grantex issues and verifies authority; it does not process checkout settlement.</td></tr>
+          <tr><td>Mandates (AP2 v0.2)</td><td>Signed ES256 JWT Intent, Cart, and Payment mandates with WebAuthn proof binding and deterministic arbiter decision ledger countersignatures.</td><td>Payment capture and refunds stay with the payment provider.</td></tr>
+          <tr><td>x402 &amp; MPP</td><td><code>commitment_evidence</code> artifacts binding prepaid wallet reservations and agent passports to verifiable commerce records.</td><td>Custody, clearing, and settlement remain operator- or issuer-owned.</td></tr>
+          <tr><td>A2A</td><td>Agent card, task metadata, and RFC 9421 / Web Bot Auth / Visa TAP request-signing compatibility.</td><td>Transport alone does not grant transaction authority.</td></tr>
+          <tr><td>MCP &amp; OpenAPI</td><td>Tool and buyer-safe schema metadata for external agent clients.</td><td>Relying runtimes still enforce cache freshness, status lists, and policy.</td></tr>
         </tbody>
       </table>
     </div>
@@ -268,9 +271,10 @@
       <div>
         <h2>Why Grantex is not a toll booth</h2>
         <p>
-          Grantex signs and verifies authority artifacts. AgenticOrg may answer
-          non-binding buyer questions from valid cached artifacts until TTL,
-          freshness, revocation, or policy state requires refresh.
+          Grantex signs and verifies authority artifacts and publishes compact Token Status Lists
+          at <code>/status/oacp/&lt;list&gt;</code> and audit witness checkpoints. Relying runtimes
+          verify signatures locally and answer non-binding buyer questions from valid cached artifacts
+          until TTL, freshness, revocation, or policy state requires refresh.
         </p>
       </div>
       <div class="card">
@@ -288,13 +292,14 @@
     <div class="wrap">
       <h2>Integrate AgenticOrg with Grantex authority</h2>
       <p>
-        AgenticOrg sends Grantex public-safe authority requests for allowlisted
-        tenants, caches returned OACP artifacts, and exposes buyer surfaces with
-        source and freshness labels.
+        Allowlisted tenants enroll via service-tenant enrolment, upload public-safe catalog and
+        merchant evidence (<code>catalog_upload</code>), cache ES256-verified OACP artifacts, and
+        expose buyer surfaces with source, freshness, and revocation verification.
       </p>
-      <p><a href="https://docs.grantex.dev/guides/oacp/agenticorg-integration">Open the AgenticOrg integration guide</a> - <a href="https://docs.grantex.dev/guides/oacp/pos-bridge-boundary">Read the Offline POS Bridge boundary</a></p>
+      <p><a href="https://docs.grantex.dev/guides/oacp/agenticorg-integration">Open the AgenticOrg integration guide</a> - <a href="https://docs.grantex.dev/guides/oacp/mandates-decision">Mandates &amp; arbiter decisions</a> - <a href="https://docs.grantex.dev/guides/oacp/pos-bridge-boundary">Read the Offline POS Bridge boundary</a></p>
     </div>
   </section>
+  </main>
 
   <footer>
     <div class="wrap">

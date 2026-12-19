@@ -5,7 +5,9 @@ description: "Manage Grantex policies in Git with automated sync"
 
 ## Overview
 
-Grantex supports policy-as-code workflows where your authorization policies live in a Git repository and are automatically synced to the auth service.
+Grantex supports policy-as-code workflows where your authorization policies live in a Git repository and are automatically synced to the auth service. Select the runtime backend with `POLICY_BACKEND` (`builtin`, `opa`, or `cedar`).
+
+For the built-in policy engine, set `POLICY_DENY_BEFORE_ALLOW=true` (default `false` for priority-table compatibility) to evaluate all matching `deny` rules before any `allow` rule so a higher-priority allow rule can never bypass a matching deny policy. Policy rules are evaluated on both `POST /v1/authorize` and `POST /v1/grants/delegate`.
 
 ## Uploading Policy Bundles
 

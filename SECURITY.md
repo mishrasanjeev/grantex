@@ -10,31 +10,27 @@ vulnerability reports should still use the reporting channels below.
 
 ## Supported Versions
 
-Only the following versions of Grantex components receive security patches:
+Only the following published versions (plus the current `main` branch of `auth-service` and `portal`) receive security patches:
 
 | Component | Version | Supported |
 |-----------|---------|-----------|
 | Protocol spec | v1.0 | ✅ Yes |
-| `@grantex/sdk` | 0.3.x | ✅ Yes |
-| `grantex` (Python) | 0.3.x | ✅ Yes |
-| `@grantex/cli` | 0.3.x | ✅ Yes |
-| `github.com/mishrasanjeev/grantex-go` | 0.1.x | ✅ Yes |
-| `@grantex/mcp` | 0.1.x | ✅ Yes |
-| `@grantex/mcp-auth` | 2.0.x | ✅ Yes |
-| `@grantex/langchain` | 0.1.x | ✅ Yes |
-| `@grantex/express` | 0.1.x | ✅ Yes |
-| `grantex-fastapi` | 0.1.x | ✅ Yes |
-| `@grantex/gateway` | 0.1.x | ✅ Yes |
-| `@grantex/adapters` | 0.1.x | ✅ Yes |
-| `@grantex/conformance` | 0.1.x | ✅ Yes |
-| `@grantex/autogen` | 0.1.x | ✅ Yes |
-| `@grantex/vercel-ai` | 0.1.x | ✅ Yes |
-| `grantex-crewai` | 0.1.x | ✅ Yes |
-| `grantex-openai-agents` | 0.1.x | ✅ Yes |
-| `grantex-adk` | 0.1.x | ✅ Yes |
-| `@grantex/dpdp` | 0.1.x | ✅ Yes |
+| `auth-service` & `portal` | Latest `main` | ✅ Yes |
+| `@grantex/sdk` | 0.8.x | ✅ Yes |
+| `grantex` (Python) | 0.7.x | ✅ Yes |
+| `github.com/mishrasanjeev/grantex-go` | v0.4.x | ✅ Yes |
+| `@grantex/cli` | 0.4.x | ✅ Yes |
+| `@grantex/mcp-auth` | 4.1.x | ✅ Yes |
+| `@grantex/x402` | 0.4.x | ✅ Yes |
+| `@grantex/gateway` | 0.3.x | ✅ Yes |
+| `@grantex/adapters` | 0.2.x | ✅ Yes |
+| `@grantex/strands` | 0.2.x | ✅ Yes |
+| `grantex-strands` | 0.2.x | ✅ Yes |
+| `@grantex/mcp` | Latest published minor | ✅ Yes |
+| `@grantex/langchain`, `@grantex/express`, `@grantex/anthropic`, `@grantex/vercel-ai`, `@grantex/autogen`, `@grantex/a2a`, `@grantex/destinations`, `@grantex/conformance`, `@grantex/gemma`, `@grantex/dpdp`, `@grantex/mpp` | Latest published minor | ✅ Yes |
+| `grantex-fastapi`, `grantex-crewai`, `grantex-openai-agents`, `grantex-adk`, `grantex-a2a`, `grantex-gemma` | Latest published minor | ✅ Yes |
 
-If you are running a version not listed above, please upgrade before reporting.
+See [`release-status.json`](release-status.json) for the current registry-verified package versions. If you are running an older major or minor series, please upgrade before reporting.
 
 ---
 
@@ -50,7 +46,7 @@ Report via one of:
 Include in your report:
 
 - A clear description of the vulnerability and its potential impact
-- The affected component(s): `auth-service`, `sdk-ts`, `sdk-py`, `cli`, or `SPEC.md`
+- The affected component(s): `auth-service`, `sdk-ts`, `sdk-py`, `go-sdk`, `cli`, `x402`, `mcp-auth`, `gateway`, `portal`, or `SPEC.md`
 - Steps to reproduce or a minimal proof-of-concept
 - Any suggested mitigations you have identified
 
@@ -93,7 +89,7 @@ mitigation) is available.
 We follow a **coordinated disclosure** model:
 
 1. Reporter submits vulnerability to `sanjeev@orchestrum.in or mishra.sanjeev@gmail.com`.
-2. We triage, reproduce, and confirm within 7 business days.
+2. We triage, reproduce, and confirm within 5 business days.
 3. We develop and test a fix, keeping the reporter in the loop.
 4. We publish a patched release and a CVE (if applicable).
 5. Reporter is credited by name (or anonymously, at their choice) in the release notes.
@@ -109,17 +105,19 @@ We will not pursue legal action against researchers who act in good faith and fo
 
 | Component           | Examples                                                  |
 |---------------------|-----------------------------------------------------------|
-| `auth-service`      | Token issuance, verification, revocation, delegation      |
+| `auth-service`      | Token issuance, verification, revocation, delegation, OACP, wallets, registry |
 | `sdk-ts`            | `@grantex/sdk` — client-side token handling, JWT verify   |
 | `sdk-py`            | `grantex` package — same surface as sdk-ts                |
+| `go-sdk`            | `github.com/mishrasanjeev/grantex-go` — Go SDK            |
+| `x402` / `mpp`      | `@grantex/x402`, `@grantex/mpp` — payment mandates & receipts |
 | `langchain`         | `@grantex/langchain` — scope enforcement, audit callbacks |
 | `autogen`           | `@grantex/autogen` — function registry, scope enforcement |
-| `vercel-ai`         | `@grantex/vercel-ai` — tool scope checks, audit logging  |
-| `crewai`            | `grantex-crewai` — tool scope enforcement                 |
+| `vercel-ai`         | `@grantex/vercel-ai` — tool scope checks, audit logging   |
+| `crewai` / `strands`| `grantex-crewai`, `@grantex/strands`, `grantex-strands` — tool enforcement |
 | `cli`               | `@grantex/cli` — CLI tool, credential handling            |
 | `gateway`           | `@grantex/gateway` — reverse-proxy, token enforcement     |
 | `mcp` / `mcp-auth`  | MCP server and OAuth 2.1 auth server                      |
-| `dpdp`              | `@grantex/dpdp` — DPDP compliance, consent handling       |
+| `dpdp` / `gemma`    | `@grantex/dpdp`, `@grantex/gemma`, `grantex-gemma` — compliance & offline consent |
 | `portal`            | Developer portal — auth flow, API key handling            |
 | `SPEC.md`           | Protocol design flaws (e.g. cryptographic weaknesses)     |
 

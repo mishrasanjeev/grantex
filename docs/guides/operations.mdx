@@ -6,53 +6,71 @@ description: "Run Grantex in production — health checks, required configuratio
 
 This guide covers the operational aspects of running the Grantex auth service in production. For initial setup and deployment options, see the [Self-Hosting guide](/guides/self-hosting).
 
-## Health Check Endpoint
+## Health and Liveness Endpoints
 
-The auth service exposes a health check at `GET /health` that probes both PostgreSQL and Redis:
+The auth service separates process liveness (`GET /livez`) from dependency readiness (`GET /health`):
+
+### Liveness (`GET /livez`)
+
+```bash
+curl https://your-auth-service/livez
+# { "status": "ok" }
+```
+
+`GET /livez` performs zero PostgreSQL or Redis I/O and returns `200 { "status": "ok" }` whenever the event loop is responsive. Use `/livez` for Kubernetes `livenessProbe` and Cloud Run startup/liveness probes so transient database or Redis blips do not cause CrashLoop restarts.
+
+### Readiness (`GET /health`)
+
+`GET /health` probes PostgreSQL (`SELECT 1`) and Redis (`PING`) concurrently with a 2-second timeout per dependency. Concurrent `/health` calls coalesce into a single in-flight probe so bursts of load-balancer checks cannot amplify database or Redis traffic.
 
 ```bash
 curl https://your-auth-service/health
 ```
 
-### Healthy response (200)
+#### Healthy response (200)
 
 ```json
 {
-  "status": "ok"
+  "status": "healthy",
+  "database": "ok",
+  "redis": "ok"
 }
 ```
 
-### Degraded response (503)
+#### Degraded response (503)
 
-When one or more dependencies are unreachable, the endpoint returns `503` with the failing components:
+When either dependency fails or times out, `/health` returns `503` with per-dependency status (`"ok"` or `"error"`):
 
 ```json
 {
   "status": "degraded",
-  "failing": ["db", "redis"]
+  "database": "ok",
+  "redis": "error"
 }
 ```
 
-The `failing` array can contain `"db"` (PostgreSQL unreachable), `"redis"` (Redis unreachable), or both.
-
 <Tip>
-Wire this endpoint into your load balancer's health check. Use a 5-second interval and 3-consecutive-failure threshold for removing unhealthy instances.
+Wire `/health` into your load balancer health check and Kubernetes `readinessProbe`, and wire `/livez` into `livenessProbe`. Use a 5-second interval and 3-consecutive-failure threshold for removing unready instances.
 </Tip>
 
-The health endpoint is unauthenticated (`skipAuth: true`) but still consumes the 5,000/min default Fastify IP policy; only JWKS is exempt.
+Both `/livez` and `/health` are unauthenticated (`skipAuth: true`) and use the 5,000/min default Fastify IP policy; only `/.well-known/jwks.json` is exempt from IP rate limiting.
 
 ## Required Configuration
 
-The auth service validates required environment variables at startup and **exits immediately** if any are missing. This fail-fast behavior prevents partial startup with a broken configuration.
+The auth service validates required configuration at startup (`validateConfig()`) and **exits immediately with code 1** if any required variable is missing or invalid. This fail-fast check prevents partial startup with a broken configuration.
 
 | Variable | Required | Validated at | Failure mode |
 |----------|----------|-------------|--------------|
 | `DATABASE_URL` | Yes | Startup | Process exits with error |
 | `REDIS_URL` | Yes | Startup | Process exits with error |
-| `RSA_PRIVATE_KEY` | Yes* | Startup | Process exits unless `AUTO_GENERATE_KEYS=true` |
+| `RSA_PRIVATE_KEY` (or `EC_PRIVATE_KEY`) | Yes* | Startup | Process exits unless `SIGNING_KEY_STORE=postgres` or `AUTO_GENERATE_KEYS=true` (non-prod only) |
+| `ADMIN_API_KEY` | Yes in prod | Startup | Process exits when `NODE_ENV=production` |
+| `VAULT_ENCRYPTION_KEY` | Yes in prod | Startup | Process exits if missing in production or not 32-byte hex/base64 |
+| `METRICS_API_KEY` | Yes in prod** | Startup | Process exits when `METRICS_ENABLED=true` and `METRICS_REQUIRE_AUTH` is active |
 | `JWT_ISSUER` | No | Startup | Defaults to `https://grantex.dev` |
 
-\* In development, set `AUTO_GENERATE_KEYS=true` to auto-generate an ephemeral RSA keypair. Never use this in production.
+\* In development, set `AUTO_GENERATE_KEYS=true` to auto-generate an ephemeral signing keypair. `NODE_ENV=production` rejects `AUTO_GENERATE_KEYS`, `SEED_API_KEY`, `SEED_SANDBOX_KEY`, wildcard/loopback `CORS_ALLOWED_ORIGINS`, and `REGISTRY_DEV_ISSUER_ORIGIN_MAP`.
+\** `METRICS_REQUIRE_AUTH` defaults to `true` when `NODE_ENV=production`. Set `METRICS_ENABLED=false` if you do not expose `/metrics`.
 
 ### Full environment variable reference
 
@@ -63,44 +81,40 @@ See the [Self-Hosting guide](/guides/self-hosting#5-environment-variable-referen
 `TRUST_PROXY` defaults to `false`, so the service ignores forwarded client-IP
 headers and uses the direct socket address. Enable it only when the service is
 reachable exclusively through proxies you control. Accepted values are a fixed
-hop count from `1` to `16` or a comma-separated proxy IP/CIDR allowlist.
+hop count from `1` to `8` or a comma-separated proxy IP/CIDR allowlist.
 
 Hop counts are safe only for a fixed network path with direct backend access
 blocked. If request paths have different lengths, use stable proxy IP/CIDR
-entries instead. Never enable blanket trust; broad values are rejected at
-startup.
+entries instead. Never enable blanket trust; values outside `1`–`8` or broad values such as `true`, `*`, `0.0.0.0/0`, and `::/0` are rejected at startup.
 
 ### Startup sequence
 
-The auth service boots in this order:
+The auth service boots in this order (`apps/auth-service/src/index.ts`):
 
-1. **OpenTelemetry tracing** -- initialized first to hook module loading (only if `OTEL_EXPORTER_OTLP_ENDPOINT` is set)
-2. **RSA key initialization** -- loads or generates the RSA keypair for JWT signing
-3. **Ed25519 key initialization** -- optional, for DID/VC support
-4. **Database connection** -- connects to PostgreSQL
-5. **Migrations** -- runs all `*.sql` migration files idempotently
-6. **Redis connection** -- connects to Redis with lazy connect
-7. **Seed data** -- creates dev accounts if `SEED_API_KEY` or `SEED_SANDBOX_KEY` are set
-8. **HTTP server** -- starts listening on `PORT` (default 3001)
-9. **Background workers** -- webhook delivery worker and anomaly detection worker start polling
+1. **Licence notice & config validation** -- logs licence terms and runs `validateConfig()`
+2. **OpenTelemetry tracing** -- initialized before server wiring to hook module loading (when `OTEL_EXPORTER_OTLP_ENDPOINT` is set)
+3. **Database connection & migrations** -- connects to PostgreSQL and applies unseen `*.sql` migrations recorded in `schema_migrations` under `MIGRATION_LOCK_TIMEOUT` (default `2s`)
+4. **Platform signing keys** -- loads RS256/ES256 signing keys (`env` or encrypted `postgres` store) and optional Ed25519 key (`ED25519_PRIVATE_KEY`)
+5. **Redis connection** -- connects to Redis (`connectTimeout: 5000ms`, `commandTimeout: 3000ms`, `maxRetriesPerRequest: 2`)
+6. **Seed data (dev only)** -- creates dev accounts if `SEED_API_KEY` or `SEED_SANDBOX_KEY` are set
+7. **HTTP server** -- starts listening on `PORT` (default `3001`)
+8. **Background workers** -- starts active periodic workers after the HTTP server is listening
 
-If any step fails, the process exits with code 1 and logs the error to stdout.
+If any step fails, the process exits with code 1 and logs the error to stdout/stderr.
 
 ## Graceful Shutdown
 
-The auth service handles `SIGTERM` signals for graceful shutdown. When running in Kubernetes or Docker, the container runtime sends `SIGTERM` before force-killing the process.
+The auth service handles `SIGTERM` and `SIGINT` with a single-flight shutdown guard and a 25-second hard-exit safety timer:
 
-When OpenTelemetry tracing is enabled, the `SIGTERM` handler flushes pending trace spans before the process exits:
-
-```
-process.on('SIGTERM', () => {
-  sdk.shutdown().catch(console.error);
-});
-```
+1. Stops signing-key reload timers and every running background worker
+2. Calls `app.close()` to drain in-flight HTTP, SSE, and WebSocket connections
+3. Flushes pending OpenTelemetry trace spans (`shutdownTracing()`)
+4. Closes the Redis client (`closeRedis()`) and drains the PostgreSQL pool (`closeSql()`)
+5. Exits with code `0` (or `1` if a subsystem failed to close cleanly or the 25-second deadline expired)
 
 ### Kubernetes configuration
 
-Set a `terminationGracePeriodSeconds` that gives the service enough time to finish in-flight requests:
+Set `terminationGracePeriodSeconds` above the 25-second shutdown deadline and point `livenessProbe` at `/livez` and `readinessProbe` at `/health`:
 
 ```yaml
 spec:
@@ -109,10 +123,10 @@ spec:
     - name: auth-service
       livenessProbe:
         httpGet:
-          path: /health
+          path: /livez
           port: 3001
         initialDelaySeconds: 10
-        periodSeconds: 5
+        periodSeconds: 10
       readinessProbe:
         httpGet:
           path: /health
@@ -123,7 +137,7 @@ spec:
 
 ## Database Connection
 
-The auth service uses [postgres.js](https://github.com/porsager/postgres) for PostgreSQL connections. The connection is lazily initialized on first use and reused for the lifetime of the process.
+The auth service uses [postgres.js](https://github.com/porsager/postgres) for PostgreSQL connections. The pool is lazily initialized on first use and shared for the lifetime of the process.
 
 ### Connection string format
 
@@ -135,15 +149,16 @@ Always use `sslmode=require` (or `verify-full` for stricter validation) in produ
 
 ### Connection pool behavior
 
-postgres.js manages an internal connection pool. Default settings:
+Default pool settings in `apps/auth-service/src/db/client.ts`:
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| Max connections | 10 | Maximum concurrent connections |
-| Idle timeout | 0 (no timeout) | Connections stay open until the process exits |
-| Connect timeout | 30s | Time to wait for a new connection |
+| `max` | `DATABASE_POOL_MAX` (`3`, valid range `1`–`20`) | Maximum concurrent connections per instance |
+| `idle_timeout` | `30` seconds | Closes idle connections after 30 seconds |
+| `connect_timeout` | `10` seconds | Fails fast if opening a connection takes longer than 10 seconds |
+| `max_lifetime` | `1800` seconds (30 minutes) | Recycles long-lived connections every 30 minutes |
 
-For high-throughput deployments, tune the pool by passing options to the postgres constructor in `db/client.ts`.
+Size `DATABASE_POOL_MAX` against your PostgreSQL `max_connections` across maximum replicas plus rolling-deploy overlap. When `REGISTRY_STATUS_RECONCILIATION_ENABLED=true`, `DATABASE_POOL_MAX` must be at least `2` (one connection holds the advisory lock while queries execute on another).
 
 ### Monitoring connections
 
@@ -156,26 +171,26 @@ WHERE datname = 'grantex' AND state = 'active';
 
 ## Redis Connection
 
-The auth service uses [ioredis](https://github.com/redis/ioredis) with lazy connect. Redis stores:
+The auth service uses [ioredis](https://github.com/redis/ioredis) with `lazyConnect: true`, `connectTimeout: 5000`, `commandTimeout: 3000`, and `maxRetriesPerRequest: 2`. Redis stores:
 
-- **Rate limit counters** -- standard developer API-key plan buckets and developer-keyed route buckets; active Fastify default/route policy counters remain process-local unless configured with a shared store
-- **Ephemeral token metadata** -- in-flight authorization request state
+- **Rate limit counters** -- standard developer API-key plan/containment/status buckets, plus Fastify pre-auth IP rate-limit counters when `FASTIFY_RATE_LIMIT_REDIS_ENABLED=true` (off by default, in which case Fastify IP counters stay process-local)
+- **Ephemeral auth & revocation cache** -- in-flight authorization request state, OIDC auth requests, token revocation flags, and SSE/WebSocket pub/sub channels
 
 Commerce, the SCIM Bearer data-plane routes under `/scim/v2/*`, admin, and other custom-auth routes do not consume the standard plan buckets; their active Fastify policies still apply. The standard API-key-authenticated `/v1/scim/tokens` management routes do consume the plan bucket.
 
 ### Reconnection behavior
 
-ioredis automatically reconnects when the Redis connection drops. Default behavior:
+ioredis automatically reconnects when the Redis connection drops:
 
-- Retries with exponential backoff (starting at 50ms, capped at 2 seconds)
-- No maximum retry count -- reconnects indefinitely
-- Queues commands during disconnection and replays them on reconnect
+- Bounded per-command timeouts (`connectTimeout: 5000ms`, `commandTimeout: 3000ms`, `maxRetriesPerRequest: 2`) prevent stalled Redis sockets from pinning request handlers
+- Exponential reconnect backoff on dropped connections
+- While Redis is unreachable, standard plan and status rate-limit buckets fail closed with `503 RATE_LIMIT_UNAVAILABLE`, whereas containment endpoints (revocation and emergency stop) fall back to process-local counters so incident response stays available
 
 ### Data durability
 
 Redis is not the source of truth. If Redis data is lost:
 
-- **Redis-backed limits reset** -- standard developer plan and developer-keyed route buckets start fresh, allowing a brief burst; process-local active Fastify IP policy counters are unaffected
+- **Redis-backed limits reset** -- standard developer plan and developer-keyed route buckets start fresh, allowing a brief burst; process-local Fastify IP counters are unaffected unless `FASTIFY_RATE_LIMIT_REDIS_ENABLED=true`
 - **In-flight auth requests fail** -- users must restart the consent flow
 - **No permanent data is lost** -- PostgreSQL is the durable store
 
@@ -185,7 +200,7 @@ For high-availability deployments, use Redis Sentinel or Redis Cluster. ioredis 
 
 ## Webhook Delivery
 
-The auth service delivers webhooks with automatic retry and exponential backoff. A background worker polls the `webhook_deliveries` table every 30 seconds for pending deliveries.
+The auth service delivers webhooks with automatic retry and exponential backoff. A background worker polls the `webhook_deliveries` table every 30 seconds for pending deliveries using `FOR UPDATE SKIP LOCKED` so horizontal replicas do not double-deliver.
 
 ### Retry policy
 
@@ -201,7 +216,7 @@ The backoff formula is `30 * 2^attempt` seconds. After 5 failed attempts (config
 
 ### Delivery mechanics
 
-- **Timeout**: Each delivery attempt has a 10-second timeout
+- **Timeout**: Each delivery attempt has a 10-second timeout and uses SSRF-safe outbound fetching (`safeFetch`, blocking loopback/private IPs and DNS-rebinding redirects in production unless explicitly opted out via `WEBHOOK_ALLOW_PRIVATE_HOSTS=true`)
 - **Success**: Any 2xx response marks the delivery as `delivered`
 - **Failure**: Non-2xx responses or network errors trigger a retry
 - **Signature**: Every payload includes an `X-Grantex-Signature` header for HMAC verification
@@ -220,18 +235,24 @@ This returns delivery history with status (`pending`, `delivered`, `failed`), at
 
 ## Background Workers
 
-Two background workers run after the HTTP server starts:
+Background workers start after the HTTP server begins listening. Multi-instance workers coordinate via PostgreSQL advisory locks (`apps/auth-service/src/lib/worker-lock.ts`) or `FOR UPDATE SKIP LOCKED` so scaling horizontally does not duplicate ticks:
 
-| Worker | Interval | Purpose |
-|--------|----------|---------|
-| **Webhook delivery** | 30 seconds | Processes pending webhook deliveries with exponential backoff |
-| **Anomaly detection** | Configurable | Scans for unusual patterns (rate spikes, off-hours activity, high failure rates) |
-
-Both workers are started in the main process. They run on `setInterval` timers and execute one initial run immediately on startup.
+| Worker | Activation | Coordination | Purpose |
+|--------|------------|--------------|---------|
+| **Webhook delivery** | Always on | `FOR UPDATE SKIP LOCKED` | Processes pending webhook deliveries with exponential backoff |
+| **Irregularity detection** | Always on | Postgres advisory lock | Scans audit/grant activity for irregular patterns and enforces opt-in response policies |
+| **Registry issuer status recheck** | Default (when reconciliation is off) | Postgres advisory lock | Refreshes issuers' status lists for accepted registry attestations before reads go stale |
+| **Registry status reconciliation** | `REGISTRY_STATUS_RECONCILIATION_ENABLED=true` | Postgres advisory lock | Polls each issuer status list at its `ttl` and cascades revocations/suspensions to bound grants |
+| **Revocation feed pruning** | `REVOCATION_FEED_ENABLED` (default `true`) | Postgres advisory lock | Prunes expired revocation feed rows in bounded batches with startup jitter |
+| **Usage rollup** | `USAGE_METERING_ENABLED=true` | Postgres advisory lock | Rolls Redis usage counters into PostgreSQL `usage_daily` |
+| **Event bridge receipt pruning** | `EVENT_BRIDGE_ENABLED=true` | Postgres advisory lock | Prunes expired SSF/CAEP and webhook delivery receipts |
+| **Commerce payment reconciliation** | `COMMERCE_RECONCILIATION_WORKER_ENABLED=true` | Postgres advisory lock | Reconciles pending commerce payment intents against provider state |
+| **DPDP consent expiry** | `DPDP_CONSENT_EXPIRY_ENABLED=true` | `FOR UPDATE SKIP LOCKED` | Marks expired consent records and optionally revokes linked grants |
+| **DPDP breach deadline alerts** | `DPDP_BREACH_DEADLINE_ALERTS_ENABLED=true` | `FOR UPDATE SKIP LOCKED` | Emits approaching/overdue 72-hour DPDP Board reporting alerts |
 
 ### Worker health
 
-Workers log errors to stdout but do not crash the process. If a worker iteration fails, it retries on the next interval. Monitor worker health by checking for `[webhook-delivery]` and `[anomaly-detection]` prefixed log messages.
+Workers log errors to stdout without crashing the HTTP server; failed ticks retry on the next interval.
 
 ## Logging
 
@@ -265,23 +286,31 @@ Each log entry includes:
 
 ## Database Migrations
 
-Migrations run **automatically on every startup**. The auth service reads all `*.sql` files from the `migrations/` directory and executes each one using idempotent DDL (`CREATE TABLE IF NOT EXISTS`, etc.).
+Migrations run **automatically on startup before the HTTP server listens**, and each file is applied **at most once per database**. The built-in runner (`apps/auth-service/src/db/migrate.ts`) tracks applied files and checksums in the `schema_migrations` ledger so restarts with no new migrations issue zero DDL and cannot queue an `ACCESS EXCLUSIVE` lock behind live traffic.
 
-To upgrade, restart the service. New migration files are applied automatically. There is no separate migration command or rollback mechanism -- migrations are designed to be forward-only and non-destructive.
+While applying pending migrations, the runner:
+
+- Acquires a PostgreSQL advisory lock (bounded by `MIGRATION_LOCK_WAIT_MS`) so concurrent booting replicas serialize migration runs
+- Sets `lock_timeout` to `MIGRATION_LOCK_TIMEOUT` (default `2s`; `0` is rejected at startup validation) and retries up to 5 times with backoff before failing the boot loudly instead of stalling live queries
+- Automatically detects and repairs invalid concurrent indexes before rebuilding them
+
+To upgrade a pre-ledger database safely, baseline it with `node dist/cli/migrate-baseline.js --dry-run` (see `docs/self-hosting.md` Section 6).
 
 ## Operational Checklist
 
-<Check>Health check is wired to your load balancer</Check>
-<Check>`TRUST_PROXY` is disabled or matches the verified, network-restricted proxy chain</Check>
-<Check>All required environment variables are set</Check>
+<Check>Liveness probe points to `GET /livez` and readiness / load-balancer health check points to `GET /health`</Check>
+<Check>`TRUST_PROXY` is disabled or set to a verified proxy IP/CIDR list or hop count (`1`–`8`)</Check>
+<Check>`CORS_ALLOWED_ORIGINS` is set to exact production browser origins (no wildcard or loopback)</Check>
+<Check>All required production environment variables (`ADMIN_API_KEY`, `VAULT_ENCRYPTION_KEY`, `METRICS_API_KEY`, signing keys) are set</Check>
+<Check>`DATABASE_POOL_MAX` is budgeted across max replicas and rolling-deploy overlap</Check>
 <Check>Database connection uses SSL (`sslmode=require`)</Check>
 <Check>Redis is on a private network with authentication</Check>
 <Check>Log forwarding is configured (Datadog, Loki, CloudWatch, etc.)</Check>
-<Check>Prometheus metrics are scraped from `/metrics`</Check>
-<Check>CPU and memory limits are set in your container orchestrator</Check>
+<Check>Prometheus scrapes `/metrics` with `Authorization: Bearer <METRICS_API_KEY>`</Check>
+<Check>CPU and memory limits are set in your container orchestrator (`terminationGracePeriodSeconds >= 30`)</Check>
 <Check>Automated database backups are configured</Check>
 <Check>Webhook endpoints are monitored for delivery failures</Check>
-<Check>Alerting rules are set for error rate spikes and health check failures</Check>
+<Check>Alerting rules are set for error rate spikes and `/health` 503 responses</Check>
 
 ## Ownership
 

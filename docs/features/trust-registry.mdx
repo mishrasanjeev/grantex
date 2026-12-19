@@ -1,12 +1,12 @@
 ---
 title: "Trust Registry"
 sidebarTitle: "Trust Registry"
-description: "Public organization directory with DID identity and DNS ownership verification."
+description: "Public organization registry with DID identity, DNS ownership verification, and accredited issuer attestations."
 ---
 
 ## Overview
 
-The Grantex Trust Registry is a public, searchable directory of organizations that publish AI agents. Organization records use DIDs as stable identifiers and can prove domain ownership through a DNS TXT challenge.
+The Grantex Trust Registry is a public, searchable registry of organizations that publish AI agents. Organization records use DIDs as stable identifiers and can prove domain ownership through a DNS TXT challenge.
 
 <Info>
 Search and organization-detail endpoints are public. Registration and DNS verification require a developer API key. The full listing of registry records, across developers, can be restricted to the service administrator credential, and operators should turn that on.
@@ -117,8 +117,9 @@ The organization registry above is self-service, and its strongest check is DNS 
 - **Trust levels.** The registry computes a level (`basic`, `verified`, `attested` or `attested_verified`) and flags, publishes its acceptance of each attestation on its own status lists, and fails closed: anything suspended reads `basic`.
 - **Reads.** Relying parties read the result through the minimised agent lookup or the signed manifest `/.well-known/agent-registry.json`.
 - **Passport-bound grants.** A grant can be bound to an Agent Passport, an SD-JWT VC from an accredited issuer, so it stops working when the registry no longer stands behind the passport.
+- **HTTP Message Signatures & Scheme Agent IDs.** Opt-in `HTTP_SIGNATURE_DIRECTORY_ENABLED=true` serves `GET /.well-known/http-message-signatures-directory` (Web Bot Auth / RFC 9421 / Visa TAP) for opted-in agents, and `REGISTRY_SCHEME_AGENT_IDS_ENABLED=true` indexes opaque payment-scheme agent identifiers on attestations.
 
-Unauthenticated reads are behind `REGISTRY_PUBLIC_ENDPOINTS_ENABLED`, and passport-bound grants are behind `PASSPORT_BOUND_GRANTS_ENABLED`. Both are off by default; see [Self-Hosting](/self-hosting).
+Unauthenticated reads are behind `REGISTRY_PUBLIC_ENDPOINTS_ENABLED`, and passport-bound grants are behind `PASSPORT_BOUND_GRANTS_ENABLED`. Both are off by default; see [Self-Hosting](/guides/self-hosting).
 
 | Audience | Start here |
 |----------|------------|

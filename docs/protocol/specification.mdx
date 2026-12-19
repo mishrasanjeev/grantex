@@ -12,7 +12,7 @@ The specification is frozen. Changes require a new version.
 
 ## Abstract
 
-Grantex defines an open protocol for delegated authorization of AI agents acting on behalf of human users. It specifies: cryptographic agent identity, a human-consent-based grant flow, a signed token format, a revocation model, an append-only audit trail schema, a policy engine for automated authorization decisions, enterprise identity federation, and anomaly detection for runtime behavioral monitoring.
+Grantex defines an open protocol for delegated authorization of AI agents acting on behalf of human users. It specifies: cryptographic agent identity, a human-consent-based grant flow, a signed token format, a revocation model, an append-only audit trail schema, a policy engine for automated authorization decisions, enterprise identity federation, and irregularity detection for runtime behavioral monitoring.
 
 ## 1. Motivation
 
@@ -21,7 +21,7 @@ AI agents increasingly take autonomous actions — submitting forms, initiating 
 1. Verifying that an agent is who it claims to be
 2. Confirming that a specific human authorized a specific agent to perform a specific action
 3. Revoking that authorization in real time
-4. Producing a tamper-proof record of what the agent did
+4. Producing a tamper-evident record of what the agent did
 
 Grantex fills this gap as an open, model-neutral, framework-agnostic protocol.
 
@@ -37,8 +37,8 @@ Grantex fills this gap as an open, model-neutral, framework-agnostic protocol.
 | **Grant Token** | A signed JWT representing a valid, non-revoked Grant |
 | **Scope** | A named permission following the format `resource:action[:constraint]` |
 | **DID** | Decentralized Identifier — the Agent's cryptographic identity |
-| **Policy** | A rule that auto-approves or auto-denies an authorization before the consent UI is shown |
-| **Anomaly** | A detected behavioral deviation from an agent's established activity baseline |
+| **Policy** | A rule that allows or denies an authorization before the consent UI is shown |
+| **Irregularity** | A detected behavioral deviation from an agent's established activity baseline |
 
 ## 3. Agent Identity
 
@@ -319,28 +319,33 @@ Implementations caching revocation state MUST NOT cache for longer than **5 minu
 
 ### 8.2 Hash Chain
 
-Each entry's `hash` is `SHA-256(canonical_json(entry) + prevHash)`. This makes any retrospective tampering detectable.
+Each entry's `hash` is computed over deterministic canonical JSON (with `metadata` object keys sorted lexicographically at every nesting depth) concatenated with `prevHash` (`null` for the genesis entry of a developer's chain). To keep ordering deterministic across multi-instance replicas, writers serialize per-developer chain appends with strictly monotonic `(timestamp, id)` values, storage enforces append-only immutability (rejecting `UPDATE`, `DELETE`, and `TRUNCATE` on `audit_entries`), and verifiers confirm that the first entry has `prevHash === null`.
 
 ## 9. Multi-Agent Authorization
 
-Sub-agent tokens carry delegation claims:
+Sub-agent tokens carry RFC 8693 `act` claims and delegation metadata:
 
 ```json
 {
   "sub": "user_abc123",
-  "agt": "did:grantex:ag_B_456",
-  "parentAgt": "did:grantex:ag_A_123",
-  "parentGrnt": "grnt_parentXYZ",
-  "scp": ["email:read"],
-  "delegationDepth": 1
+  "act": { "sub": "did:grantex:ag_A_123" },
+  "scope": "email:read",
+  "urn:grantex:grant": {
+    "grant_id": "grnt_child01...",
+    "agent_did": "did:grantex:ag_B_456",
+    "parent_grant_id": "grnt_parentXYZ",
+    "delegation_depth": 1
+  }
 }
 ```
 
 Rules:
-- Sub-agent scopes MUST be a subset of the parent's scopes
-- `delegationDepth` is incremented at each hop
-- Hard cap of **10** delegation hops
-- Revoking a root grant cascades to all descendants atomically
+- The server cryptographically verifies `parentGrantToken` (signature, algorithm, issuer, `exp`, and developer ownership) and rejects revoked, suspended, expired, or locked-out parent grants
+- Sub-agent scopes MUST be a subset of the parent grant's active scopes
+- `delegationDepth` is incremented at each hop up to a developer-configurable limit (default **3**, hard cap **10**)
+- The configured policy backend evaluates the delegated context and rejects on `deny`
+- Child expiry is bounded by `min(parent exp, now + expiresIn, now + maxGrantLifetimeSeconds)` and `aud` is intersected with the sub-agent's resource servers when configured
+- Revoking a grant via `DELETE /v1/grants/:id` atomically revokes active and suspended grants and traverses all descendant grants via recursive CTE in a single database transaction
 
 ## 10. Self-Hosting Endpoints
 
@@ -359,35 +364,36 @@ Rules:
 | `POST /v1/audit/log` | Write audit entry |
 | `GET /v1/audit/entries` | Query audit log |
 | `GET /.well-known/jwks.json` | Public keys |
-| `GET /health` | Health check |
+| `GET /livez` | Zero-dependency process liveness check |
+| `GET /health` | Dependency readiness health check |
 
 ### Optional Extensions
 
-Policy Engine, Webhooks, SCIM 2.0, SSO (OIDC), Anomaly Detection, Compliance, and Billing endpoints are optional extensions. See the [full specification](https://github.com/mishrasanjeev/grantex/blob/main/SPEC.md) for details.
+Policy Engine, Webhooks, SCIM 2.0, SSO (OIDC/SAML/LDAP), Irregularity Detection, Compliance, Prepaid Wallets, OACP Commerce, and Billing endpoints are optional extensions. See the [full specification](https://github.com/mishrasanjeev/grantex/blob/main/SPEC.md) for details.
 
 ## 11. Policy Engine
 
-Evaluates rules against each authorization request before consent UI. Deny rules are evaluated first — the first matching `auto_deny` wins. Then allow rules. If no rule matches, consent UI is shown.
+Evaluates `allow` and `deny` rules (by `priority`, `scopes`, `principalId`, `agentId`, and optional UTC `timeOfDayStart` / `timeOfDayEnd`) against authorization and delegation requests before consent UI. Recommended strict mode (`POLICY_DENY_BEFORE_ALLOW=true`) evaluates all matching `deny` rules before any `allow` rule; compatibility mode (`false`, default) evaluates strictly by descending `priority`. External OPA and Cedar backends are also supported.
 
 ## 12. Enterprise Identity (SCIM & SSO)
 
-SCIM 2.0 user provisioning from enterprise IdPs (Okta, Azure AD). SSO via OIDC with `state` and `nonce` validation.
+SCIM 2.0 user provisioning (`/scim/v2/*`) from enterprise IdPs using dedicated SCIM bearer tokens. Deactivating (`active: false`) or deleting a SCIM user immediately revokes their active SSO sessions and blocks subsequent SSO logins (enable `SCIM_DEPROVISION_REVOKES_GRANTS=true` to cascade-revoke their grants as well). SSO via OIDC/SAML/LDAP validates HMAC-signed `state`, OIDC `nonce`, discovery `issuer` equality, and JWKS rotation.
 
-## 13. Anomaly Detection
+## 13. Irregularity Detection
 
-Advisory-only runtime monitoring. Anomaly types: `unusual_scope_access`, `high_frequency`, `off_hours_activity`, `new_principal`, `cascade_delegation`.
+Advisory-only runtime monitoring (with optional account-level response policies). Signal types: `unusual_scope_access`, `high_frequency`, `off_hours_activity`, `new_principal`, `cascade_delegation`. Alerts are acknowledged via `PATCH /v1/anomalies/:id/acknowledge` or resolved via `PATCH /v1/anomalies/:id/resolve` while preserving audit history.
 
 ## 14. Security Considerations
 
-- Tokens MUST be signed with RS256 or ES256. HS256 and `alg: none` MUST be rejected, and a key MUST NOT be used for an algorithm other than the one it is published for.
+- Tokens MUST be signed with RS256 (minimum 2048-bit RSA modulus, RFC 7518 §3.3) or ES256. HS256 and `alg: none` MUST be rejected, and a key MUST NOT be used for an algorithm other than the one it is published for.
 - Token replay MUST be detectable via `jti` tracking.
 - Consent UIs MUST validate `state` to prevent CSRF.
 - Redirect URIs MUST be pre-registered and exactly matched.
-- Audit logs MUST be append-only (no update or delete endpoints).
+- Audit logs MUST be append-only at both the API and storage layers (no update or delete endpoints, with database-level immutability enforcement).
 - SCIM endpoints MUST use dedicated bearer tokens, separate from API keys.
-- SSO callbacks MUST validate `state` and `nonce`.
-- Policy engine MUST evaluate deny before allow.
-- Anomaly detection MUST NOT block token issuance.
+- SSO callbacks MUST validate `state`, `nonce`, and discovery `issuer` equality.
+- Policy engines SHOULD evaluate `deny` rules before `allow` rules (`POLICY_DENY_BEFORE_ALLOW=true`).
+- Detection signals MUST NOT synchronously block token issuance.
 
 ---
 
