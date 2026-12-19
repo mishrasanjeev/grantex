@@ -6,11 +6,10 @@ description: "Install, configure, and get started with the @grantex/sdk TypeScri
 
 ## Installation
 
-Published release: **`@grantex/sdk@0.9.0`** (source candidate `0.10.0` on
-`main`); see [Release Status](/release-status).
+Published release: **`@grantex/sdk@0.10.0`**; see [Release Status](/release-status).
 
 ```bash
-npm install @grantex/sdk@0.9.0
+npm install @grantex/sdk@0.10.0
 ```
 
 The unpinned `npm install @grantex/sdk` command follows npm's current `latest`
@@ -29,7 +28,7 @@ verification responses and the updated VC WebAuthn attestation. It does not
 enable hosted server flags or add custom assertion UI helper methods.
 
 <Warning>
-Version `0.9.0` requires Node.js 22.12+ and retains the 0.8.0 breaking enforcement
+Version `0.10.0` requires Node.js 22.12+ and retains the 0.8.0 breaking enforcement
 defaults: audience binding, denial of capped calls without trusted amounts,
 and online revocation checks. Register allowed resource servers before
 audience-bound authorization. Signature-only verification is not current-state
@@ -42,7 +41,7 @@ SDK `0.6.0` introduced `PrepaidWalletAgentClient`,
 safe assignment defaults, layered policy, exact approval, semantic context, and
 reload governance. Version `0.6.0` also adds EVM payment responses and
 `reconcileReservation()` to principal and agent wallet clients. Pair it with
-`@grantex/x402@0.4.1` for opt-in Base USDC 402/sign/retry. External custody
+`@grantex/x402@0.4.2` for opt-in Base USDC 402/sign/retry. External custody
 remains fail-closed until the operator configures the Base custody/RPC adapter
 or supplies another verified provider. See [x402
 Prepaid Wallets](/integrations/x402) and [Agent Wallet
