@@ -52,6 +52,13 @@ export type {
   ErasureRequest,
   ErasureResult,
   ErasureRetention,
+  BreachStatus,
+  RecordBreachParams,
+  UpdateBreachParams,
+  BreachIntimationParams,
+  ListBreachesOptions,
+  BreachRecord,
+  BreachPage,
 } from './types.js';
 
 export { GRIEVANCE_TYPES } from './types.js';
@@ -68,6 +75,7 @@ export {
   GrievanceError,
   ExportError,
   ExportExpiredError,
+  BreachError,
 } from './errors.js';
 export type { DpdpErrorDetails } from './errors.js';
 
@@ -126,6 +134,14 @@ export {
   generateReferenceNumber,
   calculateExpectedResolution,
 } from './data-principal/grievance.js';
+
+export {
+  recordBreach,
+  listBreaches,
+  getBreach,
+  updateBreach,
+  recordBreachIntimations,
+} from './data-principal/breach.js';
 
 // ---------------------------------------------------------------------------
 // Exports

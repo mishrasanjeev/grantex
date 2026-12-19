@@ -21,6 +21,10 @@ import { CredentialsClient } from './resources/credentials.js';
 import { PassportsClient } from './resources/passports.js';
 import { DpdpClient } from './resources/dpdp.js';
 import { CommerceClient } from './resources/commerce.js';
+import { RegistryClient } from './resources/registry.js';
+import { ConsentBundlesClient } from './resources/consent-bundles.js';
+import { EmergencyStopClient } from './resources/emergency-stop.js';
+import { DeveloperPrepaidWalletPolicyClient } from './prepaid-wallets.js';
 import {
   CapSubReason,
   DenialReason,
@@ -319,6 +323,10 @@ export class Grantex {
   readonly dpdp: DpdpClient;
   readonly commerce: CommerceClient;
   readonly decisions: DecisionsClient;
+  readonly registry: RegistryClient;
+  readonly consentBundles: ConsentBundlesClient;
+  readonly emergencyStop: EmergencyStopClient;
+  readonly walletSpendPolicies: DeveloperPrepaidWalletPolicyClient;
 
   get lastRateLimit(): RateLimit | undefined {
     return this.#http.lastRateLimit;
@@ -366,6 +374,13 @@ export class Grantex {
     this.passports = new PassportsClient(this.#http);
     this.dpdp = new DpdpClient(this.#http);
     this.commerce = new CommerceClient(this.#http);
+    this.registry = new RegistryClient(this.#http);
+    this.consentBundles = new ConsentBundlesClient(this.#http);
+    this.emergencyStop = new EmergencyStopClient(this.#http);
+    this.walletSpendPolicies = new DeveloperPrepaidWalletPolicyClient({
+      baseUrl: normalizedBaseUrl,
+      apiKey,
+    });
     this.#jwksUri = options.jwksUri ?? `${normalizedBaseUrl}/.well-known/jwks.json`;
     this.#issuer = options.issuer;
     this.#legacyClaims = options.legacyClaims;
@@ -453,10 +468,31 @@ export class Grantex {
   }
 
   /**
+   * Read the authenticated developer account profile (GET /v1/me).
+   */
+  me(): Promise<Record<string, unknown>> {
+    return this.#http.get<Record<string, unknown>>('/v1/me');
+  }
+
+  /**
    * Update developer settings (e.g. FIDO/WebAuthn requirements).
    */
   updateSettings(params: UpdateDeveloperSettingsParams): Promise<UpdateDeveloperSettingsResponse> {
     return this.#http.patch<UpdateDeveloperSettingsResponse>('/v1/me', params);
+  }
+
+  /**
+   * Probe process liveness without external DB/Redis I/O (GET /livez).
+   */
+  livez(): Promise<{ status: string }> {
+    return this.#http.get<{ status: string }>('/livez');
+  }
+
+  /**
+   * Probe service readiness including database and Redis status (GET /health).
+   */
+  health(): Promise<Record<string, unknown>> {
+    return this.#http.get<Record<string, unknown>>('/health');
   }
 
   /**

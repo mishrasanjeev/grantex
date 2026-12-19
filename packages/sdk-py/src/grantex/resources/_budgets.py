@@ -71,3 +71,9 @@ class BudgetsClient:
         url = f"/v1/budget/transactions/{quote(grant_id, safe='')}{('?' + qs) if qs else ''}"
         data = self._http.get(url)
         return BudgetTransactionsResponse.from_dict(data)
+
+    def allocations(self) -> list[BudgetAllocation]:
+        """List all budget allocations for the developer account."""
+        data = self._http.get("/v1/budget/allocations")
+        raw_items = data.get("allocations", []) if isinstance(data, dict) else []
+        return [BudgetAllocation.from_dict(item) for item in raw_items]

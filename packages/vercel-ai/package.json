@@ -1,6 +1,6 @@
 {
   "name": "@grantex/vercel-ai",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Vercel AI SDK integration for the Grantex delegated authorization protocol",
   "author": {
     "name": "Sanjeev Kumar",
@@ -49,7 +49,7 @@
     "zod": "^4.4.3"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.12.0"
   },
   "keywords": [
     "grantex",

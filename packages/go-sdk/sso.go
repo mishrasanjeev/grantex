@@ -45,6 +45,11 @@ func (s *SSOService) TestConnection(ctx context.Context, id string) (*SsoConnect
 
 // --- SSO Enforcement ---
 
+// GetEnforcement retrieves current org-wide SSO enforcement settings (GET /v1/sso/enforce).
+func (s *SSOService) GetEnforcement(ctx context.Context) (*SsoEnforcementResponse, error) {
+	return unmarshal[SsoEnforcementResponse](s.http.get(ctx, "/v1/sso/enforce"))
+}
+
 // SetEnforcement configures SSO enforcement settings.
 func (s *SSOService) SetEnforcement(ctx context.Context, params SsoEnforcementParams) (*SsoEnforcementResponse, error) {
 	return unmarshal[SsoEnforcementResponse](s.http.post(ctx, "/v1/sso/enforce", params))
@@ -55,6 +60,12 @@ func (s *SSOService) SetEnforcement(ctx context.Context, params SsoEnforcementPa
 // ListSessions lists active SSO sessions.
 func (s *SSOService) ListSessions(ctx context.Context) (*ListSsoSessionsResponse, error) {
 	return unmarshal[ListSsoSessionsResponse](s.http.get(ctx, "/v1/sso/sessions"))
+}
+
+// LogoutCurrentSession revokes the currently active SSO session (DELETE /v1/sso/sessions/current).
+func (s *SSOService) LogoutCurrentSession(ctx context.Context) error {
+	_, err := s.http.del(ctx, "/v1/sso/sessions/current")
+	return err
 }
 
 // RevokeSession revokes an SSO session by ID.

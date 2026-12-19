@@ -60,6 +60,11 @@ class SsoClient:
 
     # ── SSO enforcement ───────────────────────────────────────────────────
 
+    def get_enforcement(self) -> SsoEnforcementResponse:
+        """Get current org-wide SSO enforcement configuration."""
+        data = self._http.get("/v1/sso/enforce")
+        return SsoEnforcementResponse.from_dict(data)
+
     def set_enforcement(self, params: SsoEnforcementParams) -> SsoEnforcementResponse:
         """Enable or disable org-wide SSO enforcement."""
         data = self._http.post("/v1/sso/enforce", params.to_dict())
@@ -71,6 +76,10 @@ class SsoClient:
         """List active SSO sessions."""
         data = self._http.get("/v1/sso/sessions")
         return ListSsoSessionsResponse.from_dict(data)
+
+    def logout_current_session(self) -> None:
+        """Revoke the currently active SSO session (DELETE /v1/sso/sessions/current)."""
+        self._http.delete("/v1/sso/sessions/current")
 
     def revoke_session(self, id: str) -> None:
         """Revoke an SSO session by ID."""

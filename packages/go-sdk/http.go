@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const sdkVersion = "0.5.0"
+const sdkVersion = "0.6.0"
 const maxResponseBodyBytes = 10 << 20 // 10 MiB
 
 func parseRateLimitHeaders(header http.Header) *RateLimit {

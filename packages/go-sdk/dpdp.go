@@ -558,3 +558,60 @@ func (s *DPDPService) CreateExport(ctx context.Context, params CreateExportParam
 func (s *DPDPService) GetExport(ctx context.Context, exportID string) (*ComplianceExport, error) {
 	return unmarshal[ComplianceExport](s.http.get(ctx, fmt.Sprintf("/v1/dpdp/exports/%s", url.PathEscape(exportID))))
 }
+
+// ListBreachesParams filters and pages ListBreaches.
+type ListBreachesParams struct {
+	Status string
+	Limit  int
+	Cursor string
+}
+
+// RecordBreach records a personal data breach (DPDP Act s.8(6); DPDP Rules 2025 r.7).
+func (s *DPDPService) RecordBreach(ctx context.Context, params map[string]interface{}) (map[string]interface{}, error) {
+	res, err := unmarshal[map[string]interface{}](s.http.postNoRetry(ctx, "/v1/dpdp/breaches", params))
+	if err != nil || res == nil {
+		return nil, err
+	}
+	return *res, nil
+}
+
+// ListBreaches lists recorded personal data breaches, newest first (GET /v1/dpdp/breaches).
+func (s *DPDPService) ListBreaches(ctx context.Context, params ListBreachesParams) (map[string]interface{}, error) {
+	path := "/v1/dpdp/breaches" + pageQuery(
+		"status", params.Status,
+		"limit", limitString(params.Limit),
+		"cursor", params.Cursor,
+	)
+	res, err := unmarshal[map[string]interface{}](s.http.get(ctx, path))
+	if err != nil || res == nil {
+		return nil, err
+	}
+	return *res, nil
+}
+
+// GetBreach retrieves a recorded personal data breach and its intimation summary.
+func (s *DPDPService) GetBreach(ctx context.Context, breachID string) (map[string]interface{}, error) {
+	res, err := unmarshal[map[string]interface{}](s.http.get(ctx, fmt.Sprintf("/v1/dpdp/breaches/%s", url.PathEscape(breachID))))
+	if err != nil || res == nil {
+		return nil, err
+	}
+	return *res, nil
+}
+
+// UpdateBreach updates a recorded personal data breach (PATCH /v1/dpdp/breaches/:breachId).
+func (s *DPDPService) UpdateBreach(ctx context.Context, breachID string, params map[string]interface{}) (map[string]interface{}, error) {
+	res, err := unmarshal[map[string]interface{}](s.http.patchNoRetry(ctx, fmt.Sprintf("/v1/dpdp/breaches/%s", url.PathEscape(breachID)), params))
+	if err != nil || res == nil {
+		return nil, err
+	}
+	return *res, nil
+}
+
+// RecordBreachIntimations records intimations sent to affected Data Principals for a breach.
+func (s *DPDPService) RecordBreachIntimations(ctx context.Context, breachID string, params map[string]interface{}) (map[string]interface{}, error) {
+	res, err := unmarshal[map[string]interface{}](s.http.postNoRetry(ctx, fmt.Sprintf("/v1/dpdp/breaches/%s/principal-intimations", url.PathEscape(breachID)), params))
+	if err != nil || res == nil {
+		return nil, err
+	}
+	return *res, nil
+}

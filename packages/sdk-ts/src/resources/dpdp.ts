@@ -161,4 +161,34 @@ export class DpdpClient {
   getExport(exportId: string): Promise<DpdpExport> {
     return this.#http.get<DpdpExport>(`/v1/dpdp/exports/${seg(exportId)}`);
   }
+
+  /** Record a personal data breach (DPDP Act s.8(6); DPDP Rules 2025 r.7). */
+  recordBreach(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.#http.post<Record<string, unknown>>('/v1/dpdp/breaches', params, NO_RETRY);
+  }
+
+  /** List recorded personal data breaches, newest first (GET /v1/dpdp/breaches). */
+  listBreaches(params?: { status?: string; limit?: number; cursor?: string }): Promise<Record<string, unknown>> {
+    const qs = query({ status: params?.status, limit: params?.limit, cursor: params?.cursor });
+    return this.#http.get<Record<string, unknown>>(`/v1/dpdp/breaches${qs}`);
+  }
+
+  /** Read a recorded personal data breach and its intimation summary. */
+  getBreach(breachId: string): Promise<Record<string, unknown>> {
+    return this.#http.get<Record<string, unknown>>(`/v1/dpdp/breaches/${seg(breachId)}`);
+  }
+
+  /** Update a recorded personal data breach (status transitions, Board report details). */
+  updateBreach(breachId: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.#http.patch<Record<string, unknown>>(`/v1/dpdp/breaches/${seg(breachId)}`, params, NO_RETRY);
+  }
+
+  /** Record intimations sent to affected Data Principals for a breach. */
+  recordBreachIntimations(breachId: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.#http.post<Record<string, unknown>>(
+      `/v1/dpdp/breaches/${seg(breachId)}/principal-intimations`,
+      params,
+      NO_RETRY,
+    );
+  }
 }

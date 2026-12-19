@@ -86,3 +86,10 @@ export class ExportExpiredError extends ExportError {
     this.name = 'ExportExpiredError';
   }
 }
+
+export class BreachError extends DpdpError {
+  constructor(message: string, details: DpdpErrorDetails = {}) {
+    super(message, details.code ?? 'BREACH_ERROR', details.statusCode ?? 400, details.requestId);
+    this.name = 'BreachError';
+  }
+}

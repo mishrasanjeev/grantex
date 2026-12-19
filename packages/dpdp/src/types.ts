@@ -552,6 +552,67 @@ export interface ErasureResult extends ErasureRequest {
 }
 
 // ---------------------------------------------------------------------------
+// Personal data breach register (DPDP Act s.8(6); DPDP Rules 2025 r.7)
+// ---------------------------------------------------------------------------
+
+export type BreachStatus = 'open' | 'initial_intimated' | 'reported' | 'closed';
+
+export interface RecordBreachParams {
+  description: string;
+  nature: string;
+  extent: string;
+  affectedDataPrincipalIds?: string[];
+  affectedCount?: number;
+  occurredAt?: string;
+  awareAt?: string;
+  location?: string;
+  likelyImpact?: string;
+  mitigation?: string;
+}
+
+export interface UpdateBreachParams {
+  status?: Exclude<BreachStatus, 'open'>;
+  detailedReport?: Record<string, string>;
+  extension?: {
+    requestedAt?: string | null;
+    granted?: boolean | null;
+    newDueAt?: string | null;
+  };
+  boardInitialIntimationSentAt?: string | null;
+  boardDetailedReportSentAt?: string | null;
+}
+
+export interface BreachIntimationParams {
+  channel: string;
+  dataPrincipalIds: string[];
+  intimatedAt?: string;
+  contentIncluded?: Record<string, unknown>;
+}
+
+export interface ListBreachesOptions extends PageOptions {
+  status?: BreachStatus;
+}
+
+export interface BreachRecord {
+  breachId: string;
+  status: BreachStatus;
+  description?: string;
+  nature: string;
+  extent?: string;
+  affectedCount: number;
+  awareAt: string;
+  boardDetailedReportDueAt?: string;
+  createdAt: string;
+  updatedAt?: string;
+  [key: string]: unknown;
+}
+
+export interface BreachPage {
+  breaches: BreachRecord[];
+  nextCursor: string | null;
+}
+
+// ---------------------------------------------------------------------------
 // API response wrapper (used internally for HTTP calls)
 // ---------------------------------------------------------------------------
 

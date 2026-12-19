@@ -57,6 +57,11 @@ on:
         required: true
         default: false
         type: boolean
+      publish_auxiliary_extras:
+        description: 'Publish non-overlapping auxiliary npm (mpp, gemma, conformance) and PyPI (gemma-py) packages'
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -73,7 +78,7 @@ jobs:
       - name: Validate confirmation
         env:
           CONFIRMATION: ${{ inputs.confirmation }}
-          PUBLISH: ${{ inputs.publish_typescript_sdk || inputs.publish_x402 || inputs.publish_pypi || inputs.publish_go || inputs.publish_integrations || inputs.publish_mcp_auth || inputs.publish_mcp || inputs.publish_dpdp || inputs.publish_auxiliary_npm || inputs.publish_auxiliary_pypi }}
+          PUBLISH: ${{ inputs.publish_typescript_sdk || inputs.publish_x402 || inputs.publish_pypi || inputs.publish_go || inputs.publish_integrations || inputs.publish_mcp_auth || inputs.publish_mcp || inputs.publish_dpdp || inputs.publish_auxiliary_npm || inputs.publish_auxiliary_pypi || inputs.publish_auxiliary_extras }}
         run: |
           test "$CONFIRMATION" = 'RELEASE_PRIMARY_SDKS'
           if [ "${{ inputs.publish_mcp }}" = 'true' ] && [ "${{ inputs.publish_auxiliary_npm }}" = 'true' ]; then
@@ -82,6 +87,10 @@ jobs:
           fi
           if [ "${{ inputs.publish_integrations }}" = 'true' ] && [ "${{ inputs.publish_auxiliary_npm }}" = 'true' ]; then
             echo 'Do not select both the full integration and selective auxiliary npm release batches' >&2
+            exit 1
+          fi
+          if [ "${{ inputs.publish_auxiliary_extras }}" = 'true' ] && ( [ "${{ inputs.publish_auxiliary_npm }}" = 'true' ] || [ "${{ inputs.publish_auxiliary_pypi }}" = 'true' ] ); then
+            echo 'Do not combine publish_auxiliary_extras with publish_auxiliary_npm or publish_auxiliary_pypi' >&2
             exit 1
           fi
           if [ "$PUBLISH" = 'true' ]; then
@@ -162,6 +171,7 @@ jobs:
           PUBLISH_DPDP: ${{ inputs.publish_dpdp }}
           PUBLISH_AUX_NPM: ${{ inputs.publish_auxiliary_npm }}
           PUBLISH_AUX_PYPI: ${{ inputs.publish_auxiliary_pypi }}
+          PUBLISH_AUX_EXTRAS: ${{ inputs.publish_auxiliary_extras }}
         run: |
           set -euo pipefail
           fail=0
@@ -195,6 +205,22 @@ jobs:
                 fail=1
               fi
             done
+          fi
+          if [ "$PUBLISH_AUX_EXTRAS" = 'true' ]; then
+            for package in mpp gemma conformance; do
+              name=$(node -p "require('./packages/$package/package.json').name")
+              version=$(node -p "require('./packages/$package/package.json').version")
+              if npm view "$name@$version" version >/dev/null 2>&1; then
+                echo "::error::$name@$version is already published"
+                fail=1
+              fi
+            done
+            name=$(grep -Eo '^name = "[^"]+"' "packages/gemma-py/pyproject.toml" | cut -d'"' -f2)
+            version=$(grep -Eo '^version = "[^"]+"' "packages/gemma-py/pyproject.toml" | cut -d'"' -f2)
+            if curl -fsSL "https://pypi.org/pypi/$name/$version/json" >/dev/null 2>&1; then
+              echo "::error::$name $version already exists"
+              fail=1
+            fi
           fi
           if [ "$PUBLISH_MCP_AUTH" = 'true' ]; then
             version=$(node -p "require('./packages/mcp-auth/package.json').version")
@@ -291,11 +317,11 @@ jobs:
           node scripts/verify-mcp-consent-artifact.mjs "$RUNNER_TEMP/grantex-sdk-consumer"
 
       - name: Verify and pack DPDP and changed auxiliary npm packages
-        if: ${{ inputs.publish_dpdp || inputs.publish_auxiliary_npm || inputs.publish_mcp }}
+        if: ${{ inputs.publish_dpdp || inputs.publish_auxiliary_npm || inputs.publish_mcp || inputs.publish_auxiliary_extras }}
         run: |
           set -euo pipefail
           packages=(mcp)
-          if [ "${{ inputs.publish_dpdp }}" = 'true' ] || [ "${{ inputs.publish_auxiliary_npm }}" = 'true' ]; then
+          if [ "${{ inputs.publish_dpdp }}" = 'true' ] || [ "${{ inputs.publish_auxiliary_npm }}" = 'true' ] || [ "${{ inputs.publish_auxiliary_extras }}" = 'true' ]; then
             packages=(dpdp gateway mcp mpp gemma conformance)
           fi
           for package in "${packages[@]}"; do
@@ -331,10 +357,14 @@ jobs:
           python -m twine check release-artifacts/integration-pypi/*
 
       - name: Verify and build changed auxiliary Python packages
-        if: ${{ inputs.publish_auxiliary_pypi }}
+        if: ${{ inputs.publish_auxiliary_pypi || inputs.publish_auxiliary_extras }}
         run: |
           set -euo pipefail
-          for package in a2a-py google-adk crewai fastapi gemma-py openai-agents strands-py; do
+          packages=(gemma-py)
+          if [ "${{ inputs.publish_auxiliary_pypi }}" = 'true' ]; then
+            packages=(a2a-py google-adk crewai fastapi gemma-py openai-agents strands-py)
+          fi
+          for package in "${packages[@]}"; do
             python -m pip install -e "packages/$package[dev]"
             (cd "packages/$package" && python -m mypy --strict src && python -m pytest)
             python -m build "packages/$package" --outdir "release-artifacts/auxiliary-pypi/$package"
@@ -352,7 +382,7 @@ jobs:
   npm:
     name: Publish npm SDKs
     needs: verify
-    if: ${{ inputs.publish_typescript_sdk || inputs.publish_x402 || inputs.publish_integrations || inputs.publish_mcp_auth || inputs.publish_mcp || inputs.publish_dpdp || inputs.publish_auxiliary_npm }}
+    if: ${{ inputs.publish_typescript_sdk || inputs.publish_x402 || inputs.publish_integrations || inputs.publish_mcp_auth || inputs.publish_mcp || inputs.publish_dpdp || inputs.publish_auxiliary_npm || inputs.publish_auxiliary_extras }}
     runs-on: ubuntu-latest
     environment: sdk-release
     permissions:
@@ -405,6 +435,13 @@ jobs:
             else
               npm publish release-artifacts/npm/grantex-$package-*.tgz --access public
             fi
+          done
+      - name: Publish remaining auxiliary npm packages
+        if: ${{ inputs.publish_auxiliary_extras }}
+        run: |
+          set -euo pipefail
+          for package in mpp gemma conformance; do
+            npm publish release-artifacts/npm/grantex-$package-*.tgz --access public
           done
 
   mcp-registry:
@@ -555,3 +592,21 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           packages-dir: release-artifacts/auxiliary-pypi/${{ matrix.package }}/
+
+  pypi-auxiliary-extras:
+    name: Publish remaining auxiliary Python package (gemma-py)
+    needs: [verify, pypi]
+    if: ${{ always() && inputs.publish_auxiliary_extras && needs.verify.result == 'success' && (needs.pypi.result == 'success' || needs.pypi.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    environment: sdk-release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: primary-sdk-distributions
+          path: release-artifacts
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: release-artifacts/auxiliary-pypi/gemma-py/

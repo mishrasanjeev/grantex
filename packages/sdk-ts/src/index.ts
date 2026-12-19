@@ -106,6 +106,30 @@ export {
   type ListPassportsParams,
 } from './resources/passports.js';
 
+// Trust registry, consent bundles, and emergency stop / operator override
+export {
+  RegistryClient,
+  type RegistryOrgSummary,
+  type TrustRegistryRecord,
+  type ListRegistryOrgsParams,
+  type RegisterRegistryOrgParams,
+  type VerifyDnsResponse,
+} from './resources/registry.js';
+export {
+  ConsentBundlesClient,
+  type CreateConsentBundleParams,
+  type ListConsentBundlesParams,
+  type OfflineAuditSyncEntry,
+  type OfflineAuditSyncParams,
+} from './resources/consent-bundles.js';
+export {
+  EmergencyStopClient,
+  type EmergencyStopScope,
+  type EmergencyStopParams,
+  type EmergencyUnfreezeParams,
+  type ListEmergencyStopsParams,
+} from './resources/emergency-stop.js';
+
 // Scope enforcement
 export {
   ToolManifest,
