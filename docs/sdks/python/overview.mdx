@@ -6,12 +6,15 @@ description: "Install and configure the Grantex Python SDK for delegated authori
 
 ## Installation
 
-Published release: **`grantex==0.7.2`**. The published wheel and sdist hashes
-match the validated CI artifacts. A clean pinned public-index installation
-and import passed on the workstation; see [Release Status](/release-status).
+Published release: **`grantex==0.9.0`**. Published via PyPI trusted publishing
+with digital attestations; a clean pinned public-index installation and import
+passed. Version `0.9.0` adds `Registry`, `ConsentBundles`, `EmergencyStop`,
+DPDP breach register, SSO enforcement/logout, `budgets.allocations`,
+`me`/`livez`/`health`, and explicit `null` policy clears. See
+[Release Status](/release-status).
 
 ```bash
-python -m pip install grantex==0.7.2
+python -m pip install grantex==0.9.0
 ```
 
 The unpinned `python -m pip install grantex` command follows PyPI's current
@@ -20,15 +23,14 @@ release. Keep the exact version above in reproducible builds. See
 
 ### Requirements
 
-The current unreleased source requires Python 3.10+ and security-fixed
-dependencies. Published `0.7.2` artifacts are not republished by this change.
+Version `0.9.0` requires Python 3.10+ and security-fixed dependencies.
 
 Version `0.7.1` adds opt-in `current_authority`, `expected_principal_id` and
 `expected_agent_did` verification options. Use host-authenticated identity and
 an uncached trusted-issuer callback; local signature checks alone do not prove
 current revocation. See [SDK execution authority](/guides/sdk-execution-authority).
 
-- Python 3.10+ for current source; Python 3.9+ for the published `0.7.2` artifacts
+- Python 3.10+
 - [httpx](https://www.python-httpx.org/) (sync HTTP client)
 - [PyJWT](https://pyjwt.readthedocs.io/) >= 2.13 with [cryptography](https://cryptography.io/) >= 48.0.1 (for offline token verification)
 
