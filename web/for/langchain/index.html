@@ -202,7 +202,7 @@ const agent = createToolCallingAgent({
       <div class="feature-card"><h3>JWKS Verification</h3><p>Tools verify the JWT signature and claims before execution. Initial and rotated signing keys may require a JWKS fetch.</p></div>
       <div class="feature-card"><h3>Multi-Agent Delegation</h3><p>Parent agents delegate narrower scopes to sub-agents. Central grant state can cascade parent revocation to child grants; local verifiers still need current state.</p></div>
       <div class="feature-card"><h3>Audit Integration</h3><p>Add an audit wrapper or callback to record tool invocations; local authorization alone does not log execution.</p></div>
-      <div class="feature-card"><h3>Central Grant Management</h3><p>Revoke grants centrally; local-only JWT consumers should use short token lifetimes or synchronized revocation data.</p></div>
+      <div class="feature-card"><h3>Central Grant Management</h3><p>Revoke grants centrally; local-only JWT relying parties should use short token lifetimes or synchronized revocation data.</p></div>
     </div>
   </section>
 

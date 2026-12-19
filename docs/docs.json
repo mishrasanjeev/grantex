@@ -177,6 +177,8 @@
               "guides/supply-chain-security",
               "guides/oauth-agent-grants",
               "guides/operations",
+              "runbooks/gcp-iam-split-and-scaling",
+              "runbooks/status-list-incident",
               "guides/security-best-practices",
               "guides/token-verification",
               "guides/sdk-execution-authority",
@@ -500,6 +502,7 @@
           {
             "group": "System",
             "pages": [
+              "api-reference/system/livez",
               "api-reference/system/health-check",
               "api-reference/system/json-web-key-set",
               "api-reference/system/developer-dashboard",

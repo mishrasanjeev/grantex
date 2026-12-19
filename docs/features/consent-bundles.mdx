@@ -53,7 +53,7 @@ A consent bundle follows a four-stage lifecycle:
 The developer calls `POST /v1/consent-bundles` (or `createConsentBundle()` in the SDK) while the device is online. The server:
 
 1. Validates the API key and agent registration
-2. Verifies the end-user has consented to the requested scopes
+2. Verifies the end-user has consented to the requested scopes (set `CONSENT_BUNDLES_REQUIRE_EXISTING_GRANT=true` on the auth service to require an existing active `grantId` rather than minting a fresh grant directly from a developer API key)
 3. Issues a fresh grant token
 4. Snapshots the current JWKS
 5. Generates an Ed25519 key pair (public key stored server-side, both keys returned)

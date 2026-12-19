@@ -14,7 +14,7 @@ Grantex applies one-minute fixed-window limits. Fastify applies one pre-auth pol
 
 | Layer or endpoint | Limit | Key and behavior |
 |-------------------|-------|------------------|
-| **Default Fastify IP policy** (routes without an override) | 5,000 req/min | Per source IP; public and authenticated traffic share this bucket on routes using the default |
+| **Default Fastify IP policy** (routes without an override) | 5,000 req/min | Per source IP; process-local by default, or shared in Redis across replicas when `FASTIFY_RATE_LIMIT_REDIS_ENABLED=true` |
 | **Standard API-key - Free plan** | 100 req/min | Per developer, across routes and source IPs |
 | **Standard API-key - Pro plan** | 500 req/min | Per developer, across routes and source IPs |
 | **Standard API-key - Enterprise plan** | 2,000 req/min | Per developer, across routes and source IPs |
@@ -23,6 +23,9 @@ Grantex applies one-minute fixed-window limits. Fastify applies one pre-auth pol
 | `POST /v1/authorize` | 10 req/min | Additional Redis-backed per-developer authorization bucket; the Fastify default and plan budget also apply |
 | `POST /v1/token` | 20 req/min | Stricter — exchanges codes for tokens |
 | `POST /v1/token/refresh` | 20 req/min | Stricter — refreshes active grant tokens |
+| `GET /metrics` | 10 req/min | Per source IP (requires `METRICS_API_KEY` bearer auth in production) |
+| `/v1/admin/*` | 20 req/min | Per source IP (requires `ADMIN_API_KEY` bearer auth) |
+| `POST /v1/budget/*`, `POST/PATCH/DELETE /v1/policies*`, `POST /v1/audit/log`, `/v1/webauthn/*` | 30 req/min | Stricter per-IP mutation overrides (in addition to developer plan budget where standard API-key auth applies) |
 | `GET /.well-known/jwks.json` | **Exempt** | Public key distribution is never throttled |
 
 A route-specific Fastify `config.rateLimit` replaces the 5,000 requests/minute Fastify default for that route; those two Fastify policies are not stacked. The Redis-backed standard developer plan budget remains an additional policy when standard API-key authentication applies.
@@ -36,7 +39,7 @@ Stopping an agent must not wait out a quota that ordinary traffic used up, and a
 | Containment | `DELETE /v1/grants/:id`, `POST /v1/tokens/revoke`, `POST /v1/emergency-stop`, `POST /v1/passport/:id/revoke`, `POST /v1/consent-bundles/:id/revoke` | 2,000 req/min per developer on every plan | Allowed, counted per instance against the same 2,000/min ceiling |
 | Revocation status | `GET /v1/revocations`, `GET /v1/revocations/status`, `GET /v1/revocations/stream`, `GET /v1/consent-bundles/:id/revocation-status` | 6,000 req/min per developer on every plan | `503 RATE_LIMIT_UNAVAILABLE`, like the plan budget |
 
-Calls to these routes do not reduce the plan budget, and the plan budget being exhausted does not refuse them. Each route's Fastify per-IP policy still applies first: 20/min for `POST /v1/emergency-stop` and `POST /v1/consent-bundles/:id/revoke`, 600/min for `GET /v1/revocations`, 6,000/min for `GET /v1/revocations/status`, 120/min for `GET /v1/revocations/stream`, 100/min for a consent bundle's `revocation-status`, and the 5,000/min default for the others. Resuming a suspended grant, `POST /v1/tokens/verify` and `POST /v1/grants/verify` stay in the plan budget. So do DPDP consent withdrawal (`POST /v1/dpdp/consent-records/:recordId/withdraw`, even with `revokeGrant: true`) and erasure (`POST /v1/dpdp/data-principals/:principalId/erasure`), which can mark grants revoked: they are compliance operations, not the incident path. They revoke only the grants their records name, without the cascade to delegated grants that `DELETE /v1/grants/:id` performs, and erasure also rewrites the principal's audit entries, so they keep the plan budget and answer `503` while the limiter is unavailable. To contain an incident, revoke the grant or use the emergency stop.
+Calls to these routes do not reduce the plan budget, and the plan budget being exhausted does not refuse them. Each route's Fastify per-IP policy still applies first: 20/min for `POST /v1/emergency-stop` and `POST /v1/consent-bundles/:id/revoke`, 600/min for `GET /v1/revocations`, 6,000/min for `GET /v1/revocations/status`, 120/min for `GET /v1/revocations/stream`, 100/min for a consent bundle's `revocation-status`, and the 5,000/min default for the others. Resuming a suspended grant, `POST /v1/tokens/verify` and `POST /v1/grants/verify` stay in the plan budget. So do DPDP consent withdrawal (`POST /v1/dpdp/consent-records/:recordId/withdraw`, even with `revokeGrant: true`) and erasure (`POST /v1/dpdp/data-principals/:principalId/erasure`), which can mark grants revoked: they are compliance operations, not the incident path. They revoke only the grants their records name (unless `DPDP_REVOCATION_CASCADE=true` is enabled), and erasure also rewrites the principal's audit entries, so they keep the plan budget and answer `503` while the limiter is unavailable. To contain an incident, revoke the grant or use the emergency stop.
 
 `GET /v1/revocations/status` is called once per `enforce()` by an SDK client checking revocation `online`, which is the SDK default. Its per-IP limit is therefore the same 6,000/min as the developer's revocation-status budget, so a server running many tools behind one address is held to the developer's budget rather than refused below it; the per-IP limit remains as an abuse ceiling and counts unauthenticated calls too. That budget is 100 checked calls a second across all of a developer's instances. A client that needs more, or checks on a hot path, should use `revocationCheck: 'feed'` (`revocation_check="feed"`), which reads `GET /v1/revocations` and `/stream` once per process rather than once per call; those routes keep their lower per-IP limits because they are not called per `enforce()`.
 
@@ -57,7 +60,7 @@ Protected responses include rate-limit headers so your application can track the
 
 ## 429 Error Response
 
-When you exceed a rate limit, the API returns a `429 Too Many Requests` status with the following body:
+When you exceed either the per-developer or Fastify IP/route rate limit, the API returns a `429 Too Many Requests` status normalized to `code: "RATE_LIMIT_EXCEEDED"`:
 
 ```json
 {
@@ -67,7 +70,7 @@ When you exceed a rate limit, the API returns a `429 Too Many Requests` status w
 }
 ```
 
-The `Retry-After` header tells you the minimum number of seconds to wait. Generic IP/route-limit responses are produced by `@fastify/rate-limit` and can use a different error code/message; clients should branch on HTTP status `429` and honor the header rather than matching message text.
+The `Retry-After` header tells you the minimum number of seconds to wait. Clients should branch on HTTP status `429` (or `code === "RATE_LIMIT_EXCEEDED"`) and honor `Retry-After` rather than matching message text.
 
 ## Authenticated Limiter Availability
 

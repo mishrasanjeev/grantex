@@ -24,7 +24,8 @@ Grantex scopes. The built-in LDAP preview has the limitations described below.
 | JIT provisioning | Auto-create principals on first SSO login |
 | Group mapping | Map OIDC/SAML groups or roles to Grantex scopes; the default LDAP client does not retrieve groups |
 | Human SSO enforcement | Organization opt-in gates dashboard humans and grant consent decisions; machine API keys remain valid |
-| Session management | Track and revoke opaque, expiring SSO bearer sessions |
+| Session management | Track and revoke opaque, expiring SSO bearer sessions (`DELETE /v1/sso/sessions/current` for caller logout, `DELETE /v1/sso/sessions/:id` for admin revocation) |
+| Callback & SCIM hardening | HMAC-SHA256 signed `state` (10-minute `iat` window), OIDC `nonce` & discovery `issuer` equality, JWKS refresh on key rotation, and immediate SSO session revocation on SCIM deactivation (`SCIM_DEPROVISION_REVOKES_GRANTS=true` also cascade-revokes grants) |
 
 <Warning>
   The hosted dashboard sign-in currently completes **OIDC** only. SAML and

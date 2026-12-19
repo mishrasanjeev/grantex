@@ -11,10 +11,11 @@ Effective monitoring ensures your Grantex deployment is healthy, performant, and
 The auth service exposes a `GET /metrics` endpoint in Prometheus exposition format:
 
 ```bash
-curl https://your-auth-service/metrics
+curl https://your-auth-service/metrics \
+  -H "Authorization: Bearer $METRICS_API_KEY"
 ```
 
-This endpoint is **unauthenticated** (no API key required) and rate-limited to 10 requests/minute per IP.
+In production (`NODE_ENV=production`) or whenever `METRICS_REQUIRE_AUTH=true`, `GET /metrics` requires `Authorization: Bearer <METRICS_API_KEY>` (constant-time compared; returns `401 UNAUTHORIZED` on mismatch and `503 SERVICE_UNAVAILABLE` if `METRICS_API_KEY` is unset, which startup validation also rejects). In local development (`NODE_ENV !== 'production'` and `METRICS_REQUIRE_AUTH` unset/false), the endpoint is unauthenticated. It is rate-limited to 10 requests/minute per IP.
 
 ### Counters
 
@@ -24,7 +25,7 @@ This endpoint is **unauthenticated** (no API key required) and rate-limited to 1
 | `grantex_authorize_total` | `status` | Authorization requests |
 | `grantex_grants_revoked_total` | — | Grants revoked (including cascade) |
 | `grantex_webhook_deliveries_total` | `status` | Webhook delivery outcomes |
-| `grantex_anomalies_detected_total` | `type`, `severity` | Anomalies detected |
+| `grantex_anomalies_detected_total` | `type`, `severity` | Irregularities detected |
 | `grantex_rate_limit_decisions_total` | `bucket`, `outcome` | Per-developer rate-limit decisions. `bucket`: `plan`, `containment` or `status`; `outcome`: `allowed`, `limited`, `unavailable` (refused with `503`), or `local_allowed` / `local_limited` for a containment call counted in-process while Redis was unreachable. See the [rate limits guide](/guides/rate-limits) |
 
 ### Histograms
@@ -33,20 +34,22 @@ This endpoint is **unauthenticated** (no API key required) and rate-limited to 1
 |--------|--------|-------------|
 | `grantex_authorize_duration_seconds` | — | Authorization request duration |
 | `grantex_token_exchange_duration_seconds` | — | Token exchange duration |
-| `grantex_http_request_duration_seconds` | `method`, `route`, `status_code` | HTTP request duration (all routes) |
+| `grantex_http_request_duration_seconds` | `method`, `route`, `status_code` | HTTP request duration (all routes except `/metrics`, which is excluded to avoid self-observation skew) |
 
 ### Gauges
 
 | Metric | Description |
 |--------|-------------|
 | `grantex_active_grants` | Current active grants count |
-| `grantex_anomalies_unacknowledged` | Unacknowledged anomalies |
+| `grantex_anomalies_unacknowledged` | Unacknowledged irregularities |
 
 ### Environment Variables
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `METRICS_ENABLED` | `true` | Set to `false` to disable metrics collection |
+| `METRICS_REQUIRE_AUTH` | `true` in production, `false` otherwise | Require `Authorization: Bearer <METRICS_API_KEY>` on `GET /metrics` |
+| `METRICS_API_KEY` | — | Static bearer token required by `GET /metrics` when `METRICS_REQUIRE_AUTH` is active |
 
 ## Grafana Dashboards
 
@@ -54,7 +57,7 @@ Pre-built Grafana dashboards are available at [`deploy/grafana/`](https://github
 
 | Dashboard | Description |
 |-----------|-------------|
-| `overview-dashboard.json` | Token exchange rate, success rate gauge, latency p50/p99, grants revoked, active grants, webhook deliveries, anomalies, HTTP error rate |
+| `overview-dashboard.json` | Token exchange rate, success rate gauge, latency p50/p99, grants revoked, active grants, webhook deliveries, irregularities, HTTP error rate |
 | `per-agent-dashboard.json` | Per-agent drill-down with a `$agent_id` template variable |
 
 ### Import Instructions
@@ -64,22 +67,43 @@ Pre-built Grafana dashboards are available at [`deploy/grafana/`](https://github
 3. Select your Prometheus data source when prompted (`${DS_PROMETHEUS}`)
 4. Click **Import**
 
-## Health Check Endpoint
+## Health and Liveness Endpoints
 
-The auth service exposes a `GET /health` endpoint that returns the service status:
+The auth service separates process liveness (`GET /livez`) from dependency readiness (`GET /health`):
+
+### Liveness (`GET /livez`)
+
+```bash
+curl https://your-auth-service/livez
+# { "status": "ok" }
+```
+
+`GET /livez` performs zero PostgreSQL or Redis I/O and always returns `200 { "status": "ok" }` while the event loop is responsive. Use `/livez` for Kubernetes `livenessProbe` and Cloud Run startup/liveness probes so a transient database or Redis outage does not trigger CrashLoop restarts.
+
+### Readiness (`GET /health`)
 
 ```bash
 curl https://your-auth-service/health
 ```
 
+Healthy response (`200`):
+
 ```json
-{ "status": "ok" }
+{ "status": "healthy", "database": "ok", "redis": "ok" }
 ```
 
-Use this endpoint for:
-- **Load balancer health checks** — poll `/health` every 10–30 seconds
+Degraded response (`503`, when PostgreSQL or Redis fails or exceeds the 2-second probe timeout):
+
+```json
+{ "status": "degraded", "database": "ok", "redis": "error" }
+```
+
+Concurrent `/health` requests coalesce into a single in-flight probe (both dependencies are checked in parallel with a 2-second timeout) to prevent probe bursts from amplifying database or Redis load.
+
+Use `/health` for:
+- **Load balancer / ingress health checks** — poll `/health` every 10–30 seconds
+- **Kubernetes readiness probes** — `readinessProbe.httpGet.path: /health`
 - **Uptime monitoring** — UptimeRobot, Pingdom, Cloud Monitoring
-- **Kubernetes liveness probes** — `livenessProbe.httpGet.path: /health`
 
 ## Alerting Thresholds
 
@@ -89,11 +113,11 @@ Recommended thresholds for production alerting:
 |--------|---------|----------|--------|
 | Token exchange failure rate | > 5% | > 15% | Check auth service logs |
 | Token refresh failure rate | > 5% | > 15% | Check for refresh token reuse or clock skew |
-| Anomalies detected | > 5/hour | > 10/hour | Review anomaly details |
+| Irregularities detected | > 5/hour | > 10/hour | Review irregularity details |
 | Webhook delivery success | < 98% | < 95% | Verify endpoint availability |
 | 429 rate | > 50/min | > 200/min | Client misconfiguration or abuse |
 | Auth request latency (p99) | > 500ms | > 2s | Database or Redis performance issue |
-| Health check failures | 1 consecutive | 3 consecutive | Service restart |
+| Health check failures | 1 consecutive | 3 consecutive | Inspect PostgreSQL/Redis connectivity before restarting |
 
 ### Alertmanager Rules
 

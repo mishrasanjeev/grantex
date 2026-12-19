@@ -175,7 +175,7 @@ Treat immutable `@grantex/mcp-auth@2.0.2` as single-process evaluation software:
 - middleware and introspection validate signatures and claims but do not query current revocation state; and
 - server-wide redirect URI enforcement is not provided by `allowedRedirectUris` in this release.
 
-Do not attribute these version 2.0.2 limitations to version 4.0.0. Historical guide: https://docs.grantex.dev/legacy/mcp-auth-server-2
+Do not attribute these version 2.0.2 limitations to version 4.1.0. Historical guide: https://docs.grantex.dev/legacy/mcp-auth-server-2
 
 ## Authorization Flow
 
@@ -393,11 +393,11 @@ Audit records prove what the application recorded. They do not by themselves pro
 
 ## OACP and Agentic Commerce
 
-Open Agentic Commerce Protocol (OACP) is Grantex's agentic-commerce trust and artifact-authority layer. Grantex signs and verifies authority artifacts and adapter mappings.
+Open Agentic Commerce Protocol (OACP) is Grantex's agentic-commerce trust and artifact-authority layer. Grantex signs and verifies ES256 authority artifacts, publishes compact Token Status Lists at `/status/oacp/<list>`, issues Intent/Cart/Payment ES256 JWT mandates (AP2 v0.2 mapped), countersigns deterministic arbiter decisions, seals audit witness checkpoints, and renders UCP (`2026-04-08`/`2026-08-25`) and ACP delegate-payment adapter outputs.
 
 Ownership boundary:
 
-- Grantex owns OACP trust, policy, artifact issuance/refusal, verification, and compatibility mappings.
+- Grantex owns OACP trust, policy, artifact issuance/refusal, verification, mandates, arbiter countersignatures, and compatibility mappings.
 - AgenticOrg owns buyer and seller agent runtime, merchant onboarding, connector runtime, buyer sessions, channel bridges, and its OACP cache.
 - Merchant, order, inventory, POS, bank, and provider systems remain source of record for their operational domains.
 - Payment and provider rails execute and confirm mandates, payments, or in-store actions.
@@ -410,12 +410,13 @@ Grantex is not a transaction toll booth and must not be described as executing p
 - MPP identity: https://grantex.dev/for/mpp
 - x402 prepaid wallets: https://grantex.dev/x402
 
-Repository source includes official x402 v2 handling backed by principal-owned
-prepaid-wallet reservations, per-transaction and rolling cumulative policy,
-reload approval, and assignment/wallet/all-wallet stop controls. `sandbox_ledger`
-is the implemented accounting mode. External custody records do not become
-spendable until a provider adapter verifies funding and settlement. The source
-SDK/package changes are not claimed as published npm releases.
+Published `@grantex/x402@0.4.1` with `@grantex/sdk@0.8.2` provides official x402 v2 handling backed by principal-owned prepaid-wallet reservations, hash-chained wallet ledger entries, EVM recipient canonicalization, OACP `commitment_evidence` linkage, per-transaction and rolling cumulative policy, reload approval, and assignment/wallet/all-wallet stop controls. `sandbox_ledger` is the built-in accounting mode; external Base USDC EIP-3009 custody remains opt-in and fail-closed until an operator configures and verifies a provider adapter.
+
+## Trust Registry, DPDP, and Server Hardening
+
+- Trust Registry (https://grantex.dev/registry): DNS TXT domain proofs, accredited issuers, agent attestations, Token Status Lists and Bitstring Status Lists, scheme agent IDs, KYA tiers, and opt-in RFC 9421 / Web Bot Auth / Visa TAP discovery (`/.well-known/http-message-signatures-directory`, `HTTP_SIGNATURE_DIRECTORY_ENABLED`, off by default).
+- DPDP Act 2023 and Rules 2025 (https://grantex.dev/dpdp): Structured consent records, withdrawal, grievance tracking, breach reporting (`r.7(2)(b)`), re-erasure PII redaction, opt-in consent retention, and tamper-evident evidence exports.
+- Auth service & portal hardening: SSRF-validated outbound `safeFetch`, opt-in deny-before-allow policy evaluation (`POLICY_DENY_BEFORE_ALLOW`), PostgreSQL append-only audit triggers, atomic SCIM deactivation cascading into SSO session revocation, action-bound WebAuthn consent challenges, opt-in Redis-backed rate limits (`FASTIFY_RATE_LIMIT_REDIS_ENABLED`), `/livez` liveness and `/health` deep readiness probes, advisory-locked background workers, bearer-authenticated `/metrics`, and strict portal CSP/HSTS with server-side SSO logout (`DELETE /v1/sso/sessions/current`).
 
 ## Security and Compliance Boundaries
 

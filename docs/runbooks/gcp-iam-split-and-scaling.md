@@ -1,4 +1,8 @@
-# GCP IAM Split, Cloud SQL / Redis Sizing, and Persistent Ed25519 Rollout Runbook
+---
+title: "GCP IAM Split, Sizing, and Persistent Ed25519 Rollout"
+sidebarTitle: "GCP IAM Split & Scaling"
+description: "Zero-downtime runbook for separating CI deployer and Cloud Run runtime service accounts, attaching persistent Ed25519 keys, and sizing Cloud SQL."
+---
 
 This runbook upgrades an existing Grantex GCP production deployment provisioned with earlier versions of `deploy/gcp/setup.sh` and `deploy/gcp/setup-wif.sh` without downtime.
 

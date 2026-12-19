@@ -33,7 +33,7 @@
   <meta name="twitter:image:alt" content="Grantex AI agent consent and compliance">
 
   <!-- JSON-LD Structured Data -->
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://grantex.dev/dpdp#webpage","url":"https://grantex.dev/dpdp","name":"Grantex DPDP — Technical Controls for AI Agent Data Workflows","description":"Build auditable AI agent consent records for India's DPDP Act and the EU AI Act, with purpose limits, withdrawal, and exportable evidence.","isPartOf":{"@id":"https://grantex.dev/#website"},"about":{"@id":"https://grantex.dev/dpdp#software"},"breadcrumb":{"@id":"https://grantex.dev/dpdp#breadcrumb"},"dateModified":"2026-07-12","inLanguage":"en"},{"@type":"SoftwareApplication","@id":"https://grantex.dev/dpdp#software","name":"Grantex DPDP Technical Controls","url":"https://grantex.dev/dpdp","description":"Build auditable AI agent consent records for India's DPDP Act and the EU AI Act, with purpose limits, withdrawal, and exportable evidence.","applicationCategory":"DeveloperApplication","applicationSubCategory":"Compliance","operatingSystem":"Any","codeRepository":"https://github.com/mishrasanjeev/grantex","license":"https://www.apache.org/licenses/LICENSE-2.0","author":{"@id":"https://grantex.dev/#organization"},"publisher":{"@id":"https://grantex.dev/#organization"},"mainEntityOfPage":{"@id":"https://grantex.dev/dpdp#webpage"}},{"@type":"BreadcrumbList","@id":"https://grantex.dev/dpdp#breadcrumb","itemListElement":[{"@type":"ListItem","position":1,"name":"Grantex","item":"https://grantex.dev/"},{"@type":"ListItem","position":2,"name":"Grantex DPDP — Technical Controls for AI Agent Data Workflows","item":"https://grantex.dev/dpdp"}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://grantex.dev/dpdp#webpage","url":"https://grantex.dev/dpdp","name":"Grantex DPDP — Technical Controls for AI Agent Data Workflows","description":"Build auditable AI agent consent records for India's DPDP Act and the EU AI Act, with purpose limits, withdrawal, and exportable evidence.","isPartOf":{"@id":"https://grantex.dev/#website"},"about":{"@id":"https://grantex.dev/dpdp#software"},"breadcrumb":{"@id":"https://grantex.dev/dpdp#breadcrumb"},"dateModified":"2026-12-19","inLanguage":"en"},{"@type":"SoftwareApplication","@id":"https://grantex.dev/dpdp#software","name":"Grantex DPDP Technical Controls","url":"https://grantex.dev/dpdp","description":"Build auditable AI agent consent records for India's DPDP Act and the EU AI Act, with purpose limits, withdrawal, and exportable evidence.","applicationCategory":"DeveloperApplication","applicationSubCategory":"Compliance","operatingSystem":"Any","codeRepository":"https://github.com/mishrasanjeev/grantex","license":"https://www.apache.org/licenses/LICENSE-2.0","author":{"@id":"https://grantex.dev/#organization"},"publisher":{"@id":"https://grantex.dev/#organization"},"mainEntityOfPage":{"@id":"https://grantex.dev/dpdp#webpage"}},{"@type":"BreadcrumbList","@id":"https://grantex.dev/dpdp#breadcrumb","itemListElement":[{"@type":"ListItem","position":1,"name":"Grantex","item":"https://grantex.dev/"},{"@type":"ListItem","position":2,"name":"Grantex DPDP — Technical Controls for AI Agent Data Workflows","item":"https://grantex.dev/dpdp"}]}]}</script>
 
     <style>
     /* ── Design tokens ─────────────────────────────────────────────────────── */
@@ -859,6 +859,7 @@
   </div>
 </nav>
 
+<main>
 <!-- ── Hero ──────────────────────────────────────────────────────────────── -->
 <section class="hero">
   <div class="container">
@@ -1060,7 +1061,7 @@
   <span class="id">dataPrincipalId</span>: <span class="str">'user_123'</span>,
   <span class="id">purposes</span>,
   <span class="id">consentNoticeId</span>: notice.noticeId,
-  <span class="id">processingExpiresAt</span>: <span class="kw">new</span> <span class="fn">Date</span>(<span class="str">'2026-12-31'</span>).toISOString(),
+  <span class="id">processingExpiresAt</span>: <span class="kw">new</span> <span class="fn">Date</span>(<span class="str">'2027-06-30'</span>).toISOString(),
 });
 
 console.<span class="fn">log</span>(consent.recordId, consent.status);</pre>
@@ -1085,7 +1086,7 @@ console.<span class="fn">log</span>(consent.recordId, consent.status);</pre>
           <h4><span class="tag tag-dpdp">S.6(6)</span> Right to Withdraw</h4>
           <p>
             The authenticated withdrawal endpoint changes record status. API callers can also
-            request underlying-grant revocation; local JWT consumers still need current revocation state.
+            request underlying-grant revocation; local JWT relying parties still need current revocation state.
           </p>
         </div>
         <div class="explain-item">
@@ -1545,6 +1546,11 @@ console.<span class="fn">log</span>(consent.recordId, consent.status);</pre>
   <span class="str">'https://api.grantex.dev'</span>
 );</pre>
     </div>
+    <p style="color:var(--muted);font-size:14px;margin-top:20px;max-width:760px;">
+      Recent server hardening adds DPDP Rules 2025 breach reporting hooks (<code>r.7(2)(b)</code>),
+      re-erasure PII redaction across consent and audit exports, tamper-evident hash-chained evidence
+      exports, and opt-in consent-retention enforcement.
+    </p>
   </div>
 </section>
 
@@ -1563,9 +1569,9 @@ console.<span class="fn">log</span>(consent.recordId, consent.status);</pre>
         <code>npm install @grantex/dpdp</code>
         <span class="install-copy">Copy</span>
       </div>
-      <div class="install-cmd" onclick="copyInstall('pip install grantex-dpdp', this)">
+      <div class="install-cmd" onclick="copyInstall('python -m pip install grantex==0.7.2', this)">
         <span class="install-label">pip</span>
-        <code>pip install grantex-dpdp</code>
+        <code>python -m pip install grantex==0.7.2</code>
         <span class="install-copy">Copy</span>
       </div>
     </div>
@@ -1590,6 +1596,7 @@ console.<span class="fn">log</span>(consent.recordId, consent.status);</pre>
     </div>
   </div>
 </section>
+</main>
 
 <!-- ── Footer ─────────────────────────────────────────────────────────────── -->
 <footer>

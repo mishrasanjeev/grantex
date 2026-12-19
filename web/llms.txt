@@ -57,7 +57,9 @@ For MCP HTTP transport authorization, configure a compatible authorization serve
 - [How to Secure AI Agents](https://grantex.dev/vs/securing-ai-agents): Least privilege, consent, identity, audit, delegation, revocation, and budgets.
 - [Token Verification](https://docs.grantex.dev/guides/token-verification): JWKS retrieval, signature and claim validation, and current-revocation boundaries.
 - [Scope Enforcement](https://docs.grantex.dev/guides/scope-enforcement): Enforce tool permissions with custom or packaged manifests.
-- [Security Hardening](https://docs.grantex.dev/guides/security-hardening): Deployment and service controls.
+- [Security Hardening](https://docs.grantex.dev/guides/security-hardening): SSRF-validated outbound `safeFetch`, opt-in `POLICY_DENY_BEFORE_ALLOW`, append-only DB audit triggers, SCIM-to-SSO session revocation, WebAuthn action binding, Redis rate limits, `/livez` liveness probe, and portal CSP/HSTS/logout controls.
+- [Trust Registry and Agent Request Signing](https://grantex.dev/registry): DNS TXT domain proofs, accredited issuers, agent attestations, Token Status Lists and Bitstring Status Lists, scheme agent IDs, and opt-in RFC 9421 / Web Bot Auth / Visa TAP discovery (`HTTP_SIGNATURE_DIRECTORY_ENABLED`).
+- [DPDP Act and Rules 2025 Technical Controls](https://grantex.dev/dpdp): Structured consent records, withdrawal, grievance tracking, breach reporting (`r.7(2)(b)`), re-erasure PII redaction, and tamper-evident evidence exports.
 - [Security Assessment](https://docs.grantex.dev/security/audit-report): Published external assessment and remediation notes.
 - [Security Architecture](https://docs.grantex.dev/security/overview): Trust boundaries and attack analysis.
 - [Self-Hosting](https://docs.grantex.dev/guides/self-hosting): Deploy the source-available reference server (Orchestrum Personal Use License 1.0; organisations need written permission).
@@ -74,11 +76,11 @@ For MCP HTTP transport authorization, configure a compatible authorization serve
 
 ## Agentic Commerce and OACP
 
-- [OACP Authority](https://grantex.dev/commerce): Open Agentic Commerce Protocol trust, policy, artifact, verification, and adapter authority.
+- [OACP Authority](https://grantex.dev/commerce): ES256-signed canonical OACP artifacts, `/status/oacp/<list>` Token Status Lists, Intent/Cart/Payment ES256 JWT mandates (AP2 v0.2 mapped), UCP business profiles (`2026-04-08`/`2026-08-25`), ACP delegate-payment allowances, arbiter decision countersignatures, audit witness checkpoints, and `commitment_evidence` artifacts.
 - [OACP Documentation](https://docs.grantex.dev/guides/oacp/overview): Canonical ownership and non-ownership boundaries.
 - [AgenticOrg Integration Boundary](https://docs.grantex.dev/guides/oacp/agenticorg-integration): Buyer and seller runtime responsibilities versus Grantex authority.
 - [MPP Agent Identity](https://grantex.dev/for/mpp): Verifiable agent passports and spending constraints for machine payments.
-- [x402 Prepaid Wallets](https://grantex.dev/x402): Published `@grantex/x402@0.4.1` with registry-verified `@grantex/sdk@0.8.2` adds DPoP agent identity, layered cross-wallet policy, exact principal approvals, reload governance, atomic reservations, stop controls, and opt-in Base USDC 402/sign/retry. Base custody, funding and trusted RPC must be provisioned separately.
+- [x402 Prepaid Wallets](https://grantex.dev/x402): Published `@grantex/x402@0.4.1` with registry-verified `@grantex/sdk@0.8.2` adds DPoP agent identity, layered cross-wallet policy, hash-chained wallet ledger, exact principal approvals, reload governance, atomic reservations, stop controls, and opt-in Base USDC 402/sign/retry. Base custody, funding and trusted RPC must be provisioned separately.
 - [Base USDC Custody](https://docs.grantex.dev/guides/base-usdc-custody): Operator-provisioned native Base USDC EIP-3009 signing with finalized funding and reconciliation. Blocks stop new signatures but cannot recall issued ones. Requires dedicated custody, trusted RPC and updated source clients; no funded third-party production payment is claimed.
 
 ## Machine-Readable Sources

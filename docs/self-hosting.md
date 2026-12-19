@@ -36,8 +36,11 @@ automatically:
 Verify it's running:
 
 ```bash
-curl http://localhost:3001/health
+curl http://localhost:3001/livez
 # { "status": "ok" }
+
+curl http://localhost:3001/health
+# { "status": "healthy", "database": "ok", "redis": "ok" }
 
 curl http://localhost:3001/.well-known/jwks.json
 # { "keys": [{ "kty": "RSA", "alg": "RS256", ... }] }
@@ -134,8 +137,11 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
 Verify:
 
 ```bash
-curl https://your-domain.example.com/health
+curl https://your-domain.example.com/livez
 # { "status": "ok" }
+
+curl https://your-domain.example.com/health
+# { "status": "healthy", "database": "ok", "redis": "ok" }
 ```
 
 ### Architecture
@@ -227,6 +233,11 @@ This table is a quick-start subset, not an exhaustive schema. Consult `apps/auth
 | `DATABASE_URL` | Yes | — | PostgreSQL connection string |
 | `DATABASE_POOL_MAX` | No | `3` | Maximum PostgreSQL connections per auth-service replica (1-20); multiply by maximum replicas and leave headroom for other clients and rolling deploys |
 | `REDIS_URL` | Yes | — | Redis connection string (include password if set) |
+| `TRUST_PROXY` | No | `false` | Trusted proxy hop count (`1`–`8`) or comma-separated proxy IP/CIDR allowlist |
+| `CORS_ALLOWED_ORIGINS` | No | `https://grantex.dev,https://portal.grantex.dev` (prod) | Exact browser origins allowed to call the API; wildcard `*` and loopback origins are rejected in production |
+| `METRICS_REQUIRE_AUTH` | No | `true` (prod) / `false` (dev) | Require `Authorization: Bearer <METRICS_API_KEY>` on `GET /metrics` |
+| `METRICS_API_KEY` | Yes in prod* | — | Static bearer token protecting `GET /metrics` when metrics and metrics auth are enabled |
+| `FASTIFY_RATE_LIMIT_REDIS_ENABLED` | No | `false` | Share Fastify pre-auth IP rate-limit counters in Redis across replicas instead of process-local memory |
 | `EVENT_STREAM_READY_ENABLED` | No | `false` | Set to `true` to flush an initial SSE readiness comment after subscription setup; avoids the idle 30-second heartbeat wait. Hosted deployments opt in; `false` retains previous timing |
 | `JWT_SIGNING_ALG` | No | `RS256` | Signing algorithm: `RS256` or `ES256` |
 | `RSA_PRIVATE_KEY` | Yes* | — | PKCS#8 PEM RSA private key (RS256). *Required for `JWT_SIGNING_ALG=RS256` with the env key store, unless `AUTO_GENERATE_KEYS=true` (dev only). When `JWT_SIGNING_ALG=ES256`, a configured RSA key is published for verification only |
@@ -242,18 +253,30 @@ This table is a quick-start subset, not an exhaustive schema. Consult `apps/auth
 | `AGENT_KEY_HISTORY_MIRROR_ENABLED` | No | `false` | Mirror the key `POST` and `PATCH /v1/agents` write into the agent key history, and refuse there a key held in another agent's history, a compromised key, or a non-P-256 key under a payments rail. Off, those routes behave as before the history existed; only exactly `true` turns it on. See `spec/agent-keys.md` §7 |
 | `AGENT_CONSENT_RETENTION_GUARD_ENABLED` | No | `false` | Only exactly `true` makes agent deletion return `409 AGENT_HAS_CONSENT_HISTORY` for any retained consent bundle, including revoked or expired bundles, without changing agent, grant, bundle or audit records. Suspend the agent and revoke its grants instead. Off preserves the existing deletion path, including its foreign-key failure for these agents. Enable only after local retention/race tests pass and the operator approves activation; no automatic activation or database migration is performed. |
 | `SSO_STATE_SECRET` | No | derived | HMAC key for SSO state; derived from `RSA_PRIVATE_KEY`, `EC_PRIVATE_KEY` or `VAULT_ENCRYPTION_KEY` when unset, so every instance agrees |
-| `AUTO_GENERATE_KEYS` | No | `false` | Auto-generate the signing key at startup (dev only — invalidated on restart) |
+| `AUTO_GENERATE_KEYS` | No | `false` | Auto-generate the signing key at startup (dev only — invalidated on restart; rejected in production) |
 | `GRANT_TOKEN_LEGACY_CLAIMS` | No | `true` | Issue the pre-0.6 claim aliases (`agt`, `dev`, `grnt`, `scp`, `parentAgt`, `parentGrnt`, `delegationDepth`, `bdg`) next to the standard claims. Defaults to `false` in 0.7; see `docs/migration-0.6.md` |
 | `JWT_ISSUER` | Yes | `https://grantex.dev` | `iss` claim in every JWT; your public base URL |
 | `PORT` | No | `3001` | Port the auth service listens on |
 | `HOST` | No | `0.0.0.0` | Bind address |
-| `SEED_API_KEY` | No | — | Pre-seed a live developer API key (dev only — omit in prod) |
-| `SEED_SANDBOX_KEY` | No | — | Pre-seed a sandbox API key (dev only — omit in prod) |
+| `SEED_API_KEY` | No | — | Pre-seed a live developer API key (dev only — rejected in prod) |
+| `SEED_SANDBOX_KEY` | No | — | Pre-seed a sandbox API key (dev only — rejected in prod) |
 | `STRIPE_SECRET_KEY` | No | — | Enable Stripe billing integration |
 | `STRIPE_WEBHOOK_SECRET` | No | — | Stripe webhook signature validation |
 | `STRIPE_PRICE_PRO` | No | — | Stripe price ID for Pro tier |
 | `STRIPE_PRICE_ENTERPRISE` | No | — | Stripe price ID for Enterprise tier |
+| `BILLING_ENFORCE_ACTIVE_STATUS` | No | `false` | Require Stripe subscription status in `('active', 'trialing')` before granting paid plan entitlements |
+| `BUDGET_DEBIT_IDEMPOTENCY_ENABLED` | No | `false` | Require idempotency semantics on `POST /v1/budget/debit` to avoid duplicate debits across retries |
+| `POLICY_DENY_BEFORE_ALLOW` | No | `false` | Evaluate all matching `deny` policies before any `allow` policy in the built-in policy engine |
+| `GRANTEX_V1_REFRESH_REUSE_REVOKES_GRANT` | No | `false` | Cascade-revoke the underlying grant tree on invalid reuse of an already-rotated `/v1/token/refresh` token |
+| `SCIM_DEPROVISION_REVOKES_GRANTS` | No | `false` | Cascade-revoke a principal's active and suspended grants when SCIM deactivates or deletes them (SSO sessions are always revoked) |
+| `WEBAUTHN_REQUIRE_ACTION_BINDING` | No | `false` | Require `/v1/webauthn/assert/options` callers to bind assertions to `'approve'`/`'deny'` and enforce single-use consent proofs |
+| `VC_STRICT_REVOCATION_CHECK` | No | `false` | Fail closed on VC-JWT verification when `credentialStatus` is omitted or the status list row is missing |
+| `CONSENT_BUNDLES_REQUIRE_EXISTING_GRANT` | No | `false` | Require an existing active `grantId` on `POST /v1/consent-bundles` instead of minting a fresh grant directly |
+| `DELEGATE_ENFORCE_GRANT_QUOTA` | No | `false` | Enforce the tenant plan's active grant limit on `POST /v1/grants/delegate` |
+| `COMMERCE_ENFORCE_INVENTORY_AND_STALENESS` | No | `false` | Enforce `stale_price_max_age_seconds`, `allow_unknown_inventory_checkout`, and `out_of_stock` on commerce carts/payment intents |
+| `ACP_ALLOWANCE_BIND_REQUESTED_AMOUNT` | No | `false` | Cap ACP delegate-payment `allowance.max_amount` to the caller's requested `amount` when smaller than the passport cap |
 | `MIGRATION_LOCK_TIMEOUT` | No | `2s` | How long a migration statement waits for a lock before the boot fails loudly (section 6) |
+| `MIGRATION_LOCK_WAIT_MS` | No | `30000` | How long a booting instance waits for the PostgreSQL migration advisory lock when another replica is applying migrations |
 | `EVENT_BRIDGE_ENABLED` | No | `false` | Accept provider events (SSF/CAEP SETs, signed webhooks); see `docs/concepts/event-bridge-and-revocation.md` |
 | `EVENT_BRIDGE_DEVELOPER_IDS` | No | — | Limit the event bridge to these developers (comma separated) |
 | `EVENT_BRIDGE_RATE_LIMIT_PER_MINUTE` | No | `30000` | Event ingestion requests per client address (read per request) |
@@ -273,7 +296,6 @@ This table is a quick-start subset, not an exhaustive schema. Consult `apps/auth
 | `PASSPORT_BOUND_GRANTS_ENABLED` | No | `false` | `true` (exactly) lets `POST /v1/authorize` take an Agent Passport in `passport`: the registry checks it (accredited issuer, signature with the recorded key, a registered and accepted attestation, the registry's and the issuer's status, the agent's proven key, the declared limits) before recording the request, and the grant token carries an `authorization_details` entry of type `urn:grantex:commerce:v1` and `cnf.jkt` for the passport's key. It also takes the merchants of a bound grant in `authorization_details`, and an RFC 8693 token exchange on `POST /v1/token` that issues a per-merchant child grant (section 8). Off, `passport` and `authorization_details` are ignored and a token exchange is answered as before. See `spec/passport-binding.md` |
 | `REGISTRY_STATUS_RECONCILIATION_ENABLED` | No | `false` | `true` (exactly) runs status-list reconciliation: one instance at a time (a Postgres advisory lock) reads each accredited issuer's status lists at their `ttl`, one fetch per list, keeps the registry's acceptance entries in line (INVALID for a revoked passport, SUSPENDED while the passport or its issuer is suspended), and revokes, suspends or resumes the grants bound to those passports; `PATCH /v1/registry/issuers/{id}` cascades a suspension, reinstatement or revoked kid at once. Requires `DATABASE_POOL_MAX` of at least 2 (a run holds one connection for its advisory lock and works through another); with `true` and a pool of 1 the service refuses to start. Off, the per-attestation recheck worker runs as before and nothing is cascaded. See `spec/registry-federation.md` (Status reconciliation) and `docs/runbooks/status-list-incident.md` |
 | `REGISTRY_STATUS_POLL_MIN_INTERVAL_MS` | No | `30000` | The minimum interval between two reads of one issuer status list by reconciliation; each list is otherwise read at its own `ttl`. At least `30000`, or at least `1000` when `NODE_ENV` is `development` or `test` (for the mock issuer and CI only); at most `86400000`. Any other value stops the service from starting |
-| `RATE_LIMIT_ROUTE_CLASSES_ENABLED` | No | `true` | Revocation and emergency-stop routes, and the revocation feed, draw on per-developer budgets of their own instead of the plan (`docs/guides/rate-limits.mdx`); `false` puts them back in the plan budget, failing closed when Redis is unavailable |
 | `TRUST_REGISTRY_ADMIN_LISTING_ENFORCED` | No | `false` | `true` makes `GET /v1/trust-registry`, which lists every developer's registry records, take `ADMIN_API_KEY` instead of a developer API key, answering `503` while that is unset; recommended, since the listing crosses tenants. Off (and any value other than exactly `true`) keeps the existing developer-API-key access. Read at startup |
 | `RATE_LIMIT_ROUTE_CLASSES_ENABLED` | No | `true` | Revocation and emergency-stop routes, and the revocation feed, draw on per-developer budgets of their own instead of the plan (`docs/guides/rate-limits.mdx`); `false` puts them back in the plan budget, failing closed when Redis is unavailable. The revocation-status budget, 6,000 requests a minute per developer, is also the ceiling on SDK calls checked `online` (the default), one status request per `enforce()`; `GET /v1/revocations/status` allows the same 6,000 a minute per client address. With `false`, online checks share the plan budget (100 to 2,000 a minute), so opt out only if clients use `feed` or `offline` |
 | `ED25519_PRIVATE_KEY` | Recommended in production | — | PKCS#8 PEM Ed25519 key. It signs DPDP consent proofs and Ed25519 credentials, and its public key is published in `/.well-known/jwks.json`. Unset, each process generates its own key at boot, so a proof signed before a restart or by another instance cannot be verified; with `NODE_ENV=production` the service logs a warning at startup (it does not refuse to start). Each DPDP consent proof says which key signed it (`keyPersistence`: `persistent` or `ephemeral`); `DPDP_REQUIRE_PERSISTENT_PROOF_KEY=true` refuses consent records while the key is ephemeral |

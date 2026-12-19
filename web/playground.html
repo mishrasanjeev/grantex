@@ -519,8 +519,11 @@ function decodeJwt(token) {
 function renderJwtClaims(containerId, payload) {
   const el = $(containerId);
   const labels = {
-    iss: 'Issuer', sub: 'Principal (user)', agt: 'Agent DID', dev: 'Developer',
-    scp: 'Scopes', iat: 'Issued At', exp: 'Expires At', jti: 'Token ID', grnt: 'Grant ID',
+    iss: 'Issuer', sub: 'Principal (user)', aud: 'Audience', agt: 'Agent DID', dev: 'Developer',
+    scp: 'Scopes', scope: 'OAuth Scopes', act: 'Actor (RFC 8693)',
+    cnf: 'Confirmation (DPoP / PoP)', 'urn:grantex:grant': 'Grantex Grant Context',
+    authorization_details: 'Authorization Details (RFC 9396)',
+    iat: 'Issued At', exp: 'Expires At', jti: 'Token ID', grnt: 'Grant ID',
     parentAgt: 'Parent Agent', parentGrnt: 'Parent Grant', delegationDepth: 'Delegation Depth'
   };
   el.replaceChildren();
@@ -530,8 +533,13 @@ function renderJwtClaims(containerId, payload) {
     if ((k === 'iat' || k === 'exp') && typeof v === 'number' && Number.isFinite(v)) {
       const date = new Date(v * 1000);
       if (!Number.isNaN(date.getTime())) display = date.toISOString();
+    } else if (Array.isArray(v)) {
+      display = v.every((item) => item === null || typeof item !== 'object')
+        ? v.join(', ')
+        : JSON.stringify(v);
+    } else if (v !== null && typeof v === 'object') {
+      display = JSON.stringify(v);
     }
-    if (Array.isArray(v)) display = v.join(', ');
     const key = document.createElement('div');
     key.className = 'jwt-key';
     key.textContent = label;

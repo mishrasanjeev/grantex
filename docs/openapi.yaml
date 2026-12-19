@@ -2542,15 +2542,16 @@ paths:
         '200': { description: x402 SettleResponse; success is false when settlement cannot complete }
 
   # ── System ───────────────────────────────────────────────────────────
-  /health:
+  /livez:
     get:
-      operationId: getHealth
+      operationId: getLiveness
       tags: [System]
-      summary: Health check
+      summary: Liveness check
+      description: Zero-dependency process liveness probe. Performs no PostgreSQL or Redis I/O so transient datastore outages do not trigger orchestrator CrashLoop restarts.
       security: []
       responses:
         "200":
-          description: Service is healthy
+          description: Process event loop is responsive
           content:
             application/json:
               schema:
@@ -2560,8 +2561,34 @@ paths:
                     type: string
                     enum: [ok]
                 required: [status]
+
+  /health:
+    get:
+      operationId: getHealth
+      tags: [System]
+      summary: Readiness and dependency health check
+      description: Probes PostgreSQL and Redis concurrently with a 2-second timeout per dependency and coalesces concurrent in-flight probes.
+      security: []
+      responses:
+        "200":
+          description: Service and dependencies are healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum: [healthy]
+                  database:
+                    type: string
+                    enum: [ok]
+                  redis:
+                    type: string
+                    enum: [ok]
+                required: [status, database, redis]
         "503":
-          description: Service is degraded
+          description: One or more dependencies are degraded or timed out
           content:
             application/json:
               schema:
@@ -2570,10 +2597,13 @@ paths:
                   status:
                     type: string
                     enum: [degraded]
-                  failing:
-                    type: array
-                    items:
-                      type: string
+                  database:
+                    type: string
+                    enum: [ok, error]
+                  redis:
+                    type: string
+                    enum: [ok, error]
+                required: [status, database, redis]
 
   /.well-known/jwks.json:
     get:
@@ -7367,6 +7397,22 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/SsoSession"
+
+  /v1/sso/sessions/current:
+    delete:
+      operationId: revokeCurrentSsoSession
+      tags: [SSO]
+      summary: Revoke Current SSO Session
+      description: Revoke the caller's active SSO session (used by portal logout to invalidate server-side session state).
+      responses:
+        "204":
+          description: Current SSO session revoked
+        "404":
+          description: No active SSO session for current request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
   /v1/sso/sessions/{id}:
     delete:

@@ -64,7 +64,7 @@ The credential follows the W3C Verifiable Credentials Data Model v2.0:
 | `credentialSubject.paymentRails` | `string[]` | Payment networks (e.g., `["tempo"]`) |
 | `credentialSubject.delegationDepth` | `number` | From grant delegation chain |
 | `credentialStatus` | `object` | StatusList2021 revocation entry |
-| `proof` | `object` | Ed25519Signature2020 |
+| `proof` | `object` | `JsonWebSignature2020` (Ed25519 JWS) |
 
 ## KYA tier
 
@@ -118,13 +118,13 @@ curl https://api.grantex.dev/v1/trust-registry/did:web:grantex.dev
 {
   "organizationDID": "did:web:grantex.dev",
   "verifiedAt": "2026-03-20T03:11:31.447Z",
-  "verificationMethod": "soc2",
-  "trustLevel": "soc2",
+  "verificationMethod": "dns-txt",
+  "trustLevel": "verified",
   "domains": ["grantex.dev"]
 }
 ```
 
-Trust levels: `basic` (self-declared), `verified` (DNS-TXT proof), `soc2` (SOC 2 audit verified).
+Trust levels: `basic` (self-declared) and `verified` (DNS-TXT domain ownership proof). Accredited issuer attestations and status lists are managed under `/v1/registry/*`.
 
 ## Verification Error Codes
 

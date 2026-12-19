@@ -31,8 +31,11 @@ This starts PostgreSQL, Redis, and the auth service. Two developer accounts are 
 Verify it's running:
 
 ```bash
-curl http://localhost:3001/health
+curl http://localhost:3001/livez
 # { "status": "ok" }
+
+curl http://localhost:3001/health
+# { "status": "healthy", "database": "ok", "redis": "ok" }
 
 curl http://localhost:3001/.well-known/jwks.json
 # { "keys": [{ "kty": "RSA", "alg": "RS256", ... }] }
@@ -44,10 +47,10 @@ The dev compose exposes database and Redis ports and uses hardcoded credentials.
 
 ## 2. Generating a Production RSA Key
 
-Grantex signs grant tokens with RSA-256. Generate a 2048-bit private key:
+Grantex signs grant tokens with RS256 by default (or ES256 when `JWT_SIGNING_ALG=ES256`). Generate a 2048-bit RSA private key in PKCS#8 form:
 
 ```bash
-openssl genrsa -out private.pem 2048
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out private.pem
 ```
 
 Collapse to a single line for environment variables:
@@ -158,20 +161,29 @@ rules.
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `DATABASE_URL` | Yes | — | PostgreSQL connection string |
+| `DATABASE_POOL_MAX` | No | `3` | Maximum PostgreSQL connections per replica (`1`–`20`) |
 | `REDIS_URL` | Yes | — | Redis connection string |
+| `TRUST_PROXY` | No | `false` | Trusted proxy hop count (`1`–`8`) or comma-separated IP/CIDR allowlist |
+| `CORS_ALLOWED_ORIGINS` | No | `https://grantex.dev,https://portal.grantex.dev` (prod) | Exact browser origins allowed to call the API; wildcards and loopback origins are rejected in production |
+| `ADMIN_API_KEY` | Yes in prod | — | Bearer token protecting `/v1/admin/*` routes |
+| `VAULT_ENCRYPTION_KEY` | Yes in prod | — | 32-byte hex or base64 key for vault secrets and Postgres signing key encryption |
+| `METRICS_API_KEY` | Yes in prod* | — | Bearer token protecting `GET /metrics` when `METRICS_ENABLED=true` and `METRICS_REQUIRE_AUTH` is active (`true` in production) |
 | `EVENT_STREAM_READY_ENABLED` | No | `false` | Set to `true` to flush an initial SSE readiness comment after subscription setup; avoids the idle 30-second heartbeat wait. Hosted deployments opt in; `false` retains previous timing |
+| `FASTIFY_RATE_LIMIT_REDIS_ENABLED` | No | `false` | Share Fastify pre-auth IP rate-limit counters in Redis across replicas instead of process-local memory |
 | `JWT_SIGNING_ALG` | No | `RS256` | Signing algorithm: `RS256` or `ES256` |
 | `RSA_PRIVATE_KEY` | Yes* | — | PKCS#8 PEM RSA private key (RS256). *Or `EC_PRIVATE_KEY` for ES256, `SIGNING_KEY_STORE=postgres`, or `AUTO_GENERATE_KEYS=true` (dev only) |
 | `EC_PRIVATE_KEY` | Yes* | — | PKCS#8 PEM EC P-256 private key (ES256) |
 | `JWT_VERIFICATION_PUBLIC_KEYS` | No | — | JWK Set of public keys published for verification only (a key about to sign, or one that no longer signs) |
 | `JWT_LEGACY_KID_KEY` | No | the `RSA_PRIVATE_KEY` key | Thumbprint `kid` of the RSA key that signed pre-0.6 tokens (kid `grantex-YYYY-MM`) |
 | `SIGNING_KEY_STORE` | No | `env` | `env` or `postgres` (stored encrypted, rotated publish-then-sign with `dist/cli/rotate-signing-key.js`) |
-| `AUTO_GENERATE_KEYS` | No | `false` | Auto-generate the signing key at startup (dev only) |
+| `AUTO_GENERATE_KEYS` | No | `false` | Auto-generate the signing key at startup (dev only; rejected in production) |
 | `JWT_ISSUER` | Yes | `https://grantex.dev` | `iss` claim in every JWT |
 | `PORT` | No | `3001` | Port the auth service listens on |
 | `HOST` | No | `0.0.0.0` | Bind address |
-| `SEED_API_KEY` | No | — | Pre-seed a live developer API key (dev only) |
-| `SEED_SANDBOX_KEY` | No | — | Pre-seed a sandbox API key (dev only) |
+| `USAGE_METERING_ENABLED` | No | `false` | Enable Redis-to-Postgres daily usage rollup worker and counters |
+| `POLICY_DENY_BEFORE_ALLOW` | No | `false` | Evaluate all matching `deny` policies before any `allow` policy in the built-in policy engine |
+| `SEED_API_KEY` | No | — | Pre-seed a live developer API key (dev only; rejected in production) |
+| `SEED_SANDBOX_KEY` | No | — | Pre-seed a sandbox API key (dev only; rejected in production) |
 | `STRIPE_SECRET_KEY` | No | — | Enable Stripe billing integration |
 | `STRIPE_WEBHOOK_SECRET` | No | — | Stripe webhook signature validation |
 | `STRIPE_PRICE_PRO` | No | — | Stripe price ID for Pro tier |
@@ -179,17 +191,11 @@ rules.
 
 ## 6. Database Migrations
 
-Migrations run **automatically on every startup**. The auth service reads all `*.sql` files from the `migrations/` directory and executes each one using idempotent DDL (`CREATE TABLE IF NOT EXISTS`, etc.).
+Migrations run **automatically on startup before the HTTP server listens**, and each file is applied **at most once per database** via the `schema_migrations` ledger (with `MIGRATION_LOCK_TIMEOUT`, default `2s`, and an advisory lock bounded by `MIGRATION_LOCK_WAIT_MS` across booting replicas). Restarts with no pending migrations issue zero DDL and cannot block live traffic.
 
-The repository currently contains ordered migrations through `092`, including
-`091_agent_prepaid_wallets.sql` for wallet balances, assignments,
-reservations, reloads, controls, and append-only ledger evidence, and
-`092_layered_wallet_spend_controls.sql` for safe assignment defaults, layered
-policy, exact payment approval, reload velocity controls, and policy-decision
-evidence. Inspect the migration directory in the exact release you deploy
-rather than relying on a copied file count.
+Inspect `apps/auth-service/src/db/migrations/` in the exact release you deploy for the authoritative migration list rather than relying on a copied count. Upgrading from a pre-ledger deployment should run `node dist/cli/migrate-baseline.js --dry-run` first (see `docs/self-hosting.md` Section 6).
 
-To upgrade, just restart the service — new migration files are applied automatically.
+To upgrade, deploy the new release — pending forward-only migration files are applied automatically before the instance becomes ready.
 
 ## 7. Key Rotation
 
@@ -207,7 +213,9 @@ No rotation step invalidates an outstanding token.
 ## 8. Health Checks & Monitoring
 
 ```
-GET /health → 200 { "status": "ok" }
+GET /livez  → 200 { "status": "ok" }                                  (zero DB/Redis I/O; use for livenessProbe)
+GET /health → 200 { "status": "healthy", "database": "ok", "redis": "ok" }  (or 503 degraded; use for readinessProbe)
+GET /metrics → Prometheus exposition format (Authorization: Bearer <METRICS_API_KEY> required in production)
 ```
 
 All logs are emitted as JSON to stdout, compatible with Datadog, Loki, and CloudWatch Logs.
@@ -227,15 +235,17 @@ Redis holds ephemeral token metadata and rate-limiting state. If Redis data is l
 
 ## 10. Production Readiness Checklist
 
-- [ ] `RSA_PRIVATE_KEY` is a real 2048-bit RSA key
+- [ ] `RSA_PRIVATE_KEY` (2048-bit+) or `EC_PRIVATE_KEY` is configured (`AUTO_GENERATE_KEYS` is off)
+- [ ] `ADMIN_API_KEY`, `VAULT_ENCRYPTION_KEY`, and `METRICS_API_KEY` (unless `METRICS_ENABLED=false`) are strong random values
 - [ ] `POSTGRES_PASSWORD` and `REDIS_PASSWORD` are strong random values
 - [ ] `SEED_API_KEY` and `SEED_SANDBOX_KEY` are **not** set
+- [ ] `TRUST_PROXY` (`1`–`8` or explicit proxy IPs/CIDRs) and `CORS_ALLOWED_ORIGINS` match production topology
 - [ ] TLS is enabled end-to-end
 - [ ] Database and Redis ports are not exposed publicly
 - [ ] `JWT_ISSUER` matches your public base URL exactly
 - [ ] Automated database backups are configured
-- [ ] Health checks are wired into your load balancer
-- [ ] CPU and memory limits are set
+- [ ] Liveness probes hit `GET /livez` and readiness / load-balancer health checks hit `GET /health`
+- [ ] CPU and memory limits are set and `DATABASE_POOL_MAX` is budgeted across replicas
 - [ ] Log forwarding is configured
 
 ### Prepaid wallets and x402

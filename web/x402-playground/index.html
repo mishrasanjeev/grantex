@@ -212,7 +212,7 @@ const x402 = createX402Agent({
 
 // Automatic: PAYMENT-REQUIRED &rarr; reserve &rarr; PAYMENT-SIGNATURE
 const response = await x402.fetch(
-  'https://api.weather.xyz/forecast'
+  'https://api.weather.example/forecast'
 );</div></div>
 <div class="tab-content" id="tab-middleware"><div class="output"><button class="copy-btn" onclick="copyEl(this)">copy</button>import express from 'express';
 import { x402Middleware } from '@grantex/x402';
@@ -237,7 +237,7 @@ app.get('/api/weather/forecast', (req, res) =&gt; {
 </div>
 
 <footer>
-<p><a href="https://github.com/mishrasanjeev/grantex">GitHub</a> &middot; <a href="https://grantex.dev">Docs</a> &middot; <a href="https://www.npmjs.com/package/@grantex/x402/v/0.4.1">npm package</a></p>
+<p><a href="https://github.com/mishrasanjeev/grantex">GitHub</a> &middot; <a href="https://docs.grantex.dev/integrations/x402">Docs</a> &middot; <a href="https://www.npmjs.com/package/@grantex/x402/v/0.4.1">npm package</a></p>
 <p style="margin-top:8px">&copy; 2026 Orchestrum Technologies LLP &mdash; SDKs Apache 2.0; server Orchestrum Personal Use License 1.0, organisations by written permission</p>
       <p class="ownership-notice">Grantex is owned by Orchestrum Technologies LLP. Inventor and owner: Sanjeev Kumar. Contact: <a href="mailto:sanjeev@orchestrum.in">sanjeev@orchestrum.in</a> or <a href="mailto:mishra.sanjeev@gmail.com">mishra.sanjeev@gmail.com</a>.</p>
 

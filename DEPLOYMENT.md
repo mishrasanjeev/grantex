@@ -20,7 +20,7 @@ Complete guide to deploying the Grantex authorization platform in your environme
 |-----------|---------|-------------|---------|
 | **Node.js (source builds/tests)** | 22.12.0 | 24 LTS | Vitest 5 and repository build tooling; use the pinned Node 26 auth-service Docker image for container deployment |
 | **Python** | 3.10 | 3.12+ | Current Python SDK, FastAPI middleware and integration source; Strands requires 3.11+ |
-| **Go** | 1.26.1 | 1.26.1+ | Go SDK (the Terraform provider currently requires 1.25+) |
+| **Go** | 1.26.1 | 1.26.12+ | Go SDK (the Terraform provider currently requires 1.25+) |
 | **PostgreSQL** | 14 | 16 | Primary database |
 | **Redis** | 6 | 7+ | Caching, rate limiting, pub/sub, revocation |
 | **Docker** | 20.10+ | 24+ | Containerized deployment (optional) |
@@ -44,10 +44,10 @@ Complete guide to deploying the Grantex authorization platform in your environme
 | `apps/auth-service/package-lock.json` | Pinned Node.js dependencies |
 | `apps/auth-service/src/db/migrations/` | Ordered SQL migrations (the directory is the authoritative list) |
 | `packages/gateway/Dockerfile` | Gateway reverse proxy container |
-| `deploy/gcp/setup.sh` | Google Cloud Run setup |
-| `deploy/gcp/setup-wif.sh` | Workload Identity Federation setup |
+| `deploy/gcp/setup.sh` | Google Cloud Run setup (`grantex-auth-sa` runtime SA) |
+| `deploy/gcp/setup-wif.sh` | Workload Identity Federation setup (`grantex-ci-deployer-sa` pinned to `refs/heads/main`) |
 | `deploy/gcp/dns.sh` | DNS configuration |
-| `deploy/helm/grantex/` | Kubernetes Helm chart (14 files) |
+| `deploy/helm/grantex/` | Kubernetes Helm chart (19 files) |
 | `deploy/helm/grantex/values.yaml` | Helm default values |
 | `deploy/nginx/nginx.conf` | Nginx reverse proxy config |
 | `deploy/grafana/` | 2 Grafana dashboard JSON files |
@@ -145,6 +145,9 @@ The image takes the same environment variables as a source deployment.
 ### Step 4: Verify
 
 ```bash
+curl http://localhost:3001/livez
+# {"status":"ok"}
+
 curl http://localhost:3001/health
 # {"status":"healthy","database":"ok","redis":"ok"}
 ```
@@ -165,11 +168,11 @@ curl http://localhost:3001/health
 | `EC_PRIVATE_KEY` | EC P-256 private key (PKCS#8 PEM), required instead when `JWT_SIGNING_ALG=ES256` | Same PEM form as `RSA_PRIVATE_KEY` |
 | `ADMIN_API_KEY` | Strong key protecting `/v1/admin/*` endpoints (required in production) | 32+ random bytes |
 | `VAULT_ENCRYPTION_KEY` | 32-byte hex or base64 key for credential-vault encryption (required in production) | `openssl rand -hex 32` |
-| `METRICS_API_KEY` | Key protecting `/metrics` when production metrics are enabled | 32+ random bytes |
+| `METRICS_API_KEY` | Key protecting `/metrics` when `METRICS_ENABLED=true` and `METRICS_REQUIRE_AUTH` is active (`true` in production) | 32+ random bytes |
 
 > **Note:** `SIGNING_KEY_STORE=postgres` stores the signing keys encrypted with `VAULT_ENCRYPTION_KEY`, importing the configured env keys on first start, and rotates them publish-then-sign with `node dist/cli/rotate-signing-key.js`. Tokens issued before 0.6 (kid `grantex-YYYY-MM`) keep verifying. See `docs/self-hosting.md` Section 7.
 
-> **Note:** Set `AUTO_GENERATE_KEYS=true` instead of `RSA_PRIVATE_KEY` for development. The service will generate an ephemeral RSA key pair on startup. **Do not use this in production** — keys change on every restart.
+> **Note:** Set `AUTO_GENERATE_KEYS=true` instead of `RSA_PRIVATE_KEY` for development. The service will generate an ephemeral RSA key pair on startup. **Do not use this in production** — `NODE_ENV=production` rejects `AUTO_GENERATE_KEYS`.
 
 ### Optional
 
@@ -177,40 +180,56 @@ curl http://localhost:3001/health
 |----------|---------|-------------|
 | `PORT` | `3001` | HTTP port |
 | `HOST` | `0.0.0.0` | Bind address |
-| `DATABASE_POOL_MAX` | `3` | Maximum PostgreSQL connections per auth-service instance (1-20); budget across all replicas and rollout overlap |
-| `TRUST_PROXY` | `false` | Trusted proxy hop count (`1`-`16`) or comma-separated IP/CIDR allowlist used to derive the client IP |
-| `CORS_ALLOWED_ORIGINS` | `https://grantex.dev,https://portal.grantex.dev,http://localhost:5173` | Comma-separated exact browser origins allowed to call the API; use an empty value to disable cross-origin browser access |
-| `NODE_ENV` | `development` | `production` enables optimizations |
+| `DATABASE_POOL_MAX` | `3` | Maximum PostgreSQL connections per auth-service instance (`1`–`20`); budget across all replicas and rollout overlap |
+| `TRUST_PROXY` | `false` | Trusted proxy hop count (`1`–`8`) or comma-separated IP/CIDR allowlist used to derive the client IP |
+| `CORS_ALLOWED_ORIGINS` | `https://grantex.dev,https://portal.grantex.dev` (prod) / adds `http://localhost:5173` (non-prod) | Comma-separated exact browser origins allowed to call the API; wildcard `*` and loopback origins are rejected in production; empty disables CORS |
+| `FASTIFY_RATE_LIMIT_REDIS_ENABLED` | `false` | Share Fastify pre-auth IP rate-limit counters in Redis across replicas instead of process-local memory |
+| `NODE_ENV` | `development` | `production` enforces strict config validation, metrics auth, and HTTPS/non-private outbound defaults |
 | `LOG_LEVEL` | `info` | Pino log level: `trace`, `debug`, `info`, `warn`, `error`, `fatal` |
 | `STRIPE_SECRET_KEY` | (none) | Stripe billing integration |
 | `STRIPE_WEBHOOK_SECRET` | (none) | Stripe webhook signature verification |
 | `STRIPE_PRICE_PRO` | (none) | Stripe price ID for pro plan |
 | `STRIPE_PRICE_ENTERPRISE` | (none) | Stripe price ID for enterprise plan |
+| `BILLING_ENFORCE_ACTIVE_STATUS` | `false` | Require Stripe subscription status in `('active', 'trialing')` before granting paid plan entitlements |
+| `BUDGET_DEBIT_IDEMPOTENCY_ENABLED` | `false` | Enforce idempotency keys on `POST /v1/budget/debit` to prevent duplicate debits on retry |
 | `FIDO_RP_ID` | `grantex.dev` | WebAuthn Relying Party ID |
 | `FIDO_RP_NAME` | `Grantex` | WebAuthn Relying Party name |
 | `FIDO_ORIGIN` | `https://grantex.dev` | WebAuthn origin URL |
+| `WEBAUTHN_REQUIRE_ACTION_BINDING` | `false` | Require `/v1/webauthn/assert/options` callers to bind assertions to `'approve'`/`'deny'` and enforce single-use consent proofs |
+| `IRREGULARITY_RESPONSE_POLICY_ENABLED` | `false` | Enable per-developer automated response policy (`POST /v1/irregularities/response-policy`) |
 | `IRREGULARITY_CASCADE_REVOCATION_ENABLED` | `false` | Atomically revoke an irregular agent's grants, descendants, wallet reservations, VCs, and status-list bits. Keep this enabled after any portable evidence rollout, including during a portable-evidence rollback. |
 | `PORTABLE_WEBAUTHN_EVIDENCE_STATUS_CHECK_ENABLED` | `false` | Check evidence-bearing VCs against issuer grant and ancestor status. Enable before evidence issuance; keep it enabled during an issuance rollback. |
 | `PORTABLE_WEBAUTHN_EVIDENCE_ENABLED` | `false` | Capture assertion evidence on new consent requests and require it on live token exchange. Requires both cascade revocation and evidence status check at startup. Deploy migration 119, reconcile historical revoked-grant VCs, and follow the [WebAuthn rollout guide](docs/features/fido-webauthn.mdx) before enabling. |
+| `POLICY_BACKEND` | `builtin` | Policy backend: `builtin`, `opa`, or `cedar` |
+| `POLICY_DENY_BEFORE_ALLOW` | `false` | In the built-in policy engine, evaluate all matching `deny` policies before any `allow` policy |
 | `OPA_URL` | (none) | Open Policy Agent endpoint for policy evaluation |
-| `OPA_FALLBACK_TO_BUILTIN` | (none) | Fall back to built-in policy engine if OPA is unavailable |
+| `OPA_FALLBACK_TO_BUILTIN` | `false` | Fall back to built-in policy engine if OPA is unavailable |
 | `CEDAR_URL` | (none) | Cedar policy engine endpoint |
-| `CEDAR_FALLBACK_TO_BUILTIN` | (none) | Fall back to built-in policy engine if Cedar is unavailable |
-| `SSO_STATE_SECRET` | (derived from RSA key) | HMAC key for SSO state parameters |
+| `CEDAR_FALLBACK_TO_BUILTIN` | `false` | Fall back to built-in policy engine if Cedar is unavailable |
+| `SSO_STATE_SECRET` | (derived from signing/vault key) | HMAC key for SSO state parameters |
+| `SCIM_DEPROVISION_REVOKES_GRANTS` | `false` | Cascade-revoke a principal's active and suspended grants when SCIM deactivates or deletes them (SSO sessions are always revoked) |
+| `GRANTEX_V1_REFRESH_REUSE_REVOKES_GRANT` | `false` | Cascade-revoke the underlying grant tree on invalid reuse of an already-rotated `/v1/token/refresh` token |
+| `VC_STRICT_REVOCATION_CHECK` | `false` | Fail closed on VC-JWT verification when `credentialStatus` is omitted or its status list row is missing |
+| `CONSENT_BUNDLES_REQUIRE_EXISTING_GRANT` | `false` | Require an existing active `grantId` on `POST /v1/consent-bundles` instead of minting a fresh grant directly |
+| `DELEGATE_ENFORCE_GRANT_QUOTA` | `false` | Enforce the tenant plan's active grant limit on `POST /v1/grants/delegate` |
+| `COMMERCE_ENFORCE_INVENTORY_AND_STALENESS` | `false` | Enforce `stale_price_max_age_seconds`, `allow_unknown_inventory_checkout`, and `out_of_stock` on commerce carts/payment intents |
+| `ACP_ALLOWANCE_BIND_REQUESTED_AMOUNT` | `false` | Cap ACP delegate-payment `allowance.max_amount` to the caller's requested `amount` when smaller than the passport cap |
 | `RESEND_API_KEY` | (none) | Resend API key for email verification |
-| `EMAIL_FROM` | (none) | Sender email address |
-| `ED25519_PRIVATE_KEY` | (none) | Ed25519 key for DID/VC operations (optional — auto-generates if not set) |
+| `EMAIL_FROM` | `Grantex <sanjeev@orchestrum.in>` | Sender email address for verification emails |
+| `ED25519_PRIVATE_KEY` | (none) | Ed25519 key for DID/VC operations and DPDP consent proofs (optional — auto-generates ephemeral key if unset) |
+| `ED25519_STABLE_KID` | `false` | Derive a stable RFC 7638 thumbprint `kid` for `ED25519_PRIVATE_KEY` across restarts and months (recommended with `ED25519_PRIVATE_KEY`) |
 | `DID_WEB_DOMAIN` | `grantex.dev` | Domain for `did:web:` identifier |
 | `METRICS_ENABLED` | `true` | Enable Prometheus metrics endpoint |
-| `USAGE_METERING_ENABLED` | `true` | Enable usage metering counters |
+| `METRICS_REQUIRE_AUTH` | `true` in production, `false` otherwise | Require `Authorization: Bearer <METRICS_API_KEY>` on `GET /metrics` |
+| `USAGE_METERING_ENABLED` | `false` | Enable Redis usage metering counters and periodic Postgres daily rollup worker |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | (none) | OpenTelemetry collector endpoint |
 | `EVIDENCE_EXPORT_ENABLED` | `false` | Enable the evidence record and export endpoints (`/v1/evidence/cases/...`) |
 | `EVIDENCE_EXPORT_DEVELOPER_IDS` | (all) | Comma-separated developer ids allowed to use evidence export (staged rollout) |
 | `EVIDENCE_DISCLOSURE_DEVELOPER_IDS` | (none) | Developers allowed to export identifiers or content in the clear (`disclose`); nobody else may |
 | `EVIDENCE_PSEUDONYMISATION_SECRET` | (none) | Secret (at least 32 characters) from which each tenant's evidence pseudonymisation key is derived; exports need it. A shorter value stops the service at startup |
 | `EVIDENCE_PSEUDONYMISATION_KEY_ID` | `v1` | Name of that secret recorded in packages (`A-Z a-z 0-9 . _ : -`, at most 64; anything else stops the service at startup); change it when rotating the secret |
-| `SEED_API_KEY` | (none) | Pre-seed a developer API key on first start |
-| `SEED_SANDBOX_KEY` | (none) | Pre-seed a sandbox API key on first start |
+| `SEED_API_KEY` | (none) | Pre-seed a developer API key on first start (dev only; rejected in production) |
+| `SEED_SANDBOX_KEY` | (none) | Pre-seed a sandbox API key on first start (dev only; rejected in production) |
 
 ### Evidence packages (PRD G-5)
 
@@ -240,7 +259,7 @@ developer with `EVIDENCE_EXPORT_DEVELOPER_IDS`.
 
 ### Startup Validation
 
-The service validates required configuration on startup. If `DATABASE_URL`, `REDIS_URL`, or JWT signing key is missing, the process exits with code 1 and logs which values are missing.
+The service validates required configuration on startup. If `DATABASE_URL`, `REDIS_URL`, or JWT signing key is missing, or if production invariants fail (`ADMIN_API_KEY`, `VAULT_ENCRYPTION_KEY`, `METRICS_API_KEY`, `AUTO_GENERATE_KEYS`, `SEED_*_KEY`, wildcard/loopback `CORS_ALLOWED_ORIGINS`), the process exits with code 1 and logs which values failed.
 
 ### Trusted Proxy Configuration
 
@@ -249,13 +268,13 @@ The service validates required configuration on startup. If `DATABASE_URL`, `RED
 clients are ignored. Set it only when the auth service can be reached
 exclusively through a proxy chain you control.
 
-The value may be a hop count from `1` to `16` or a comma-separated list of
+The value may be a hop count from `1` to `8` or a comma-separated list of
 trusted proxy IP addresses/CIDRs. A numeric value trusts that many closest
 network hops. It is safe only when every request follows the same path and a
 shorter path cannot reach the service; otherwise a client may supply a
 forwarded address that falls inside the trusted distance. Prefer an explicit
 IP/CIDR allowlist when proxy addresses are stable. Unrestricted values such as
-`true`, `*`, `0.0.0.0/0`, and `::/0` are rejected.
+`true`, `*`, `0.0.0.0/0`, and `::/0` (and hop counts outside `1`–`8`) are rejected.
 
 ---
 
@@ -373,15 +392,16 @@ Before deploying to production:
 
 The auth service includes these security features out of the box:
 
-- Rate limiting: Fastify applies a 5,000/min per-IP default to routes without an override (JWKS exempt), while route-specific Fastify limits replace that default on those routes; Redis additionally enforces Free/Pro/Enterprise budgets of 100/500/2,000 per developer on standard-auth API-key routes, with separate per-developer budgets for revocation and the emergency stop (2,000/min) and for the revocation feed and status reads (6,000/min)
-- 7 HTTP security headers (HSTS, X-Frame-Options, X-Content-Type-Options, X-XSS-Protection, Referrer-Policy, Permissions-Policy, Cache-Control)
-- Timing-safe admin authentication
+- Rate limiting: Fastify applies a 5,000/min per-IP default to routes without an override (JWKS exempt; shared via Redis across instances when `FASTIFY_RATE_LIMIT_REDIS_ENABLED=true`, process-local by default), while route-specific Fastify limits replace that default on those routes; Redis additionally enforces Free/Pro/Enterprise budgets of 100/500/2,000 per developer on standard-auth API-key routes, with separate per-developer budgets for revocation and the emergency stop (2,000/min) and for the revocation feed and status reads (6,000/min)
+- 8 HTTP security headers (HSTS, X-Frame-Options, X-Content-Type-Options, X-XSS-Protection, Referrer-Policy, Permissions-Policy, Cache-Control, Content-Security-Policy)
+- Timing-safe admin and metrics authentication
 - HMAC-signed SSO state parameters
+- SSRF-safe outbound HTTP (`safeFetch`) for webhooks, OIDC discovery, and JWKS/issuer fetches
 - JWT expiry validation
 - Scope format validation
 - Input sanitization (trimming) on all string fields
 - 1MB request body limit
-- CORS uses a source default allowlist for `https://grantex.dev`, `https://portal.grantex.dev`, and `http://localhost:5173`; self-hosted deployments must set `CORS_ALLOWED_ORIGINS` to their exact production browser origins
+- CORS uses exact production defaults (`https://grantex.dev,https://portal.grantex.dev`; non-production adds `http://localhost:5173`), and production startup rejects wildcard `*` or loopback origins in `CORS_ALLOWED_ORIGINS`
 
 ---
 
@@ -402,19 +422,27 @@ docker compose -f docker-compose.prod.yml up -d
 ### Google Cloud Run
 
 ```bash
-# One-time setup
+# One-time setup (creates least-privilege runtime SA grantex-auth-sa
+# and separate WIF CI deployer SA grantex-ci-deployer-sa pinned to refs/heads/main)
 cd deploy/gcp
 ./setup.sh
+./setup-wif.sh
 
 # Deploy
 gcloud run deploy grantex-auth \
   --source apps/auth-service \
   --region us-central1 \
-  --set-env-vars "DATABASE_URL=...,REDIS_URL=...,JWT_ISSUER=..." \
+  --service-account grantex-auth-sa@<PROJECT_ID>.iam.gserviceaccount.com \
+  --memory=512Mi \
+  --min-instances=1 \
+  --max-instances=5 \
+  --no-cpu-throttling \
+  --vpc-egress=private-ranges-only \
+  --set-env-vars "DATABASE_URL=...,REDIS_URL=...,JWT_ISSUER=https://grantex.dev,PUBLIC_BASE_URL=https://grantex.dev,MCP_PUBLIC_BASE_URL=https://api.grantex.dev,TRUST_PROXY=1,ED25519_STABLE_KID=true,CORS_ALLOWED_ORIGINS=https://grantex.dev,https://portal.grantex.dev" \
   --set-secrets "RSA_PRIVATE_KEY=grantex-rsa-private-key:latest,ADMIN_API_KEY=grantex-admin-api-key:latest,VAULT_ENCRYPTION_KEY=grantex-vault-encryption-key:latest,METRICS_API_KEY=grantex-metrics-api-key:latest"
 ```
 
-All four referenced secrets must already exist in Secret Manager and contain production values. Grant the Cloud Run runtime service account `roles/secretmanager.secretAccessor`. Never deploy production with `AUTO_GENERATE_KEYS=true`; an ephemeral key changes after a restart and invalidates signature verification. If metrics are explicitly disabled with `METRICS_ENABLED=false`, the metrics key is not required.
+All four referenced secrets must already exist in Secret Manager and contain production values. Keep runtime privileges (`grantex-auth-sa`, `roles/secretmanager.secretAccessor` only) separated from CI deployment privileges (`grantex-ci-deployer-sa`); see `docs/runbooks/gcp-iam-split-and-scaling.md`. Never deploy production with `AUTO_GENERATE_KEYS=true`; an ephemeral key changes after a restart and invalidates signature verification. If metrics are explicitly disabled with `METRICS_ENABLED=false`, the metrics key is not required.
 
 Or use the GitHub Actions deploy workflow (`.github/workflows/deploy.yml`).
 
@@ -435,7 +463,7 @@ helm install grantex ./grantex \
 For repeatable production installs, place these values in an encrypted values file or supply `existingSecret`; shell-generated values in an upgrade command would rotate credentials unexpectedly.
 
 The Helm chart includes:
-- Deployment with health checks
+- Deployment with `/livez` liveness and `/health` readiness probes
 - HPA (Horizontal Pod Autoscaler)
 - PDB (Pod Disruption Budget)
 - Service Monitor (Prometheus)
@@ -559,26 +587,33 @@ grantex --help
 
 ## Monitoring
 
-### Health Check
+### Liveness & Health Checks
 
 ```bash
-# Returns 200 when healthy, 503 when degraded
+# Process liveness — zero DB/Redis I/O, returns 200 {"status":"ok"}
+curl https://your-server/livez
+
+# Dependency readiness — returns 200 when healthy, 503 when degraded (coalesced 2s parallel probe)
 curl https://your-server/health
 # {"status":"healthy","database":"ok","redis":"ok"}
 ```
 
-Use this for:
+Use `/livez` for:
+- Kubernetes `livenessProbe` and Cloud Run startup/liveness probes (prevents CrashLoop restarts during transient DB/Redis blips)
+
+Use `/health` for:
 - Load balancer health checks
-- Kubernetes liveness/readiness probes
+- Kubernetes `readinessProbe`
 - Uptime monitoring (Pingdom, UptimeRobot, etc.)
 
 ### Prometheus Metrics
 
 ```bash
-curl https://your-server/metrics
+curl https://your-server/metrics \
+  -H "Authorization: Bearer $METRICS_API_KEY"
 ```
 
-Exports: HTTP request duration, request counts, active connections, process metrics.
+Requires `Authorization: Bearer <METRICS_API_KEY>` in production (`METRICS_REQUIRE_AUTH` defaults to `true` when `NODE_ENV=production`). Exports: HTTP request duration (excluding `/metrics` itself), request counts, active connections, rate-limit decisions, and process metrics.
 
 ### Grafana
 
@@ -614,12 +649,13 @@ In development, add `pino-pretty` for human-readable logs (installed as devDepen
 
 ## Graceful Shutdown
 
-The service handles SIGTERM and SIGINT:
+The service handles `SIGTERM` and `SIGINT` with a single-flight guard and a 25-second hard-exit safety timer:
 
-1. Stops background workers (webhook delivery, anomaly detection)
-2. Closes Redis connections
-3. Drains database connection pool
-4. Exits cleanly
+1. Stops key reload timers and all background workers (webhook delivery, irregularity detection, usage rollup, event-bridge receipt pruning, revocation feed pruning, commerce payment reconciliation, DPDP consent expiry & breach deadlines, and registry status reconciliation)
+2. Closes Fastify (`app.close()`) to drain in-flight HTTP, SSE, and WebSocket connections
+3. Flushes OpenTelemetry tracing spans
+4. Closes Redis connections and drains the PostgreSQL connection pool
+5. Exits cleanly
 
 This ensures zero-downtime deployments on Kubernetes, Cloud Run, or any container orchestrator.
 
@@ -629,20 +665,20 @@ This ensures zero-downtime deployments on Kubernetes, Cloud Run, or any containe
 
 ### Horizontal Scaling
 
-The auth service is stateless — scale by adding instances behind a load balancer. Redis and PostgreSQL are shared.
+The auth service is stateless — scale by adding instances behind a load balancer. Redis and PostgreSQL are shared, and multi-instance background workers coordinate via PostgreSQL advisory locks (`withWorkerLock`) or `FOR UPDATE SKIP LOCKED` so replicas do not duplicate periodic work.
 
 ### Connection Limits
 
-| Resource | Per Instance | 10 Instances |
-|----------|-------------|--------------|
-| PostgreSQL connections | 20 (pool max) | 200 |
-| Redis connections | ~5 (client + pub/sub) | ~50 |
+| Resource | Per Instance (Default) | 10 Instances (Default) | Max Configurable (`DATABASE_POOL_MAX=20`) |
+|----------|------------------------|------------------------|-------------------------------------------|
+| PostgreSQL connections | `3` (`DATABASE_POOL_MAX`) | `30` | `20` per instance (`200` for 10) |
+| Redis connections | ~5 (client + pub/sub) | ~50 | ~5 per instance |
 
-Ensure your PostgreSQL `max_connections` and Redis `maxclients` can handle your instance count.
+Ensure your PostgreSQL `max_connections` and Redis `maxclients` can handle your instance count plus rolling-deploy overlap.
 
 ### Rate Limiting
 
-Standard-auth developer/plan counters use Redis and are shared across instances. Commerce, the SCIM Bearer data-plane (`/scim/v2/*`), admin, and other custom-auth routes are outside those plan counters and need an explicit quota policy; the standard-auth `/v1/scim/tokens` route does consume the developer plan budget. Fastify applies its process-local 5,000/min per-IP default to routes without an override, while a route-specific Fastify limit replaces that default for the route. The Redis plan budget is additional to the active Fastify per-IP policy. Revoking (grants, tokens, passports, consent bundles) and the emergency stop draw on a separate per-developer containment budget of 2,000/min, and the revocation feed and status reads on a per-developer status budget of 6,000/min, on every plan; while Redis is unreachable, containment calls are counted in each instance's memory against the same ceiling instead of being refused, and every other budget answers `503 RATE_LIMIT_UNAVAILABLE` (see `docs/guides/rate-limits.mdx`). Every instance must use the same Redis deployment for these budgets, and production ingress limits should stay above the 2,000/min Enterprise and containment ceilings and the 6,000/min status ceiling.
+Standard-auth developer/plan counters use Redis and are shared across instances. Commerce, the SCIM Bearer data-plane (`/scim/v2/*`), admin, and other custom-auth routes are outside those plan counters and need an explicit quota policy; the standard-auth `/v1/scim/tokens` route does consume the developer plan budget. Fastify applies its 5,000/min per-IP default (process-local by default, or shared in Redis across replicas when `FASTIFY_RATE_LIMIT_REDIS_ENABLED=true`) to routes without an override, while a route-specific Fastify limit replaces that default for the route. The Redis plan budget is additional to the active Fastify per-IP policy. Revoking (grants, tokens, passports, consent bundles) and the emergency stop draw on a separate per-developer containment budget of 2,000/min, and the revocation feed and status reads on a per-developer status budget of 6,000/min, on every plan; while Redis is unreachable, containment calls are counted in each instance's memory against the same ceiling instead of being refused, and every other budget answers `503 RATE_LIMIT_UNAVAILABLE` (see `docs/guides/rate-limits.mdx`). Every instance must use the same Redis deployment for these budgets, and production ingress limits should stay above the 2,000/min Enterprise and containment ceilings and the 6,000/min status ceiling.
 
 ---
 

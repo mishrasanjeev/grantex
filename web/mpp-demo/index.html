@@ -222,7 +222,7 @@
           <div class="spend" id="spend-inference">$0.00</div>
           <div style="margin-top:0.75rem; display:flex; gap:0.5rem; flex-wrap:wrap;">
             <button class="btn btn-primary btn-small" onclick="runPayment('inference')">Run Payment</button>
-            <button class="btn btn-danger btn-small" onclick="runAnomaly('inference')">Trigger Anomaly</button>
+            <button class="btn btn-danger btn-small" onclick="runAnomaly('inference')">Trigger Irregularity</button>
           </div>
         </div>
         <div class="agent-card">
@@ -258,7 +258,7 @@
       <div class="trust-section">
         <h2>Check Trust Registry</h2>
         <div class="row">
-          <input type="text" id="trust-did" placeholder="did:web:acme.com" value="did:web:grantex.dev">
+          <input type="text" id="trust-did" placeholder="did:web:merchant.example" value="did:web:grantex.dev">
           <button class="btn btn-primary btn-small" onclick="checkTrust()">Lookup</button>
         </div>
         <div id="trust-result"></div>
@@ -321,7 +321,7 @@
         credentialSubject: {
           id: 'did:grantex:' + agentId,
           type: 'AIAgent',
-          humanPrincipal: 'did:grantex:user_sanjeev',
+          humanPrincipal: 'did:grantex:user_alice',
           organizationDID: 'did:web:grantex.dev',
           grantId: 'grnt_demo_' + agentId,
           allowedMPPCategories: categories,
@@ -337,9 +337,9 @@
           statusListCredential: AUTH_API + '/v1/credentials/status/vcsl_demo'
         },
         proof: {
-          type: 'Ed25519Signature2020',
+          type: 'JsonWebSignature2020',
           created: now.toISOString(),
-          verificationMethod: 'did:web:grantex.dev#key-2',
+          verificationMethod: 'did:web:grantex.dev#key-1',
           proofPurpose: 'assertionMethod',
           proofValue: 'demo-proof-' + passportId
         }
@@ -355,7 +355,7 @@
         `<p><strong>Passport issued!</strong></p>` +
         `<p>Agent <strong>${escapeHtml(agentName)}</strong> is authorized to spend up to ` +
         `<strong>${escapeHtml(String(amount))} USDC</strong> on <strong>${escapeHtml(categories.join(', '))}</strong> services, ` +
-        `on behalf of <strong>Sanjeev Kumar</strong> (did:grantex:user_sanjeev), ` +
+        `on behalf of <strong>Alice Patel</strong> (did:grantex:user_alice), ` +
         `valid for <strong>${escapeHtml(expiry)}</strong>.</p>` +
         `<p style="margin-top:0.5rem"><span class="badge badge-green">ID: ${escapeHtml(passportId)}</span></p>`;
 
@@ -400,7 +400,7 @@
       panel.className = 'verified-panel';
       panel.innerHTML = `
         <div style="margin-bottom:0.4rem;font-weight:600;color:var(--green);font-size:0.8rem;">Verified Passport Details</div>
-        <div class="field"><span class="field-label">Human Principal</span><span class="field-value">did:grantex:user_sanjeev</span></div>
+        <div class="field"><span class="field-label">Human Principal</span><span class="field-value">did:grantex:user_alice</span></div>
         <div class="field"><span class="field-label">Organization</span><span class="field-value">did:web:grantex.dev</span></div>
         <div class="field"><span class="field-label">Agent DID</span><span class="field-value">did:grantex:ag_${category}_01</span></div>
         <div class="field"><span class="field-label">Categories</span><span class="field-value">${category === 'inference' ? 'inference, compute' : category}</span></div>
@@ -439,7 +439,7 @@
     }
 
     async function runAnomaly(category) {
-      addFeedItem(`<span class="arrow">&rarr;</span> <span class="warn">&#9888; Anomaly test:</span> Inference Agent requests <strong>/api/storage-resource</strong> (wrong category!)`);
+      addFeedItem(`<span class="arrow">&rarr;</span> <span class="warn">&#9888; Irregularity test:</span> Inference Agent requests <strong>/api/storage-resource</strong> (wrong category!)`);
       await sleep(400);
 
       addFeedItem(`<span class="arrow">&larr;</span> <span class="warn">402 Payment Required</span>`);
@@ -535,8 +535,7 @@
           return;
         }
         const data = await res.json();
-        const levelBadge = data.trustLevel === 'soc2' ? 'badge-green' :
-          data.trustLevel === 'verified' ? 'badge-green' : 'badge-yellow';
+        const levelBadge = data.trustLevel === 'verified' ? 'badge-green' : 'badge-yellow';
         resultDiv.innerHTML = `<div class="verify-result valid" style="margin-top:1rem">
           <span class="badge ${levelBadge}">${escapeHtml(String(data.trustLevel ?? '').toUpperCase())}</span>
           <p style="margin-top:0.75rem"><strong>Organization:</strong> ${escapeHtml(data.organizationDID)}</p>

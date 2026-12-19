@@ -133,14 +133,15 @@
       </ul>
 
       <h2>Standards status</h2>
-      <p>The Grantex protocol specification is open and frozen at version 1.0. The related Delegated Agent Authorization Protocol (DAAP) document is an individual IETF Internet-Draft submitted for discussion; it is not an IETF standard, working-group adoption, endorsement, or certification.</p>
+      <p>The Grantex protocol specification is open and frozen at version 1.0, and the tested <a href="https://docs.grantex.dev/guides/oauth-agent-grants">OAuth Agent Grants Profile</a> layers PAR (RFC 9126), PKCE (RFC 7636), DPoP (RFC 9449), rotating refresh tokens, Token Exchange (RFC 8693), and Rich Authorization Requests (RFC 9396) on top of standard OAuth 2.0. The related individual IETF Internet-Draft (<code>draft-mishra-oauth-agent-grants</code>) is submitted for discussion; it is not an IETF standard, working-group adoption, endorsement, or certification.</p>
       <blockquote>Use OAuth for application and user authorization. Add Grantex where the receiving service also needs to verify the acting agent's delegated authority.</blockquote>
       <div class="cta-box"><h3>Design both layers explicitly</h3><p>See the protocol flow, exact SDK versions, and verification boundary.</p><a class="btn btn-primary" href="https://docs.grantex.dev/protocol/specification">Read the specification</a> <a class="btn btn-secondary" href="https://docs.grantex.dev/release-status">Release status</a></div>
-      <p><small>Technical review updated 12 July 2026.</small></p>
+      <p><small>Technical review updated 19 December 2026.</small></p>
       <h2>Related implementation resources</h2>
       <ul>
-        <li><a href="/vs/">All Grantex comparisons</a></li>
-        <li><a href="/for/">AI agent framework integrations</a></li>
+        <li><a href="/vs">All Grantex comparisons</a></li>
+        <li><a href="/for">AI agent framework integrations</a></li>
+        <li><a href="https://docs.grantex.dev/guides/oauth-agent-grants">OAuth Agent Grants Profile</a></li>
         <li><a href="https://docs.grantex.dev/quickstart">AI agent authorization quickstart</a></li>
         <li><a href="https://docs.grantex.dev/guides/token-verification">JWT verification and revocation boundaries</a></li>
         <li><a href="https://docs.grantex.dev/release-status">Current SDK versions and known limitations</a></li>
@@ -152,8 +153,8 @@
   <ul class="footer-links">
     <li><a href="https://docs.grantex.dev">Docs</a></li>
     <li><a href="https://github.com/mishrasanjeev/grantex">GitHub</a></li>
-    <li><a href="/for/">Integrations</a></li>
-    <li><a href="/vs/">Comparisons</a></li>
+    <li><a href="/for">Integrations</a></li>
+    <li><a href="/vs">Comparisons</a></li>
     <li><a href="/">Home</a></li>
   </ul>
       <p class="ownership-notice">Grantex is owned by Orchestrum Technologies LLP. Inventor and owner: Sanjeev Kumar. Contact: <a href="mailto:sanjeev@orchestrum.in">sanjeev@orchestrum.in</a> or <a href="mailto:mishra.sanjeev@gmail.com">mishra.sanjeev@gmail.com</a>.</p>

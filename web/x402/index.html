@@ -133,11 +133,11 @@ footer .links{display:flex;gap:24px;justify-content:center;margin-bottom:12px}
 <p class="subtitle">Principal-Controlled Prepaid Wallets for Official x402 v2</p>
 <p class="desc">Assign one or more wallets to an AI agent, reserve value before payment, enforce transaction and rolling limits, approve reloads, and stop spending at assignment, wallet, or agent level.</p>
 <div class="hero-actions">
-<a href="/x402-playground/" class="btn btn-primary">Try the Playground</a>
+<a href="/x402-playground" class="btn btn-primary">Try the Playground</a>
 <a href="https://github.com/mishrasanjeev/grantex" class="btn btn-outline">View on GitHub</a>
 </div>
 <div class="install-badge">npm install @grantex/x402@0.4.1 @grantex/sdk@0.8.2</div>
-<p class="preview-note">Registry-verified managed prepaid-wallet APIs. External custody remains fail-closed until an operator installs and verifies a provider adapter.</p>
+<p class="preview-note">Registry-verified managed prepaid-wallet APIs with hash-chained wallet ledger entries, EVM recipient canonicalization, and OACP <code>commitment_evidence</code> linkage. External Base USDC EIP-3009 custody remains opt-in and fail-closed until an operator configures and verifies a provider adapter.</p>
 </div>
 </div>
 
@@ -205,7 +205,7 @@ footer .links{display:flex;gap:24px;justify-content:center;margin-bottom:12px}
 
 <span class="cm">// PAYMENT-REQUIRED -> reserve -> PAYMENT-SIGNATURE</span>
 <span class="kw">const</span> res = <span class="kw">await</span> x402.<span class="fn">fetch</span>(
-  <span class="str">'https://api.weather.xyz/forecast'</span>
+  <span class="str">'https://api.weather.example/forecast'</span>
 );</div></div>
 <div class="code-panel"><div class="code-block"><span class="cm">// Stop one agent/wallet assignment</span>
 <span class="kw">await</span> principal.<span class="fn">setAssignmentStatus</span>(
@@ -257,7 +257,7 @@ footer .links{display:flex;gap:24px;justify-content:center;margin-bottom:12px}
 <div class="feature"><h3>Official x402 v2</h3><p>Canonical PAYMENT-REQUIRED, PAYMENT-SIGNATURE, and PAYMENT-RESPONSE headers through the x402 Foundation packages.</p></div>
 <div class="feature"><h3>DPoP Agent Identity</h3><p>Wallet actions require an OAuth Agent Grants token bound to the agent's proof-of-possession key and wallet audience.</p></div>
 <div class="feature"><h3>Atomic Spend Limits</h3><p>Per-transaction and rolling cumulative limits count reserved and settled value while the wallet is locked.</p></div>
-<div class="feature"><h3>Multiple Wallets</h3><p>Pin one assigned wallet or let the service select an eligible wallet without allowing idempotent retries to drift.</p></div>
+<div class="feature"><h3>Hash-Chained Ledger &amp; OACP</h3><p>Wallet ledger entries are hash-chained with EVM recipient canonicalization and optional OACP <code>commitment_evidence</code> emission.</p></div>
 <div class="feature"><h3>Human Reload Approval</h3><p>Agents request reloads only at the configured threshold; principals approve and fund in separate steps.</p></div>
 <div class="feature"><h3>Immediate Stop</h3><p>Block an assignment, one wallet, or every wallet for an agent and release affected outstanding reservations.</p></div>
 </div>
@@ -277,7 +277,7 @@ DPoP Agent ── x402Agent.fetch() ── Resource Server
                                       |
                          PAYMENT-SIGNATURE verify + settle
                                       |
-                         PostgreSQL reservation + ledger
+                         PostgreSQL reservation + hash-chained ledger
 </div>
 </div>
 </section>
@@ -289,8 +289,8 @@ DPoP Agent ── x402Agent.fetch() ── Resource Server
 <div class="links">
 <a href="https://github.com/mishrasanjeev/grantex">GitHub</a>
 <a href="https://www.npmjs.com/package/@grantex/x402/v/0.4.1">npm package</a>
-<a href="https://grantex.dev">Documentation</a>
-<a href="/x402-playground/">Playground</a>
+<a href="https://docs.grantex.dev/integrations/x402">Documentation</a>
+<a href="/x402-playground">Playground</a>
 </div>
 <p>Built on <strong>Grantex</strong> &mdash; Open delegated authorization for AI agents</p>
 <p style="margin-top:4px">SDKs Apache 2.0; server Orchestrum Personal Use License 1.0, organisations by written permission from Orchestrum Technologies LLP</p>

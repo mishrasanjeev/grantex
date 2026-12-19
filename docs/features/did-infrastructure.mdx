@@ -241,7 +241,7 @@ When self-hosting Grantex, the DID document is served from your own domain. The 
 | `did:web:grantex.dev` | `https://grantex.dev/.well-known/did.json` |
 | `did:web:auth.example.com` | `https://auth.example.com/.well-known/did.json` |
 
-Configure the `ISSUER_DID` environment variable in your auth service deployment to set the DID that appears in issued VCs. The auth service automatically generates the DID document from the signing key.
+Configure the `DID_WEB_DOMAIN` environment variable (default `grantex.dev`) in your auth service deployment to set the domain in `did:web:<domain>` that appears in issued VCs and the hosted DID document. The auth service derives `/.well-known/did.json` directly from its loaded in-memory signing keys (including RFC 7638 thumbprint `kid`s for RS256/ES256 and, when `ED25519_STABLE_KID=true`, for Ed25519 keys) with zero database queries on the hot path.
 
 The SDKs' `issuerDid` / `issuer_did` verification option reads grant-token
 keys from the JWK Set next to that location (`did:web:issuer.example` reads
