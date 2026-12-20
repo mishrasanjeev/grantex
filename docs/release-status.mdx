@@ -8,30 +8,31 @@ keywords: ["Grantex CLI version", "Grantex SDK versions", "AI agent authorizatio
 ## Current releases
 
 The current primary SDKs are TypeScript `0.10.0`, Python `0.9.0`, and Go
-`v0.5.0`. MCP Auth is `4.2.1`; the independently versioned CLI is `0.5.0`.
-On December 19, 2026, all 8 PyPI packages (`grantex==0.9.0` on Python 3.10+ via
+`v0.6.0`. MCP Auth is `4.2.1`; the independently versioned CLI is `0.5.0`.
+On December 19–20, 2026, all 8 PyPI packages (`grantex==0.9.0` on Python 3.10+ via
 PyPI trusted publishing with digital attestations, plus `grantex-strands==0.2.3`,
 `grantex-crewai==0.1.10`, `grantex-openai-agents==0.1.9`, `grantex-adk==0.1.9`,
-`grantex-fastapi==0.1.8`, `grantex-a2a==0.1.7`, and `grantex-gemma==0.1.3`) and
+`grantex-fastapi==0.1.8`, `grantex-a2a==0.1.7`, and `grantex-gemma==0.1.3`),
 all 19 npm packages (`@grantex/sdk@0.10.0`, `@grantex/cli@0.5.0`,
 `@grantex/dpdp@0.3.0`, `@grantex/mcp-auth@4.2.1`, `@grantex/mcp@0.1.13`,
 `@grantex/x402@0.4.2`, `@grantex/destinations@0.1.3`, and all 12 npm
-integrations) were published live, adding `Registry`, `ConsentBundles`,
-`EmergencyStop`, DPDP breach register, SSO enforcement/logout,
+integrations), and Go `github.com/mishrasanjeev/grantex-go@v0.6.0` were
+published live, adding fail-closed `Enforce`, `ToolManifest`, `Registry`,
+`ConsentBundles`, `EmergencyStop`, DPDP breach register, SSO enforcement/logout,
 `budgets.allocations`, `me`/`livez`/`health`, the CLI registry fix, and explicit
-`null` policy clears. The remaining source candidate pending external tag push is
-Go `grantex-go@v0.6.0`.
+`null` policy clears.
 See [the compatibility matrix](https://github.com/mishrasanjeev/grantex/blob/main/COMPATIBILITY.md)
 for every package and [the migration guide](/migration-enforcement) for
 runtime requirements, revocation, trusted amounts, and integration limits.
 
-Latest registry publication verified: **December 19, 2026**. Python
-`grantex==0.9.0` and TypeScript `@grantex/sdk@0.10.0` both passed clean
-public-index installation and API import checks. All 19 npm packages (including
+Latest registry publication verified: **December 20, 2026**. Python
+`grantex==0.9.0`, TypeScript `@grantex/sdk@0.10.0`, and Go
+`github.com/mishrasanjeev/grantex-go@v0.6.0` all passed clean public-index /
+public-proxy installation and verification checks. All 19 npm packages (including
 `@grantex/mcp-auth@4.2.1`, `@grantex/x402@0.4.2`, `@grantex/cli@0.5.0`,
 `@grantex/dpdp@0.3.0`, `@grantex/mcp@0.1.13`, `@grantex/destinations@0.1.3`),
-all 8 PyPI packages, and Go `github.com/mishrasanjeev/grantex-go@v0.5.0` were
-verified live against npm, PyPI, and the public Go proxy on December 19, 2026.
+all 8 PyPI packages, and Go `github.com/mishrasanjeev/grantex-go@v0.6.0` were
+verified live against npm, PyPI, and the public Go proxy.
 
 Server feature availability is deployment-specific; confirm the rollout with
 the authenticated policy endpoint and an enrollment test on the public origin.
@@ -42,11 +43,11 @@ hosted service also has `PASSKEY_ENROLLMENT_ENABLED=true` with the production
 origin and RP ID; SDK installation alone does not enable either feature.
 
 TypeScript `@grantex/sdk@0.10.0` and x402 `@grantex/x402@0.4.2` are published
-on npm. Python `grantex==0.9.0` is published on PyPI and the Go SDK `v0.5.0`
+on npm. Python `grantex==0.9.0` is published on PyPI and the Go SDK `v0.6.0`
 resolves through the public Go proxy. Each exact artifact was verified against
 its registry before this page was updated.
 
-TypeScript `0.10.0`, Python `0.9.0`, and Go `v0.5.0` include hosted passkey
+TypeScript `0.10.0`, Python `0.9.0`, and Go `v0.6.0` include hosted passkey
 enrollment and the account irregularity response policy. Their server routes are default-off
 for self-hosted deployments (`PASSKEY_ENROLLMENT_ENABLED` and
 `IRREGULARITY_RESPONSE_POLICY_ENABLED`). The Grantex-hosted service has both
@@ -76,12 +77,12 @@ repository.
 | Strands TypeScript | `@grantex/strands@0.2.2` | CI tarball published & registry verified | Node.js 22.12+; SDK 0.8+ |
 | Strands Python | `grantex-strands==0.2.3` | CI wheel published & registry verified | Python 3.11+; grantex 0.7+ |
 | x402 | `@grantex/x402@0.4.2` | CI tarball published & registry verified; custody remains external | Node.js 22.12+; ESM |
-| Go SDK | `github.com/mishrasanjeev/grantex-go@v0.5.0` | Public Go proxy verified (source candidate `v0.6.0` CI-verified) | Go 1.26.1+ |
+| Go SDK | `github.com/mishrasanjeev/grantex-go@v0.6.0` | Published tag & public Go proxy verified | Go 1.26.1+ |
 | OpenAPI | `0.5.0` | Repository contract, independently versioned | Independent of SDK versions |
 | Terraform provider | Source only | Public registry returned 404 on September 7, 2026; [local evaluation](/guides/terraform) | Provider module toolchain |
 
 <Note>
-TypeScript `0.10.0`, Python `0.9.0`, Go `v0.5.0`, and x402 `0.4.2` are
+TypeScript `0.10.0`, Python `0.9.0`, Go `v0.6.0`, and x402 `0.4.2` are
 published and registry verified. Installing any SDK does not provision external
 custody, principal notification delivery, or merchant idempotency storage; see
 [Prepaid Wallet Production Readiness](/guides/prepaid-wallet-production).
@@ -95,20 +96,21 @@ custody, principal notification delivery, or merchant idempotency storage; see
 
 ## Published and source-only changes
 
-On December 19, 2026, Python `grantex==0.9.0` was published to PyPI through
+On December 19–20, 2026, Python `grantex==0.9.0` was published to PyPI through
 GitHub Actions trusted publishing with digital attestations in
 [release workflow run `50486981776`](https://github.com/mishrasanjeev/grantex/actions/runs/50486981776),
 all 7 Python integration packages (`grantex-strands==0.2.3`,
 `grantex-crewai==0.1.10`, `grantex-openai-agents==0.1.9`,
 `grantex-adk==0.1.9`, `grantex-fastapi==0.1.8`, `grantex-a2a==0.1.7`, and
-`grantex-gemma==0.1.3`) were published to PyPI, and all 19 npm packages
+`grantex-gemma==0.1.3`) were published to PyPI, all 19 npm packages
 (`@grantex/sdk@0.10.0`, `@grantex/cli@0.5.0`, `@grantex/dpdp@0.3.0`,
 `@grantex/mcp-auth@4.2.1`, `@grantex/mcp@0.1.13`, `@grantex/x402@0.4.2`,
 `@grantex/destinations@0.1.3`, and all 12 npm integrations) were published to
-npm from the CI-verified release artifacts. Clean public-index installations
-and API import checks passed for both `grantex==0.9.0` and `@grantex/sdk@0.10.0`.
-Go `grantex-go@v0.6.0` passed full CI verification in run `50486981776` and
-awaits `GRANTEX_GO_RELEASE_TOKEN` push permissions or maintainer tag push.
+npm from the CI-verified release artifacts, and Go `grantex-go@v0.6.0` was
+published in [release workflow run `50562340011`](https://github.com/mishrasanjeev/grantex/actions/runs/50562340011)
+and verified live on `proxy.golang.org`. Clean public-index / proxy
+installations passed for `grantex==0.9.0`, `@grantex/sdk@0.10.0`, and
+`github.com/mishrasanjeev/grantex-go@v0.6.0`.
 
 On October 4, 2026, TypeScript `0.8.2`, Python `0.7.2`, Go `v0.4.3`,
 DPDP `0.2.0`, MCP Auth `4.1.0`, gateway `0.3.0`, MCP `0.1.11`,
@@ -207,7 +209,7 @@ Custody](/guides/base-usdc-custody) for the custody and RPC prerequisites.
 - **TypeScript application:** use npm-verified `@grantex/sdk@0.10.0` for hosted passkey enrollment, account irregularity response policy, bounded refresh recovery, layered prepaid-wallet governance, and OAuth Agent Grants.
 - **x402 prepaid-wallet application:** use published `@grantex/x402@0.4.2` with published `@grantex/sdk@0.10.0`; keep external custody disabled until an operator adapter passes review.
 - **Python application:** use PyPI-verified `grantex==0.9.0` (Python 3.10+) for `Registry`, `ConsentBundles`, `EmergencyStop`, DPDP breach register, SSO enforcement/logout, hosted passkey enrollment, account-level irregularity response policy, bounded refresh recovery, layered prepaid-wallet governance, and fail-closed `enforce()` budget checks.
-- **Go application:** use public-proxy-verified `github.com/mishrasanjeev/grantex-go@v0.5.0` for hosted passkey enrollment, account-level irregularity response policy, bounded refresh recovery, corrected Agent/Audit contracts, and layered prepaid-wallet governance.
+- **Go application:** use public-proxy-verified `github.com/mishrasanjeev/grantex-go@v0.6.0` for fail-closed `Enforce`, `ToolManifest`, `Registry`, `ConsentBundles`, `EmergencyStop`, DPDP breaches, hosted passkey enrollment, account-level irregularity response policy, bounded refresh recovery, corrected Agent/Audit contracts, and layered prepaid-wallet governance.
 - **MCP HTTP transport authorization:** use an established MCP-compatible authorization server and maintained MCP SDK that implement the current MCP authorization specification.
 - **Agent-specific MCP tool enforcement:** configure MCP Auth 4.2 durable state, a required authenticated human-principal resolver, resource binding and trusted current-grant verification. Host login and WebAuthn remain separate responsibilities.
 - **Current revocation:** local JWT verification is insufficient by itself; perform an online state check or synchronize revocation data.
@@ -255,7 +257,7 @@ python -m pip install grantex==0.9.0
 ```
 
 ```bash Go
-go get github.com/mishrasanjeev/grantex-go@v0.5.0
+go get github.com/mishrasanjeev/grantex-go@v0.6.0
 ```
 
 ```bash MCP Auth
