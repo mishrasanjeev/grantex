@@ -15,7 +15,7 @@ import os
 import re
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -80,13 +80,7 @@ def _make_snapshot(
     return JWKSSnapshot(
         keys=keys,
         fetched_at=now.isoformat(),
-        valid_until=datetime(
-            now.year, now.month, now.day + valid_days, tzinfo=timezone.utc
-        ).isoformat()
-        if now.day + valid_days <= 28
-        else (
-            datetime(now.year, now.month + 1, 1, tzinfo=timezone.utc).isoformat()
-        ),
+        valid_until=(now + timedelta(days=valid_days)).isoformat(),
     )
 
 
@@ -179,11 +173,7 @@ async def test_create_offline_verifier_with_production_jwks() -> None:
         resp = await client.get(JWKS_URL, timeout=30.0)
 
     body = resp.json()
-    snapshot = JWKSSnapshot(
-        keys=body["keys"],
-        fetched_at=datetime.now(tz=timezone.utc).isoformat(),
-        valid_until="2026-12-31T00:00:00Z",
-    )
+    snapshot = _make_snapshot(body["keys"])
 
     verifier = create_offline_verifier(snapshot)
     assert isinstance(verifier, OfflineVerifier)
@@ -234,11 +224,7 @@ async def test_reject_token_signed_with_different_key() -> None:
         resp = await client.get(JWKS_URL, timeout=30.0)
 
     body = resp.json()
-    snapshot = JWKSSnapshot(
-        keys=body["keys"],
-        fetched_at=datetime.now(tz=timezone.utc).isoformat(),
-        valid_until="2026-12-31T00:00:00Z",
-    )
+    snapshot = _make_snapshot(body["keys"])
     verifier = create_offline_verifier(snapshot)
 
     # Sign with a locally generated key (NOT the production key)
@@ -453,7 +439,7 @@ async def test_bundle_storage_rejects_wrong_key() -> None:
         ),
         checkpoint_at=int(time.time() * 1000),
         sync_endpoint="https://example.com/sync",
-        offline_expires_at="2026-12-31T00:00:00Z",
+        offline_expires_at=(datetime.now(tz=timezone.utc) + timedelta(days=7)).isoformat(),
     )
 
     correct_key = "b" * 64
