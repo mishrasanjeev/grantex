@@ -210,7 +210,19 @@ def create_grantex_tool(
 
     check.when_created()
 
-    def guarded(**kwargs: Any) -> str:
+    import asyncio
+    import inspect
+
+    if inspect.iscoroutinefunction(func):
+        async def guarded_async(**kwargs: Any) -> Any:
+            await asyncio.to_thread(check.before_each_call)
+            return await func(**kwargs)
+
+        guarded_async.__name__ = name
+        guarded_async.__doc__ = description
+        return strands_tool(guarded_async)
+
+    def guarded(**kwargs: Any) -> Any:
         check.before_each_call()
         return func(**kwargs)
 

@@ -108,9 +108,18 @@ def create_grantex_tool(
         description: str = _description
         args_schema: Type[BaseModel] = _schema
 
-        def _run(self, **kwargs: Any) -> str:
+        def _run(self, **kwargs: Any) -> Any:
             _verify_required_scope()
             return _func(**kwargs)
+
+        async def _arun(self, **kwargs: Any) -> Any:
+            import asyncio
+            import inspect
+
+            await asyncio.to_thread(_verify_required_scope)
+            if inspect.iscoroutinefunction(_func):
+                return await _func(**kwargs)
+            return await asyncio.to_thread(_func, **kwargs)
 
     return _GrantexTool()
 

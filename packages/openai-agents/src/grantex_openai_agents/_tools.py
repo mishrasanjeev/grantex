@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import inspect
 from functools import wraps
 from typing import Any, Callable
 
@@ -16,7 +18,7 @@ def create_grantex_tool(
     description: str,
     grant_token: str,
     required_scope: str,
-    func: Callable[..., str],
+    func: Callable[..., Any],
     jwks_uri: str = DEFAULT_JWKS_URI,
     issuer: str | None = None,
     issuer_did: str | None = None,
@@ -30,7 +32,8 @@ def create_grantex_tool(
 
     Uses the ``@function_tool`` decorator from the ``agents`` package to
     register ``func`` as a tool, after verifying that the grant token
-    contains the required scope.
+    contains the required scope. Supports both synchronous and ``async def``
+    tool callables without blocking the event loop on verification.
 
     Raises:
         PermissionError: if the grant token does not contain the required scope.
@@ -68,8 +71,18 @@ def create_grantex_tool(
 
     # Preserve the callable's signature so the Agents SDK can build a strict
     # JSON schema instead of treating the tool as an unbounded **kwargs object.
+    if inspect.iscoroutinefunction(func):
+        @wraps(func)
+        async def _async_wrapper(*args: Any, **kwargs: Any) -> Any:
+            await asyncio.to_thread(_verify_required_scope)
+            return await func(*args, **kwargs)
+
+        _async_wrapper.__name__ = name
+        _async_wrapper.__doc__ = description
+        return function_tool(_async_wrapper)
+
     @wraps(func)
-    def _wrapper(*args: Any, **kwargs: Any) -> str:
+    def _wrapper(*args: Any, **kwargs: Any) -> Any:
         _verify_required_scope()
         return func(*args, **kwargs)
 

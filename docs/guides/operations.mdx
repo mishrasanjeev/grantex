@@ -153,12 +153,24 @@ Default pool settings in `apps/auth-service/src/db/client.ts`:
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `max` | `DATABASE_POOL_MAX` (`3`, valid range `1`–`20`) | Maximum concurrent connections per instance |
+| `max` | `DATABASE_POOL_MAX` (`3`, valid range `1`–`50`) | Maximum concurrent connections per instance |
 | `idle_timeout` | `30` seconds | Closes idle connections after 30 seconds |
 | `connect_timeout` | `10` seconds | Fails fast if opening a connection takes longer than 10 seconds |
 | `max_lifetime` | `1800` seconds (30 minutes) | Recycles long-lived connections every 30 minutes |
+| `statement_timeout` | `DATABASE_STATEMENT_TIMEOUT_MS` (`15000` ms) | Per-query server-side timeout so runaway SQL cannot pin pool connections |
+| `lock_timeout` | `DATABASE_LOCK_TIMEOUT_MS` (`5000` ms) | Fails fast on row/advisory lock contention |
+| `idle_in_transaction_session_timeout` | `DATABASE_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS` (`30000` ms) | Reclaims abandoned open transactions automatically |
 
 Size `DATABASE_POOL_MAX` against your PostgreSQL `max_connections` across maximum replicas plus rolling-deploy overlap. When `REGISTRY_STATUS_RECONCILIATION_ENABLED=true`, `DATABASE_POOL_MAX` must be at least `2` (one connection holds the advisory lock while queries execute on another).
+
+### Separating API replicas from background workers (`GRANTEX_WORKER_MODE`)
+
+By default, `GRANTEX_WORKER_MODE=all` runs both the HTTP API and all periodic background workers in a single process. For autoscaled deployments (such as Cloud Run with `--max-instances=5`), split the roles into two deployments using the same image so background loops do not contend for API database connections or duplicate polling across replicas:
+
+| Deployment | `GRANTEX_WORKER_MODE` | Recommended Cloud Run / Pod Sizing | Notes |
+|------------|-----------------------|------------------------------------|-------|
+| **API service** | `api` | `--concurrency=40`, `--max-instances=5`, `DATABASE_POOL_MAX=10`, `--timeout=300` | Serves all HTTP/SSE/WebSocket routes without running background pollers (`5 × 10 = 50` max DB connections). |
+| **Worker service** | `worker` | `--min-instances=1`, `--max-instances=1`, `DATABASE_POOL_MAX=4` | Runs all background workers plus lightweight `/livez` and `/health` probes without exposing public API routes. |
 
 ### Monitoring connections
 

@@ -77,3 +77,30 @@ def test_get_tool_scopes_returns_scp_list() -> None:
 def test_get_tool_scopes_empty_token() -> None:
     scopes = get_tool_scopes(TOKEN_EMPTY)
     assert scopes == []
+
+
+def test_tool_arun_supports_async_and_sync_funcs() -> None:
+    import asyncio
+
+    async def async_fetch(url: str) -> str:
+        await asyncio.sleep(0)
+        return f"crewai-async:{url}"
+
+    async_tool = create_grantex_tool(
+        name="fetch_async",
+        description="Fetch asynchronously.",
+        grant_token=TOKEN_WITH_READ,
+        required_scope="data:read",
+        func=async_fetch,
+    )
+    assert asyncio.run(async_tool._arun(url="https://example.com")) == "crewai-async:https://example.com"
+
+    sync_tool = create_grantex_tool(
+        name="fetch_sync",
+        description="Fetch synchronously.",
+        grant_token=TOKEN_WITH_READ,
+        required_scope="data:read",
+        func=lambda url: f"crewai-sync:{url}",
+    )
+    assert asyncio.run(sync_tool._arun(url="https://example.com")) == "crewai-sync:https://example.com"
+

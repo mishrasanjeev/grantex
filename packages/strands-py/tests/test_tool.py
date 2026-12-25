@@ -315,3 +315,20 @@ def test_scope_violation_error_reports_both_sides() -> None:
     assert isinstance(err, GrantexStrandsError)
     assert (err.required_scope, err.granted_scopes) == ("data:write", ["data:read"])
     assert str(err) == "Grant token is missing required scope 'data:write'. Granted scopes: ['data:read']"
+
+
+def test_async_tool_runs_without_blocking_event_loop(verifier: FakeVerifier) -> None:
+    import asyncio
+    import inspect
+
+    async def fetch_async(**kwargs: Any) -> str:
+        await asyncio.sleep(0)
+        return "strands-async:" + str(kwargs.get("url", ""))
+
+    tool = build(grant_token=READ_WRITE, func=fetch_async)
+    assert inspect.iscoroutinefunction(tool.fn)
+    assert asyncio.run(tool(url="https://merchant.example/catalog")) == (
+        "strands-async:https://merchant.example/catalog"
+    )
+    assert len(verifier.calls) >= 2
+

@@ -95,6 +95,16 @@ export function parsePolicyBackend(value: string): PolicyBackendName {
   return value as PolicyBackendName;
 }
 
+const WORKER_MODES = ['api', 'worker', 'all'] as const;
+export type WorkerMode = (typeof WORKER_MODES)[number];
+
+export function parseWorkerMode(value: string): WorkerMode {
+  if (!(WORKER_MODES as readonly string[]).includes(value)) {
+    throw new Error(`GRANTEX_WORKER_MODE must be one of: ${WORKER_MODES.join(', ')}`);
+  }
+  return value as WorkerMode;
+}
+
 function isHttpUrl(value: string): boolean {
   try {
     const parsed = new URL(value);
@@ -116,6 +126,7 @@ function isValidVaultEncryptionKey(value: string): boolean {
 export const config = {
   port: integerSetting('PORT', '3001', 1, 65_535),
   host: optional('HOST', '0.0.0.0'),
+  workerMode: parseWorkerMode(optional('GRANTEX_WORKER_MODE', 'all')),
   trustProxy: parseTrustProxySetting(process.env['TRUST_PROXY']),
   databaseUrl: required('DATABASE_URL'),
   databasePoolMax: integerSetting('DATABASE_POOL_MAX', '3', 1, 50),

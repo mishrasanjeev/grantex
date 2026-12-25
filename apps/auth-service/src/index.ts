@@ -44,8 +44,40 @@ import {
   startDpdpBreachDeadlineWorker,
   stopDpdpBreachDeadlineWorker,
 } from './workers/dpdpBreachDeadlines.js';
+import Fastify from 'fastify';
 import { closeSql } from './db/client.js';
 import { closeRedis } from './redis/client.js';
+
+async function buildWorkerHealthApp(
+  sql: ReturnType<typeof getSql>,
+  redis: ReturnType<typeof getRedis>,
+) {
+  const app = Fastify({ logger: true });
+  app.get('/livez', async () => ({ status: 'alive', mode: 'worker' }));
+  app.get('/health', async (_req, reply) => {
+    let dbOk = false;
+    let redisOk = false;
+    try {
+      await sql`SELECT 1`;
+      dbOk = true;
+    } catch {
+      dbOk = false;
+    }
+    try {
+      redisOk = (await redis.ping()) === 'PONG';
+    } catch {
+      redisOk = false;
+    }
+    const healthy = dbOk && redisOk;
+    return reply.status(healthy ? 200 : 503).send({
+      status: healthy ? 'healthy' : 'unhealthy',
+      mode: 'worker',
+      database: dbOk ? 'ok' : 'error',
+      redis: redisOk ? 'ok' : 'error',
+    });
+  });
+  return app;
+}
 
 async function main() {
   // State the licence terms first, so they appear even if startup fails.
@@ -114,7 +146,10 @@ async function main() {
     }
   }
 
-  const app = await buildApp();
+  const runApi = config.workerMode === 'all' || config.workerMode === 'api';
+  const runWorkers = config.workerMode === 'all' || config.workerMode === 'worker';
+
+  const app = runApi ? await buildApp() : await buildWorkerHealthApp(sql, redis);
 
   try {
     await app.listen({ port: config.port, host: config.host });
@@ -122,39 +157,44 @@ async function main() {
     app.log.error(err);
     process.exit(1);
   }
+  app.log.info({ workerMode: config.workerMode, runApi, runWorkers }, 'Grantex auth-service started');
 
-  // Start background workers after the server is listening
-  startWebhookDeliveryWorker(sql);
-  startAnomalyDetectionWorker(sql);
-  const stopUsageRollup = config.usageMeteringEnabled
-    ? startUsageRollupWorker(sql, redis, newUsageDailyId)
-    : null;
-  // Only while the event bridge is on: it keeps the replay store bounded
-  // without removing a receipt whose delivery could still be replayed.
-  if (eventBridgeSettings().enabled) startEventBridgeReceiptPruneWorker(sql);
-  // Only while the revocation feed is served: it keeps the append-only feed
-  // table bounded (lib/revocation-feed/settings.ts).
-  if (revocationFeedSettings().enabled) startRevocationFeedPruneWorker(sql);
-  // Rereads issuers' status lists for accepted registry attestations before
-  // each read goes stale; a stale read stops counting toward a trust level.
-  // With reconciliation on, its worker does that one fetch per list and
-  // also cascades to the acceptance lists and the bound grants.
-  if (config.registryStatusReconciliationEnabled) startRegistryStatusReconciliationWorker(sql);
-  else startRegistryIssuerStatusRecheckWorker(sql);
-  if (config.commerceReconciliationWorkerEnabled) {
-    startCommercePaymentReconciliationWorker(sql, {
-      intervalMs: config.commerceReconciliationIntervalMs,
-      limit: config.commerceReconciliationLimit,
-    });
+  // Start background workers only when workerMode is 'all' or 'worker' so
+  // autoscaled API replicas (GRANTEX_WORKER_MODE=api) do not duplicate polling loops.
+  let stopUsageRollup: (() => void) | null = null;
+  if (runWorkers) {
+    startWebhookDeliveryWorker(sql);
+    startAnomalyDetectionWorker(sql);
+    stopUsageRollup = config.usageMeteringEnabled
+      ? startUsageRollupWorker(sql, redis, newUsageDailyId)
+      : null;
+    // Only while the event bridge is on: it keeps the replay store bounded
+    // without removing a receipt whose delivery could still be replayed.
+    if (eventBridgeSettings().enabled) startEventBridgeReceiptPruneWorker(sql);
+    // Only while the revocation feed is served: it keeps the append-only feed
+    // table bounded (lib/revocation-feed/settings.ts).
+    if (revocationFeedSettings().enabled) startRevocationFeedPruneWorker(sql);
+    // Rereads issuers' status lists for accepted registry attestations before
+    // each read goes stale; a stale read stops counting toward a trust level.
+    // With reconciliation on, its worker does that one fetch per list and
+    // also cascades to the acceptance lists and the bound grants.
+    if (config.registryStatusReconciliationEnabled) startRegistryStatusReconciliationWorker(sql);
+    else startRegistryIssuerStatusRecheckWorker(sql);
+    if (config.commerceReconciliationWorkerEnabled) {
+      startCommercePaymentReconciliationWorker(sql, {
+        intervalMs: config.commerceReconciliationIntervalMs,
+        limit: config.commerceReconciliationLimit,
+      });
+    }
+
+    // Marks DPDP consent records past processing_expires_at expired (and, with
+    // DPDP_CONSENT_EXPIRY_REVOKES_GRANT=true, revokes their grants). Off unless
+    // DPDP_CONSENT_EXPIRY_ENABLED=true.
+    if (config.dpdpConsentExpiryEnabled) startDpdpConsentExpiryWorker(sql);
+    // Emits dpdp.breach.board_report_due before and after a recorded breach's
+    // 72-hour Board deadline. Off unless DPDP_BREACH_DEADLINE_ALERTS_ENABLED=true.
+    if (config.dpdpBreachDeadlineAlertsEnabled) startDpdpBreachDeadlineWorker(sql);
   }
-
-  // Marks DPDP consent records past processing_expires_at expired (and, with
-  // DPDP_CONSENT_EXPIRY_REVOKES_GRANT=true, revokes their grants). Off unless
-  // DPDP_CONSENT_EXPIRY_ENABLED=true.
-  if (config.dpdpConsentExpiryEnabled) startDpdpConsentExpiryWorker(sql);
-  // Emits dpdp.breach.board_report_due before and after a recorded breach's
-  // 72-hour Board deadline. Off unless DPDP_BREACH_DEADLINE_ALERTS_ENABLED=true.
-  if (config.dpdpBreachDeadlineAlertsEnabled) startDpdpBreachDeadlineWorker(sql);
 
   // Graceful shutdown: single-flight guard, stop workers and timers, close HTTP/SSE/WS,
   // flush tracing, then close Redis and SQL pools with a hard deadline fallback.
@@ -170,16 +210,18 @@ async function main() {
 
     app.log.info(`Received ${signal}, shutting down gracefully...`);
     stopKeyReload();
-    stopWebhookDeliveryWorker();
-    stopAnomalyDetectionWorker();
-    stopUsageRollup?.();
-    stopEventBridgeReceiptPruneWorker();
-    stopRevocationFeedPruneWorker();
-    stopCommercePaymentReconciliationWorker();
-    stopDpdpConsentExpiryWorker();
-    stopDpdpBreachDeadlineWorker();
-    stopRegistryIssuerStatusRecheckWorker();
-    stopRegistryStatusReconciliationWorker();
+    if (runWorkers) {
+      stopWebhookDeliveryWorker();
+      stopAnomalyDetectionWorker();
+      stopUsageRollup?.();
+      stopEventBridgeReceiptPruneWorker();
+      stopRevocationFeedPruneWorker();
+      stopCommercePaymentReconciliationWorker();
+      stopDpdpConsentExpiryWorker();
+      stopDpdpBreachDeadlineWorker();
+      stopRegistryIssuerStatusRecheckWorker();
+      stopRegistryStatusReconciliationWorker();
+    }
 
     let exitCode = 0;
     try {
