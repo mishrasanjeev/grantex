@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Timeout, Idempotency & Async Resilience (Wave 1)
+- **Breaking default flip (`auth-service`):** `BUDGET_DEBIT_IDEMPOTENCY_ENABLED` now defaults to `true` (migration `139_budget_debit_idempotency.sql` is live; callers without `Idempotency-Key` keep legacy behavior while SDK retries with `Idempotency-Key` deduplicate safely). Explicit opt-out: `BUDGET_DEBIT_IDEMPOTENCY_ENABLED=false`.
+- **Auth Service Runtime & Event-Loop Hardening (`apps/auth-service`):**
+  - Add configurable PostgreSQL session timeouts (`DATABASE_STATEMENT_TIMEOUT_MS=15000`, `DATABASE_LOCK_TIMEOUT_MS=5000`, `DATABASE_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=30000`), Fastify `requestTimeout` (`FASTIFY_REQUEST_TIMEOUT_MS=30000`) & `connectionTimeout` (`FASTIFY_CONNECTION_TIMEOUT_MS=10000`), and raise `DATABASE_POOL_MAX` ceiling to `50`.
+  - Add SSE `writableLength` backpressure eviction (`256 KiB`) to `GET /v1/events/stream`.
+  - Add async non-blocking libuv zlib status-list codecs (`encodeTokenStatusListAsync`, `decodeTokenStatusListAsync`, `encodeBitstringStatusListAsync`, `decodeBitstringStatusListAsync`) with single-flight signing coalescing on registry and OACP status lists.
+  - Replace single-slot Plural OAuth token cache with a bounded per-key cache + single-flight coalescing + 401 eviction retry.
+  - Bound `safeFetch` DNS resolution against caller `AbortSignal` and a 5s DNS timeout while preserving DNS pinning (`agent: false`).
+- **SDK Retry & Timeout Hardening (`@grantex/sdk`, `grantex`, `grantex-go`):**
+  - Disable unsafe automatic retries on non-idempotent POST routes lacking idempotency keys (`/v1/authorize`, `/v1/decisions/requests`, `/v1/decisions/requests/:id/grants`, `/v1/decisions/requests/:id/cancel`, `/v1/commerce/passports/exchange`, `/v1/commerce/webhook-sources/:key/rotate-secret`).
+  - Offload synchronous `enforce()` inside Python `wrap_tool` `wrapped_arun` via `asyncio.to_thread` so async agent loops are not blocked.
+  - Add bounded request timeouts (`30s` default) and redirect rejection to `OAuthAgentClient`, `PrincipalPrepaidWalletClient`, `DeveloperPrepaidWalletPolicyClient`, and Go `jwk.Cache`, plus TTL/size pruning for `OAuthAgentClient` state maps.
+
 ### SDK Parity, CLI Fixes, DPDP Breach Register & Package Hygiene
 - **TypeScript SDK (`@grantex/sdk` `0.10.0`) & Python SDK (`grantex` `0.9.0`):**
   - Add `RegistryClient` (`lookupOrg`, `listTrustRecords`, `listOrgs`, `getOrg`, `registerOrg`, `verifyDns`, `verifyOrgDns`), `ConsentBundlesClient` (`create`, `list`, `get`, `getAudit`, `getRevocationStatus`, `refresh`, `revoke`, `offlineAuditSync`), and `EmergencyStopClient` (`stop`, `unfreeze`, `list`).

@@ -104,6 +104,8 @@ export async function buildApp(opts: AppOptions = {}) {
     logger: opts.logger ?? defaultLoggerOptions(),
     trustProxy: resolveFastifyTrustProxy(opts.trustProxy ?? config.trustProxy),
     bodyLimit: 1_048_576,
+    requestTimeout: config.fastifyRequestTimeoutMs,
+    connectionTimeout: config.fastifyConnectionTimeoutMs,
     genReqId: () => randomUUID(),
   });
 

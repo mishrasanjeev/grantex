@@ -22,7 +22,7 @@ import { SignJWT } from 'jose';
 import { getSql, queries, type TxSql } from '../../db/client.js';
 import { config } from '../../config.js';
 import { getKeyPair } from '../crypto.js';
-import { TOKEN_STATUS, encodeTokenStatusList, type StatusEntry } from '../registry/status-list-codec.js';
+import { TOKEN_STATUS, encodeTokenStatusListAsync, type StatusEntry } from '../registry/status-list-codec.js';
 import { newOacpStatusListId } from './ids.js';
 import { isOacpStatusUriAllowed } from './oacp-jws.js';
 
@@ -244,11 +244,13 @@ export interface SignedOacpStatusList {
 }
 
 const signedCache = new Map<string, { key: string; signed: SignedOacpStatusList }>();
+const oacpSignInFlight = new Map<string, Promise<SignedOacpStatusList>>();
 const MAX_CACHED_LISTS = 256;
 
 /** Forget signed lists (tests). */
 export function resetOacpStatusCache(): void {
   signedCache.clear();
+  oacpSignInFlight.clear();
 }
 
 /**
@@ -269,31 +271,43 @@ export async function signOacpStatusList(snapshot: OacpStatusSnapshot, now: Date
   const cached = signedCache.get(snapshot.listId);
   if (cached && cached.key === cacheKey) return cached.signed;
 
-  const token = await new SignJWT({
-    iss: config.jwtIssuer,
-    sub: snapshot.uri,
-    iat,
-    exp,
-    ttl: OACP_STATUS_LIST_TTL_SECONDS,
-    status_list: {
-      bits: TSL_BITS,
-      lst: encodeTokenStatusList(snapshot.entries, { bits: TSL_BITS, size: snapshot.capacity }),
-    },
-  })
-    .setProtectedHeader({ alg, kid, typ: 'statuslist+jwt' })
-    .sign(privateKey);
-  const signed: SignedOacpStatusList = {
-    token,
-    etag: `W/"${createHash('sha256').update(token.slice(0, token.lastIndexOf('.'))).digest('base64url').slice(0, 32)}"`,
-    ttlSeconds: OACP_STATUS_LIST_TTL_SECONDS,
-    iat,
-    exp,
-  };
-  signedCache.delete(snapshot.listId);
-  if (signedCache.size >= MAX_CACHED_LISTS) {
-    const oldest = signedCache.keys().next().value;
-    if (oldest !== undefined) signedCache.delete(oldest);
-  }
-  signedCache.set(snapshot.listId, { key: cacheKey, signed });
-  return signed;
+  const flightKey = `${snapshot.listId}|${cacheKey}`;
+  const existingFlight = oacpSignInFlight.get(flightKey);
+  if (existingFlight) return existingFlight;
+
+  const work = (async (): Promise<SignedOacpStatusList> => {
+    const lst = await encodeTokenStatusListAsync(snapshot.entries, { bits: TSL_BITS, size: snapshot.capacity });
+    const token = await new SignJWT({
+      iss: config.jwtIssuer,
+      sub: snapshot.uri,
+      iat,
+      exp,
+      ttl: OACP_STATUS_LIST_TTL_SECONDS,
+      status_list: {
+        bits: TSL_BITS,
+        lst,
+      },
+    })
+      .setProtectedHeader({ alg, kid, typ: 'statuslist+jwt' })
+      .sign(privateKey);
+    const signed: SignedOacpStatusList = {
+      token,
+      etag: `W/"${createHash('sha256').update(token.slice(0, token.lastIndexOf('.'))).digest('base64url').slice(0, 32)}"`,
+      ttlSeconds: OACP_STATUS_LIST_TTL_SECONDS,
+      iat,
+      exp,
+    };
+    signedCache.delete(snapshot.listId);
+    if (signedCache.size >= MAX_CACHED_LISTS) {
+      const oldest = signedCache.keys().next().value;
+      if (oldest !== undefined) signedCache.delete(oldest);
+    }
+    signedCache.set(snapshot.listId, { key: cacheKey, signed });
+    return signed;
+  })().finally(() => {
+    oacpSignInFlight.delete(flightKey);
+  });
+
+  oacpSignInFlight.set(flightKey, work);
+  return work;
 }

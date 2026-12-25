@@ -22,9 +22,14 @@ function seedReplay(hash = requestHash) {
   }]);
 }
 
-describe('budget debit idempotency opt-in', () => {
-  it.each([undefined, '', 'false', 'TRUE', '1'])('is disabled unless exactly true (%j)', (value) => {
+describe('budget debit idempotency default-on with opt-out', () => {
+  it.each([undefined, '', 'true', '1'])('is enabled by default unless explicitly set to false (%j)', (value) => {
     vi.stubEnv('BUDGET_DEBIT_IDEMPOTENCY_ENABLED', value);
+    expect(config.budgetDebitIdempotencyEnabled).toBe(true);
+  });
+
+  it('can be explicitly opted out with BUDGET_DEBIT_IDEMPOTENCY_ENABLED=false', () => {
+    vi.stubEnv('BUDGET_DEBIT_IDEMPOTENCY_ENABLED', 'false');
     expect(config.budgetDebitIdempotencyEnabled).toBe(false);
   });
 

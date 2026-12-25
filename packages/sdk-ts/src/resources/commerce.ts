@@ -389,7 +389,7 @@ export class CommerceClient {
   }
 
   exchangeConsentForPassport(params: CommerceConsentExchangeParams): Promise<CommerceDataResponse> {
-    return this.#http.post<CommerceDataResponse>('/v1/commerce/passports/exchange', params);
+    return this.#http.post<CommerceDataResponse>('/v1/commerce/passports/exchange', params, { retry: false });
   }
 
   listPassports(): Promise<CommerceListResponse> {
@@ -507,6 +507,8 @@ export class CommerceClient {
   rotateWebhookSourceSecret(sourceKey: string): Promise<CommerceDataResponse> {
     return this.#http.post<CommerceDataResponse>(
       `/v1/commerce/webhook-sources/${encodeURIComponent(sourceKey)}/rotate-secret`,
+      undefined,
+      { retry: false },
     );
   }
 

@@ -21,7 +21,13 @@
  * attestation is accepted must never read "not set" out of a list it could
  * not decode.
  */
-import { deflateSync, gunzipSync, gzipSync, inflateSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { deflate, deflateSync, gunzip, gunzipSync, gzip, gzipSync, inflate, inflateSync } from 'node:zlib';
+
+const deflateAsync = promisify(deflate);
+const inflateAsync = promisify(inflate);
+const gzipAsync = promisify(gzip);
+const gunzipAsync = promisify(gunzip);
 
 /** draft-ietf-oauth-status-list-21 §7.1 status type values. */
 export const TOKEN_STATUS = Object.freeze({ VALID: 0x00, INVALID: 0x01, SUSPENDED: 0x02 } as const);
@@ -71,14 +77,10 @@ function assertBits(bits: number): asserts bits is TokenStatusBits {
   }
 }
 
-/**
- * Build `lst` (draft-ietf-oauth-status-list-21 §4.1, §4.2) for `size`
- * entries of `bits` each. Entries not given are 0x00 VALID (§13.3).
- */
-export function encodeTokenStatusList(
+function packTokenStatusBytes(
   entries: Iterable<StatusEntry>,
   options: { bits: TokenStatusBits; size: number },
-): string {
+): Buffer {
   const { bits, size } = options;
   assertBits(bits);
   if (!Number.isInteger(size) || size <= 0) throw new StatusListCodecError(`size must be a positive integer, not ${size}`);
@@ -95,8 +97,45 @@ export function encodeTokenStatusList(
     // §4.1 step 3: blocks are packed from the least significant bit.
     bytes[byte] = (bytes[byte]! & ~(max << shift)) | (status << shift);
   }
+  return bytes;
+}
+
+function wrapDecodedTokenStatus(bits: TokenStatusBits, bytes: Buffer): DecodedTokenStatusList {
+  const perByte = 8 / bits;
+  const size = bytes.length * perByte;
+  const max = (1 << bits) - 1;
+  return {
+    bits,
+    size,
+    statusAt(idx: number): number {
+      assertIndex(idx, size);
+      const byte = bytes[Math.floor(idx / perByte)]!;
+      return (byte >> ((idx % perByte) * bits)) & max;
+    },
+  };
+}
+
+/**
+ * Build `lst` (draft-ietf-oauth-status-list-21 §4.1, §4.2) for `size`
+ * entries of `bits` each. Entries not given are 0x00 VALID (§13.3).
+ */
+export function encodeTokenStatusList(
+  entries: Iterable<StatusEntry>,
+  options: { bits: TokenStatusBits; size: number },
+): string {
+  const bytes = packTokenStatusBytes(entries, options);
   // §4.1 step 4: DEFLATE with the ZLIB format, highest compression level.
   return deflateSync(bytes, { level: 9 }).toString('base64url');
+}
+
+/** Async non-blocking variant of `encodeTokenStatusList` running zlib on libuv's thread pool. */
+export async function encodeTokenStatusListAsync(
+  entries: Iterable<StatusEntry>,
+  options: { bits: TokenStatusBits; size: number },
+): Promise<string> {
+  const bytes = packTokenStatusBytes(entries, options);
+  const compressed = await deflateAsync(bytes, { level: 9 });
+  return compressed.toString('base64url');
 }
 
 export interface DecodedTokenStatusList {
@@ -121,25 +160,28 @@ export function decodeTokenStatusList(statusList: { bits: number; lst: string })
   } catch (err) {
     throw new StatusListCodecError(`lst is not ZLIB data: ${(err as Error).message}`);
   }
-  const perByte = 8 / bits;
-  const size = bytes.length * perByte;
-  const max = (1 << bits) - 1;
-  return {
-    bits,
-    size,
-    statusAt(idx: number): number {
-      assertIndex(idx, size);
-      const byte = bytes[Math.floor(idx / perByte)]!;
-      return (byte >> ((idx % perByte) * bits)) & max;
-    },
-  };
+  return wrapDecodedTokenStatus(bits, bytes);
 }
 
-/**
- * Build `encodedList` (Bitstring Status List v1.0 §2.2, §3.3) of `length`
- * one-bit entries with the given indices set.
- */
-export function encodeBitstringStatusList(setIndices: Iterable<number>, length: number): string {
+/** Async non-blocking variant of `decodeTokenStatusList` running zlib on libuv's thread pool. */
+export async function decodeTokenStatusListAsync(
+  statusList: { bits: number; lst: string },
+): Promise<DecodedTokenStatusList> {
+  const { bits, lst } = statusList;
+  assertBits(bits);
+  if (typeof lst !== 'string' || !/^[A-Za-z0-9_-]+$/.test(lst)) {
+    throw new StatusListCodecError('lst must be a base64url string');
+  }
+  let bytes: Buffer;
+  try {
+    bytes = await inflateAsync(Buffer.from(lst, 'base64url'), { maxOutputLength: MAX_DECODED_BYTES });
+  } catch (err) {
+    throw new StatusListCodecError(`lst is not ZLIB data: ${(err as Error).message}`);
+  }
+  return wrapDecodedTokenStatus(bits, bytes);
+}
+
+function packBitstringBytes(setIndices: Iterable<number>, length: number): Buffer {
   if (!Number.isInteger(length) || length < BITSTRING_MIN_ENTRIES || length % 8 !== 0) {
     throw new StatusListCodecError(
       `a bitstring status list holds a multiple of 8 and at least ${BITSTRING_MIN_ENTRIES} entries, not ${length}`,
@@ -151,7 +193,38 @@ export function encodeBitstringStatusList(setIndices: Iterable<number>, length: 
     // §2.2: index 0 is the left-most (most significant) bit.
     bytes[idx >> 3] = bytes[idx >> 3]! | (0x80 >> (idx & 7));
   }
+  return bytes;
+}
+
+function wrapDecodedBitstring(bytes: Buffer): DecodedBitstringStatusList {
+  const length = bytes.length * 8;
+  // §3.2 STATUS_LIST_LENGTH_ERROR
+  if (length < BITSTRING_MIN_ENTRIES) {
+    throw new StatusListCodecError(`status list holds ${length} entries, fewer than ${BITSTRING_MIN_ENTRIES}`);
+  }
+  return {
+    length,
+    isSet(idx: number): boolean {
+      assertIndex(idx, length);
+      return (bytes[idx >> 3]! & (0x80 >> (idx & 7))) !== 0;
+    },
+  };
+}
+
+/**
+ * Build `encodedList` (Bitstring Status List v1.0 §2.2, §3.3) of `length`
+ * one-bit entries with the given indices set.
+ */
+export function encodeBitstringStatusList(setIndices: Iterable<number>, length: number): string {
+  const bytes = packBitstringBytes(setIndices, length);
   return MULTIBASE_BASE64URL + gzipSync(bytes, { level: 9 }).toString('base64url');
+}
+
+/** Async non-blocking variant of `encodeBitstringStatusList` running zlib on libuv's thread pool. */
+export async function encodeBitstringStatusListAsync(setIndices: Iterable<number>, length: number): Promise<string> {
+  const bytes = packBitstringBytes(setIndices, length);
+  const compressed = await gzipAsync(bytes, { level: 9 });
+  return MULTIBASE_BASE64URL + compressed.toString('base64url');
 }
 
 export interface DecodedBitstringStatusList {
@@ -173,16 +246,20 @@ export function decodeBitstringStatusList(encodedList: string): DecodedBitstring
   } catch (err) {
     throw new StatusListCodecError(`encodedList is not GZIP data: ${(err as Error).message}`);
   }
-  const length = bytes.length * 8;
-  // §3.2 STATUS_LIST_LENGTH_ERROR
-  if (length < BITSTRING_MIN_ENTRIES) {
-    throw new StatusListCodecError(`status list holds ${length} entries, fewer than ${BITSTRING_MIN_ENTRIES}`);
+  return wrapDecodedBitstring(bytes);
+}
+
+/** Async non-blocking variant of `decodeBitstringStatusList` running zlib on libuv's thread pool. */
+export async function decodeBitstringStatusListAsync(encodedList: string): Promise<DecodedBitstringStatusList> {
+  if (typeof encodedList !== 'string' || !encodedList.startsWith(MULTIBASE_BASE64URL)
+      || !/^[A-Za-z0-9_-]+$/.test(encodedList.slice(1))) {
+    throw new StatusListCodecError('encodedList must be multibase base64url (prefix "u", no padding)');
   }
-  return {
-    length,
-    isSet(idx: number): boolean {
-      assertIndex(idx, length);
-      return (bytes[idx >> 3]! & (0x80 >> (idx & 7))) !== 0;
-    },
-  };
+  let bytes: Buffer;
+  try {
+    bytes = await gunzipAsync(Buffer.from(encodedList.slice(1), 'base64url'), { maxOutputLength: MAX_DECODED_BYTES });
+  } catch (err) {
+    throw new StatusListCodecError(`encodedList is not GZIP data: ${(err as Error).message}`);
+  }
+  return wrapDecodedBitstring(bytes);
 }

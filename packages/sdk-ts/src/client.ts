@@ -454,10 +454,14 @@ export class Grantex {
    */
   authorize(params: AuthorizeParams): Promise<AuthorizationRequest> {
     const { userId, ...rest } = params;
-    return this.#http.post<AuthorizationRequest>('/v1/authorize', {
-      ...rest,
-      principalId: userId,
-    });
+    return this.#http.post<AuthorizationRequest>(
+      '/v1/authorize',
+      {
+        ...rest,
+        principalId: userId,
+      },
+      { retry: false },
+    );
   }
 
   /**

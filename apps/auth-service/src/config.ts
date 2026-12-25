@@ -118,7 +118,12 @@ export const config = {
   host: optional('HOST', '0.0.0.0'),
   trustProxy: parseTrustProxySetting(process.env['TRUST_PROXY']),
   databaseUrl: required('DATABASE_URL'),
-  databasePoolMax: integerSetting('DATABASE_POOL_MAX', '3', 1, 20),
+  databasePoolMax: integerSetting('DATABASE_POOL_MAX', '3', 1, 50),
+  databaseStatementTimeoutMs: integerSetting('DATABASE_STATEMENT_TIMEOUT_MS', '15000', 0, 300_000),
+  databaseLockTimeoutMs: integerSetting('DATABASE_LOCK_TIMEOUT_MS', '5000', 0, 120_000),
+  databaseIdleInTransactionTimeoutMs: integerSetting('DATABASE_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS', '30000', 0, 600_000),
+  fastifyRequestTimeoutMs: integerSetting('FASTIFY_REQUEST_TIMEOUT_MS', '30000', 0, 300_000),
+  fastifyConnectionTimeoutMs: integerSetting('FASTIFY_CONNECTION_TIMEOUT_MS', '10000', 0, 120_000),
   redisUrl: required('REDIS_URL'),
   rsaPrivateKey: process.env['RSA_PRIVATE_KEY'] ?? null,
   // EC P-256 private key (PKCS#8 PEM) for ES256 signing.
@@ -229,7 +234,9 @@ export const config = {
   get portableWebAuthnEvidenceStatusCheckEnabled() { return process.env['PORTABLE_WEBAUTHN_EVIDENCE_STATUS_CHECK_ENABLED'] === 'true'; },
   get irregularityResponsePolicyEnabled() { return process.env['IRREGULARITY_RESPONSE_POLICY_ENABLED'] === 'true'; },
   get irregularityCascadeRevocationEnabled() { return process.env['IRREGULARITY_CASCADE_REVOCATION_ENABLED'] === 'true'; },
-  get budgetDebitIdempotencyEnabled() { return process.env['BUDGET_DEBIT_IDEMPOTENCY_ENABLED'] === 'true'; },
+  // Default on (migration 139 is live; all Grantex SDKs send Idempotency-Key
+  // and retry on network timeout). Explicit opt-out: BUDGET_DEBIT_IDEMPOTENCY_ENABLED=false.
+  get budgetDebitIdempotencyEnabled() { return process.env['BUDGET_DEBIT_IDEMPOTENCY_ENABLED'] !== 'false'; },
   // Require subscription status in ('active', 'trialing') before granting paid
   // plan entitlements; off by default so existing deployments can audit
   // subscription statuses before enabling.

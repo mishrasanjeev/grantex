@@ -132,7 +132,7 @@ func (s *CommerceService) CreateConsentRequest(ctx context.Context, params Comme
 }
 
 func (s *CommerceService) ExchangeConsentForPassport(ctx context.Context, params CommerceRecord) (*CommerceDataResponse, error) {
-	return unmarshal[CommerceDataResponse](s.http.post(ctx, "/v1/commerce/passports/exchange", params))
+	return unmarshal[CommerceDataResponse](s.http.postNoRetry(ctx, "/v1/commerce/passports/exchange", params))
 }
 
 func (s *CommerceService) ListPassports(ctx context.Context) (*CommerceListResponse, error) {
@@ -216,7 +216,7 @@ func (s *CommerceService) UpdateWebhookSource(ctx context.Context, sourceKey str
 }
 
 func (s *CommerceService) RotateWebhookSourceSecret(ctx context.Context, sourceKey string) (*CommerceDataResponse, error) {
-	return unmarshal[CommerceDataResponse](s.http.post(ctx, "/v1/commerce/webhook-sources/"+url.PathEscape(sourceKey)+"/rotate-secret", nil))
+	return unmarshal[CommerceDataResponse](s.http.postNoRetry(ctx, "/v1/commerce/webhook-sources/"+url.PathEscape(sourceKey)+"/rotate-secret", nil))
 }
 
 func (s *CommerceService) GetOpsHealth(ctx context.Context, params map[string]string) (*CommerceRecord, error) {

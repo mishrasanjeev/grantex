@@ -75,7 +75,7 @@ func (s *DecisionsService) SetCaseVersion(ctx context.Context, caseID, caseVersi
 
 // CreateRequest creates a decision request for human approval (POST /v1/decisions/requests).
 func (s *DecisionsService) CreateRequest(ctx context.Context, params CreateDecisionRequestParams) (map[string]interface{}, error) {
-	res, err := unmarshal[map[string]interface{}](s.http.post(ctx, "/v1/decisions/requests", params))
+	res, err := unmarshal[map[string]interface{}](s.http.postNoRetry(ctx, "/v1/decisions/requests", params))
 	if err != nil || res == nil {
 		return nil, err
 	}

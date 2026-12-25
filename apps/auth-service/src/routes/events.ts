@@ -5,6 +5,7 @@ import { getRedis } from '../redis/client.js';
 const MAX_CONNECTIONS_PER_DEV = 5;
 const KEEPALIVE_INTERVAL_MS = 30_000;
 const CONN_COUNTER_TTL_SECONDS = 300;
+const MAX_SSE_BACKPRESSURE_BYTES = 262_144;
 
 type EventListener = (message: string) => void;
 
@@ -190,6 +191,10 @@ export async function eventsRoutes(app: FastifyInstance): Promise<void> {
           void closeStream();
           return;
         }
+        if ((reply.raw.writableLength ?? 0) > MAX_SSE_BACKPRESSURE_BYTES) {
+          void closeStream();
+          return;
+        }
         if (filterTypes) {
           try {
             const parsed = JSON.parse(message) as { type?: string };
@@ -225,7 +230,12 @@ export async function eventsRoutes(app: FastifyInstance): Promise<void> {
     activeClosers.add(closeStream);
 
     keepalive = setInterval(() => {
-      if (closed || reply.raw.destroyed || reply.raw.writableEnded) {
+      if (
+        closed
+        || reply.raw.destroyed
+        || reply.raw.writableEnded
+        || (reply.raw.writableLength ?? 0) > MAX_SSE_BACKPRESSURE_BYTES
+      ) {
         void closeStream();
         return;
       }
@@ -310,6 +320,10 @@ export async function eventsRoutes(app: FastifyInstance): Promise<void> {
             const parsed = JSON.parse(message) as { type?: string };
             if (parsed.type && !filterTypes.includes(parsed.type)) return;
           } catch { /* forward unparseable messages */ }
+        }
+        if (typeof socket.bufferedAmount === 'number' && socket.bufferedAmount > MAX_SSE_BACKPRESSURE_BYTES) {
+          void closeSocket();
+          return;
         }
         try {
           socket.send(message);

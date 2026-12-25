@@ -108,7 +108,11 @@ export class DecisionsClient {
 
   /** Ask a person to decide one semantic action. Idempotent while the request is open. */
   createRequest(params: CreateDecisionRequestParams): Promise<Record<string, unknown>> {
-    return this.#http.post('/v1/decisions/requests', strip({ ...params, action: parseDecisionAction(params.action) }));
+    return this.#http.post(
+      '/v1/decisions/requests',
+      strip({ ...params, action: parseDecisionAction(params.action) }),
+      { retry: false },
+    );
   }
 
   /**
@@ -129,11 +133,19 @@ export class DecisionsClient {
    * recorded in the audit chain.
    */
   getGrants(requestId: string, grantToken: string): Promise<Record<string, unknown>> {
-    return this.#http.post(`/v1/decisions/requests/${encodeURIComponent(requestId)}/grants`, { grantToken });
+    return this.#http.post(
+      `/v1/decisions/requests/${encodeURIComponent(requestId)}/grants`,
+      { grantToken },
+      { retry: false },
+    );
   }
 
   cancelRequest(requestId: string): Promise<Record<string, unknown>> {
-    return this.#http.post(`/v1/decisions/requests/${encodeURIComponent(requestId)}/cancel`);
+    return this.#http.post(
+      `/v1/decisions/requests/${encodeURIComponent(requestId)}/cancel`,
+      undefined,
+      { retry: false },
+    );
   }
 
   /**
