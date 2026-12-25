@@ -10,7 +10,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.21.0",
     "@grantex/anthropic": "^0.1.2",
-    "@grantex/sdk": "^0.9.0"
+    "@grantex/sdk": "^0.10.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
