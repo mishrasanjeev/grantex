@@ -7,16 +7,16 @@
     "start": "npx tsx src/index.ts"
   },
   "dependencies": {
-    "@ai-sdk/openai": "^4.0.130",
-    "@grantex/sdk": "^0.9.0",
-    "@grantex/vercel-ai": "^0.1.7",
-    "ai": "^7.1.5",
+    "@ai-sdk/openai": "^4.0.144",
+    "@grantex/sdk": "^0.10.0",
+    "@grantex/vercel-ai": "^0.1.8",
+    "ai": "^7.1.17",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "tsx": "^4.23.16",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "author": {
     "name": "Sanjeev Kumar",

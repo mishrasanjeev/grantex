@@ -8,14 +8,14 @@
     "start": "npx tsx src/index.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.21.0",
-    "@grantex/anthropic": "^0.1.2",
-    "@grantex/sdk": "^0.9.0"
+    "@anthropic-ai/sdk": "^1.24.0",
+    "@grantex/anthropic": "^0.1.3",
+    "@grantex/sdk": "^0.10.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "tsx": "^4.23.16",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "author": {
     "name": "Sanjeev Kumar",
