@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@grantex/sdk": "^0.9.0",
-    "@grantex/x402": "^0.4.1",
+    "@grantex/x402": "^0.4.2",
     "jose": "^6.3.1",
     "tsx": "^4.23.16"
   },
