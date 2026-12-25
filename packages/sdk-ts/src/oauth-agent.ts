@@ -39,6 +39,21 @@ export interface OAuthAgentClientOptions {
   privateKey?: CryptoKey;
   publicJwk?: JWK;
   allowInsecureLoopback?: boolean;
+  /** HTTP request timeout in milliseconds (default 30_000). */
+  timeoutMs?: number;
+}
+
+const DEFAULT_OAUTH_AGENT_TIMEOUT_MS = 30_000;
+const PENDING_STATE_TTL_MS = 10 * 60_000;
+const MAX_PENDING_STATES = 1024;
+const MAX_REFRESH_RETRY_KEYS = 1024;
+
+function buildTimedSignal(timeoutMs: number, callerSignal?: AbortSignal | null): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (!callerSignal) return timeoutSignal;
+  return typeof AbortSignal.any === 'function'
+    ? AbortSignal.any([callerSignal, timeoutSignal])
+    : callerSignal;
 }
 
 export interface OAuthAgentKeyPair {
@@ -95,6 +110,7 @@ interface PendingState {
   redirectUri: string;
   issuer: string;
   consumed: boolean;
+  expiresAt: number;
 }
 
 export class OAuthAgentClient {
@@ -107,6 +123,7 @@ export class OAuthAgentClient {
 
   readonly #privateKey: CryptoKey;
   readonly #allowInsecureLoopback: boolean;
+  readonly #timeoutMs: number;
   readonly #pending = new Map<string, PendingState>();
   readonly #refreshRetryKeys = new Map<string, { key: string; expiresAt: number }>();
 
@@ -119,6 +136,7 @@ export class OAuthAgentClient {
     publicJwk: JWK;
     keyThumbprint: string;
     allowInsecureLoopback: boolean;
+    timeoutMs: number;
   }) {
     this.metadata = options.metadata;
     this.clientId = options.clientId;
@@ -126,6 +144,7 @@ export class OAuthAgentClient {
     this.resource = options.resource;
     this.#privateKey = options.privateKey;
     this.#allowInsecureLoopback = options.allowInsecureLoopback;
+    this.#timeoutMs = options.timeoutMs;
     this.publicJwk = options.publicJwk;
     this.keyThumbprint = options.keyThumbprint;
   }
@@ -133,6 +152,7 @@ export class OAuthAgentClient {
   static async create(options: OAuthAgentClientOptions): Promise<OAuthAgentClient> {
     const expectedIssuer = options.issuer;
     const allowInsecureLoopback = options.allowInsecureLoopback === true;
+    const timeoutMs = options.timeoutMs ?? DEFAULT_OAUTH_AGENT_TIMEOUT_MS;
     assertSecureEndpoint(expectedIssuer, allowInsecureLoopback);
     const issuerUrl = new URL(expectedIssuer);
     if (issuerUrl.search || issuerUrl.hash) {
@@ -145,7 +165,11 @@ export class OAuthAgentClient {
     }
     const metadataUrl = authorizationServerMetadataUrl(expectedIssuer);
     assertSecureEndpoint(metadataUrl, options.allowInsecureLoopback === true);
-    const response = await fetch(metadataUrl, { headers: { Accept: 'application/json' } });
+    const response = await fetch(metadataUrl, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(timeoutMs),
+      redirect: 'error',
+    });
     if (!response.ok) throw new Error(`Authorization-server metadata request failed with HTTP ${response.status}`);
     const metadata = response.json() as Promise<OAuthAuthorizationServerMetadata>;
     const validatedMetadata = validateMetadata(await metadata, expectedIssuer, allowInsecureLoopback);
@@ -171,6 +195,7 @@ export class OAuthAgentClient {
       publicJwk,
       keyThumbprint,
       allowInsecureLoopback,
+      timeoutMs,
     });
   }
 
@@ -211,13 +236,25 @@ export class OAuthAgentClient {
         DPoP: proof,
       },
       body: params,
+      signal: buildTimedSignal(this.#timeoutMs),
+      redirect: 'error',
     });
     const result = await oauthJson<{ request_uri: string; expires_in: number }>(response);
+    const now = Date.now();
+    for (const [k, v] of this.#pending) {
+      if (v.consumed || v.expiresAt <= now) this.#pending.delete(k);
+    }
+    while (this.#pending.size >= MAX_PENDING_STATES) {
+      const oldest = this.#pending.keys().next().value;
+      if (oldest === undefined) break;
+      this.#pending.delete(oldest);
+    }
     this.#pending.set(state, {
       codeVerifier: pkce.codeVerifier,
       redirectUri: this.redirectUri,
       issuer: this.metadata.issuer,
       consumed: false,
+      expiresAt: now + Math.max(result.expires_in * 1000, PENDING_STATE_TTL_MS),
     });
     const authorizationUrl = new URL(this.metadata.authorization_endpoint);
     authorizationUrl.searchParams.set('client_id', this.clientId);
@@ -235,7 +272,10 @@ export class OAuthAgentClient {
     const state = callback.searchParams.get('state');
     if (!state) throw new Error('Authorization response is missing state');
     const pending = this.#pending.get(state);
-    if (!pending || pending.consumed) throw new Error('Authorization response state is unknown or already consumed');
+    if (!pending || pending.consumed || pending.expiresAt <= Date.now()) {
+      this.#pending.delete(state);
+      throw new Error('Authorization response state is unknown or already consumed');
+    }
     assertRedirectResponse(callback, pending.redirectUri);
     pending.consumed = true;
     this.#pending.delete(state);
@@ -261,6 +301,14 @@ export class OAuthAgentClient {
     options: OAuthAgentRefreshOptions = {},
   ): Promise<OAuthAgentTokenResponse> {
     const now = Date.now();
+    for (const [k, v] of this.#refreshRetryKeys) {
+      if (v.expiresAt <= now) this.#refreshRetryKeys.delete(k);
+    }
+    while (this.#refreshRetryKeys.size >= MAX_REFRESH_RETRY_KEYS) {
+      const oldest = this.#refreshRetryKeys.keys().next().value;
+      if (oldest === undefined) break;
+      this.#refreshRetryKeys.delete(oldest);
+    }
     const cached = this.#refreshRetryKeys.get(refreshToken);
     const idempotencyKey = options.idempotencyKey
       ?? (cached && cached.expiresAt > now ? cached.key : randomUUID());
@@ -298,6 +346,8 @@ export class OAuthAgentClient {
         DPoP: proof,
       },
       body: params,
+      signal: buildTimedSignal(this.#timeoutMs),
+      redirect: 'error',
     });
     if (!response.ok) await oauthJson(response);
   }
@@ -314,7 +364,13 @@ export class OAuthAgentClient {
     const headers = new Headers(init.headers);
     headers.set('Authorization', `DPoP ${accessToken}`);
     headers.set('DPoP', proof);
-    return fetch(target, { ...init, method, headers });
+    return fetch(target, {
+      ...init,
+      method,
+      headers,
+      signal: buildTimedSignal(this.#timeoutMs, init.signal),
+      redirect: init.redirect ?? 'error',
+    });
   }
 
   async createDpopProof(method: string, targetUri: string, accessToken?: string): Promise<string> {
@@ -348,6 +404,8 @@ export class OAuthAgentClient {
         ...(options.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : {}),
       },
       body: params,
+      signal: buildTimedSignal(this.#timeoutMs),
+      redirect: 'error',
     });
     const result = await oauthJson<OAuthAgentTokenResponse>(response);
     return validateTokenResponse(result);

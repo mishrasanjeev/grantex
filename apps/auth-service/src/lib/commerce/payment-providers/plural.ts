@@ -86,7 +86,9 @@ class PluralApiError extends Error {
   }
 }
 
-let tokenCache: PluralTokenCache | null = null;
+const MAX_PLURAL_TOKEN_CACHE_ENTRIES = 64;
+const tokenCaches = new Map<string, PluralTokenCache>();
+const tokenFetchInFlight = new Map<string, Promise<string>>();
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -335,33 +337,53 @@ async function pluralFetchJson<T>(
   return readJson<T>(response, {} as T);
 }
 
-async function getAccessToken(config: PluralConfig): Promise<string> {
+async function getAccessToken(config: PluralConfig, forceRefresh = false): Promise<string> {
   const cacheKey = tokenCacheKey(config);
-  if (tokenCache?.cache_key === cacheKey && tokenCache.expires_at_ms > Date.now() + TOKEN_REFRESH_SKEW_MS) {
-    return tokenCache.access_token;
+  if (!forceRefresh) {
+    const existing = tokenCaches.get(cacheKey);
+    if (existing && existing.expires_at_ms > Date.now() + TOKEN_REFRESH_SKEW_MS) {
+      return existing.access_token;
+    }
+  } else {
+    tokenCaches.delete(cacheKey);
   }
 
-  const data = await pluralFetchJson<PluralTokenResponse>(config, '/auth/v1/token', {
-    method: 'POST',
-    body: {
-      client_id: config.client_id,
-      client_secret: config.client_secret,
-      grant_type: 'client_credentials',
-    },
-  });
-  const accessToken = stringValue(data.access_token);
-  if (!accessToken) {
-    throw new PluralApiError('Plural token response did not include an access token', {
-      provider_error_code: 'plural_token_missing',
+  const inflight = tokenFetchInFlight.get(cacheKey);
+  if (inflight) return inflight;
+
+  const fetchPromise = (async (): Promise<string> => {
+    const data = await pluralFetchJson<PluralTokenResponse>(config, '/auth/v1/token', {
+      method: 'POST',
+      body: {
+        client_id: config.client_id,
+        client_secret: config.client_secret,
+        grant_type: 'client_credentials',
+      },
     });
-  }
+    const accessToken = stringValue(data.access_token);
+    if (!accessToken) {
+      throw new PluralApiError('Plural token response did not include an access token', {
+        provider_error_code: 'plural_token_missing',
+      });
+    }
 
-  tokenCache = {
-    cache_key: cacheKey,
-    access_token: accessToken,
-    expires_at_ms: parseTokenExpiry(data),
-  };
-  return accessToken;
+    tokenCaches.delete(cacheKey);
+    if (tokenCaches.size >= MAX_PLURAL_TOKEN_CACHE_ENTRIES) {
+      const oldest = tokenCaches.keys().next().value;
+      if (oldest !== undefined) tokenCaches.delete(oldest);
+    }
+    tokenCaches.set(cacheKey, {
+      cache_key: cacheKey,
+      access_token: accessToken,
+      expires_at_ms: parseTokenExpiry(data),
+    });
+    return accessToken;
+  })().finally(() => {
+    tokenFetchInFlight.delete(cacheKey);
+  });
+
+  tokenFetchInFlight.set(cacheKey, fetchPromise);
+  return fetchPromise;
 }
 
 async function authedPluralFetchJson<T>(
@@ -370,7 +392,15 @@ async function authedPluralFetchJson<T>(
   init: { method: 'GET' | 'POST'; body?: Record<string, unknown> },
 ): Promise<T> {
   const accessToken = await getAccessToken(config);
-  return pluralFetchJson<T>(config, path, { ...init, accessToken });
+  try {
+    return await pluralFetchJson<T>(config, path, { ...init, accessToken });
+  } catch (err) {
+    if (err instanceof PluralApiError && err.status === 401) {
+      const refreshedToken = await getAccessToken(config, true);
+      return pluralFetchJson<T>(config, path, { ...init, accessToken: refreshedToken });
+    }
+    throw err;
+  }
 }
 
 function merchantOrderReference(paymentIntentId: string): string {

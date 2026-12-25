@@ -97,7 +97,7 @@ class CommerceClient:
         return self._http.post("/v1/commerce/passports/consent-requests", params)
 
     def exchange_consent_for_passport(self, params: CommerceRecord) -> CommerceRecord:
-        return self._http.post("/v1/commerce/passports/exchange", params)
+        return self._http.post("/v1/commerce/passports/exchange", params, retry=False)
 
     def list_passports(self) -> CommerceRecord:
         return self._http.get("/v1/commerce/passports")
@@ -170,7 +170,10 @@ class CommerceClient:
         return self._http.patch(f"/v1/commerce/webhook-sources/{_quote(source_key)}", params)
 
     def rotate_webhook_source_secret(self, source_key: str) -> CommerceRecord:
-        return self._http.post(f"/v1/commerce/webhook-sources/{_quote(source_key)}/rotate-secret")
+        return self._http.post(
+            f"/v1/commerce/webhook-sources/{_quote(source_key)}/rotate-secret",
+            retry=False,
+        )
 
     def get_ops_health(self, params: CommerceRecord | None = None) -> CommerceRecord:
         return self._http.get(_path_with_query("/v1/commerce/ops/health", params))

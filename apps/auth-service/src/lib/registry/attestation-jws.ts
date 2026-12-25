@@ -25,7 +25,7 @@
  */
 import { compactVerify, importJWK, type JWK } from 'jose';
 import { TRUST_MARK_TYPES, type TrustMarkType } from './issuers.js';
-import { StatusListCodecError, TOKEN_STATUS, decodeTokenStatusList } from './status-list-codec.js';
+import { StatusListCodecError, TOKEN_STATUS, decodeTokenStatusListAsync } from './status-list-codec.js';
 
 /** RFC 7515 §4.1.9: the media type without `application/`. Compared exactly. */
 export const ATTESTATION_TYP = 'grantex-attestation+jwt';
@@ -581,7 +581,7 @@ export async function readStatusListEntries(token: string, check: StatusListEntr
   if (!isPlainObject(statusList)) stale('bad_claim', 'status list has no status_list object');
   const values = new Map<number, number | null>();
   try {
-    const decoded = decodeTokenStatusList(statusList as { bits: number; lst: string });
+    const decoded = await decodeTokenStatusListAsync(statusList as { bits: number; lst: string });
     for (const idx of check.idxs) values.set(idx, idx >= 0 && idx < decoded.size ? decoded.statusAt(idx) : null);
   } catch (err) {
     if (err instanceof StatusListCodecError) stale('bad_claim', `status list: ${err.message}`);

@@ -350,14 +350,18 @@ export class PrepaidWalletAgentClient {
   readonly x402Authorizer = (params: PrepaidAuthorizationRequest) => this.authorizePayment(params);
 }
 
+const DEFAULT_WALLET_TIMEOUT_MS = 30_000;
+
 export class PrincipalPrepaidWalletClient {
   readonly #baseUrl: string;
   #sessionToken: string;
+  readonly #timeoutMs: number;
 
-  constructor(options: { baseUrl: string; sessionToken: string }) {
+  constructor(options: { baseUrl: string; sessionToken: string; timeoutMs?: number }) {
     this.#baseUrl = normalizeUrl(options.baseUrl);
     if (!options.sessionToken) throw new Error('sessionToken is required');
     this.#sessionToken = options.sessionToken;
+    this.#timeoutMs = options.timeoutMs ?? DEFAULT_WALLET_TIMEOUT_MS;
   }
 
   setSessionToken(sessionToken: string): void {
@@ -471,7 +475,16 @@ export class PrincipalPrepaidWalletClient {
     const headers = new Headers(init.headers);
     headers.set('Authorization', `Bearer ${this.#sessionToken}`);
     headers.set('Accept', 'application/json');
-    const response = await fetch(`${this.#baseUrl}${path}`, { ...init, headers });
+    const timeoutSignal = AbortSignal.timeout(this.#timeoutMs);
+    const signal = init.signal && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([init.signal, timeoutSignal])
+      : (init.signal ?? timeoutSignal);
+    const response = await fetch(`${this.#baseUrl}${path}`, {
+      ...init,
+      headers,
+      signal,
+      redirect: 'error',
+    });
     return walletJson<T>(response);
   }
 }
@@ -480,11 +493,13 @@ export class PrincipalPrepaidWalletClient {
 export class DeveloperPrepaidWalletPolicyClient {
   readonly #baseUrl: string;
   #apiKey: string;
+  readonly #timeoutMs: number;
 
-  constructor(options: { baseUrl: string; apiKey: string }) {
+  constructor(options: { baseUrl: string; apiKey: string; timeoutMs?: number }) {
     this.#baseUrl = normalizeUrl(options.baseUrl);
     if (!options.apiKey) throw new Error('apiKey is required');
     this.#apiKey = options.apiKey;
+    this.#timeoutMs = options.timeoutMs ?? DEFAULT_WALLET_TIMEOUT_MS;
   }
 
   setApiKey(apiKey: string): void {
@@ -511,7 +526,16 @@ export class DeveloperPrepaidWalletPolicyClient {
     const headers = new Headers(init.headers);
     headers.set('Authorization', `Bearer ${this.#apiKey}`);
     headers.set('Accept', 'application/json');
-    return walletJson<T>(await fetch(`${this.#baseUrl}${path}`, { ...init, headers }));
+    const timeoutSignal = AbortSignal.timeout(this.#timeoutMs);
+    const signal = init.signal && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([init.signal, timeoutSignal])
+      : (init.signal ?? timeoutSignal);
+    return walletJson<T>(await fetch(`${this.#baseUrl}${path}`, {
+      ...init,
+      headers,
+      signal,
+      redirect: 'error',
+    }));
   }
 }
 

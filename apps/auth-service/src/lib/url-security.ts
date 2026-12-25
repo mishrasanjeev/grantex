@@ -263,17 +263,73 @@ function unbracketHost(hostname: string): string {
   return hostname.replace(/^\[|\]$/g, '');
 }
 
+const DEFAULT_DNS_TIMEOUT_MS = 5_000;
+
+function raceDnsWithSignal<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal | null,
+  timeoutMs: number = DEFAULT_DNS_TIMEOUT_MS,
+): Promise<T> {
+  if (signal?.aborted) {
+    return Promise.reject(abortErrorFromSignal(signal));
+  }
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const cleanup = (): void => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = (): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(abortErrorFromSignal(signal!));
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(`DNS lookup timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      timer.unref?.();
+    }
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      },
+    );
+  });
+}
+
 export async function resolvePinnedOutboundTarget(
   value: string,
   policy: OutboundUrlPolicy,
   resolver: OutboundDnsResolver = defaultResolver,
+  options?: { signal?: AbortSignal | null | undefined; dnsTimeoutMs?: number | undefined },
 ): Promise<PinnedOutboundTarget> {
   const url = validateOutboundUrl(value, policy);
   const host = unbracketHost(url.hostname);
   const ipVersion = net.isIP(host);
   const addresses: ResolvedOutboundAddress[] = (ipVersion === 4 || ipVersion === 6) && resolver === defaultResolver
     ? [{ address: host, family: ipVersion }]
-    : await resolver(host);
+    : await raceDnsWithSignal(resolver(host), options?.signal, options?.dnsTimeoutMs ?? DEFAULT_DNS_TIMEOUT_MS);
   if (addresses.length === 0) {
     throw new Error('URL hostname could not be resolved');
   }
@@ -364,7 +420,7 @@ export async function safeFetch(
     return safeFetchOverride(value, init, policy, resolver);
   }
 
-  const target = await resolvePinnedOutboundTarget(value, policy, resolver);
+  const target = await resolvePinnedOutboundTarget(value, policy, resolver, { signal: init.signal });
   if (target.url.protocol !== 'http:' && target.url.protocol !== 'https:') {
     throw new Error('safeFetch supports only HTTP and HTTPS URLs');
   }

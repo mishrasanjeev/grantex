@@ -181,7 +181,7 @@ func (c *Client) LastRateLimit() *RateLimit {
 
 // Authorize creates an authorization request for a user to grant permissions to an agent.
 func (c *Client) Authorize(ctx context.Context, params AuthorizeParams) (*AuthorizationRequest, error) {
-	return unmarshal[AuthorizationRequest](c.http.post(ctx, "/v1/authorize", params))
+	return unmarshal[AuthorizationRequest](c.http.postNoRetry(ctx, "/v1/authorize", params))
 }
 
 // RotateKey rotates the developer API key.

@@ -37,11 +37,22 @@ let _sql: ReturnType<typeof postgres> | null = null;
 
 export function getSql(): ReturnType<typeof postgres> {
   if (!_sql) {
+    const connectionSettings: Record<string, string | number> = {};
+    if (config.databaseStatementTimeoutMs > 0) {
+      connectionSettings['statement_timeout'] = config.databaseStatementTimeoutMs;
+    }
+    if (config.databaseLockTimeoutMs > 0) {
+      connectionSettings['lock_timeout'] = config.databaseLockTimeoutMs;
+    }
+    if (config.databaseIdleInTransactionTimeoutMs > 0) {
+      connectionSettings['idle_in_transaction_session_timeout'] = config.databaseIdleInTransactionTimeoutMs;
+    }
     _sql = postgres(config.databaseUrl, {
       max: config.databasePoolMax,
       idle_timeout: 30,           // close idle connections after 30s
       connect_timeout: 10,        // fail if connection takes > 10s
       max_lifetime: 60 * 30,      // recycle connections every 30 minutes
+      ...(Object.keys(connectionSettings).length > 0 ? { connection: connectionSettings } : {}),
     });
   }
   return _sql;

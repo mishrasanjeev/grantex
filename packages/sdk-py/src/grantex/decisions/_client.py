@@ -139,7 +139,7 @@ class DecisionsClient:
             "grantId": grant_id,
         }
         body.update({k: v for k, v in optional.items() if v is not None})
-        data: Dict[str, Any] = self._http.post("/v1/decisions/requests", body)
+        data: Dict[str, Any] = self._http.post("/v1/decisions/requests", body, retry=False)
         return data
 
     def get_request(self, request_id: str) -> Dict[str, Any]:
@@ -163,12 +163,17 @@ class DecisionsClient:
         chain.
         """
         data: Dict[str, Any] = self._http.post(
-            f"/v1/decisions/requests/{quote(request_id, safe='')}/grants", {"grantToken": grant_token}
+            f"/v1/decisions/requests/{quote(request_id, safe='')}/grants",
+            {"grantToken": grant_token},
+            retry=False,
         )
         return data
 
     def cancel_request(self, request_id: str) -> Dict[str, Any]:
-        data: Dict[str, Any] = self._http.post(f"/v1/decisions/requests/{quote(request_id, safe='')}/cancel")
+        data: Dict[str, Any] = self._http.post(
+            f"/v1/decisions/requests/{quote(request_id, safe='')}/cancel",
+            retry=False,
+        )
         return data
 
     # ── Consumption ──────────────────────────────────────────────────────

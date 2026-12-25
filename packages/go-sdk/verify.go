@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net/http"
 	"net/url"
 	"reflect"
 	"regexp"
@@ -95,6 +96,15 @@ var (
 	jwksRefreshMu   sync.Mutex
 	jwksLastRefresh = map[string]time.Time{}
 	jwksCacheOrder  []string
+
+	// jwksHTTPClient bounds JWKS fetches (10s timeout) and refuses redirects
+	// instead of inheriting the unbounded http.DefaultClient.
+	jwksHTTPClient = &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 )
 
 func getJwksCache() *jwk.Cache {
@@ -118,7 +128,11 @@ func fetchJwks(ctx context.Context, jwksURI string) (jwk.Set, error) {
 				delete(jwksLastRefresh, oldest)
 			}
 		}
-		if err := cache.Register(jwksURI, jwk.WithMinRefreshInterval(jwksMinRefreshInterval)); err != nil {
+		if err := cache.Register(
+			jwksURI,
+			jwk.WithMinRefreshInterval(jwksMinRefreshInterval),
+			jwk.WithHTTPClient(jwksHTTPClient),
+		); err != nil {
 			jwksRefreshMu.Unlock()
 			return nil, err
 		}

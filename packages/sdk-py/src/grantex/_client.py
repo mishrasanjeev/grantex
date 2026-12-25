@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import math
 import os
@@ -518,7 +519,7 @@ class Grantex:
 
         `user_id` is transparently mapped to `principalId` in the request body.
         """
-        data = self._http.post("/v1/authorize", params.to_dict())
+        data = self._http.post("/v1/authorize", params.to_dict(), retry=False)
         return AuthorizationRequest.from_dict(data)
 
     def load_manifest(self, manifest: ToolManifest) -> None:
@@ -1410,7 +1411,7 @@ class Grantex:
         if original_arun:
             original_async = original_arun
             async def wrapped_arun(*args: Any, **kwargs: Any) -> Any:
-                _check(kwargs)
+                await asyncio.to_thread(_check, kwargs)
                 return await original_async(*args, **kwargs)
             tool._arun = wrapped_arun
 

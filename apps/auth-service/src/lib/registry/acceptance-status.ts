@@ -40,8 +40,8 @@ import { getKeyPair } from '../crypto.js';
 import {
   ACCEPTANCE_LIST_CAPACITY,
   TOKEN_STATUS,
-  encodeBitstringStatusList,
-  encodeTokenStatusList,
+  encodeBitstringStatusListAsync,
+  encodeTokenStatusListAsync,
   type StatusEntry,
 } from './status-list-codec.js';
 
@@ -329,11 +329,13 @@ interface CachedEntries {
 const MAX_CACHED_LISTS = 256;
 const entryCache = new Map<string, CachedEntries>();
 const signedCache = new Map<string, { key: string; signed: SignedStatusList }>();
+const acceptanceSignInFlight = new Map<string, Promise<SignedStatusList>>();
 
 /** Forget cached entries and signed lists (tests). */
 export function resetAcceptanceStatusCache(): void {
   entryCache.clear();
   signedCache.clear();
+  acceptanceSignInFlight.clear();
 }
 
 function remember<V>(cache: Map<string, V>, key: string, value: V): void {
@@ -467,7 +469,7 @@ async function sign(
   now: Date,
   typ: string,
   extraHeader: Record<string, string>,
-  build: (times: { iat: number; exp: number; ttlSeconds: number }) => Record<string, unknown>,
+  build: (times: { iat: number; exp: number; ttlSeconds: number }) => Promise<Record<string, unknown>> | Record<string, unknown>,
 ): Promise<SignedStatusList> {
   const { privateKey, kid, alg } = getKeyPair();
   const ttlSeconds = acceptanceTtlSeconds(now, snapshot.cascadeAt);
@@ -477,20 +479,31 @@ async function sign(
   const cached = signedCache.get(cacheKey);
   if (cached && cached.key === key) return cached.signed;
 
-  const claims = build({ iat, exp, ttlSeconds });
-  const token = await new SignJWT(claims)
-    .setProtectedHeader({ alg, kid, typ, ...extraHeader })
-    .sign(privateKey);
-  const signed: SignedStatusList = {
-    token,
-    etag: weakEtag(token.slice(0, token.lastIndexOf('.'))),
-    ttlSeconds,
-    iat,
-    exp,
-    claims,
-  };
-  remember(signedCache, cacheKey, { key, signed });
-  return signed;
+  const flightKey = `${cacheKey}|${key}`;
+  const existingFlight = acceptanceSignInFlight.get(flightKey);
+  if (existingFlight) return existingFlight;
+
+  const work = (async (): Promise<SignedStatusList> => {
+    const claims = await build({ iat, exp, ttlSeconds });
+    const token = await new SignJWT(claims)
+      .setProtectedHeader({ alg, kid, typ, ...extraHeader })
+      .sign(privateKey);
+    const signed: SignedStatusList = {
+      token,
+      etag: weakEtag(token.slice(0, token.lastIndexOf('.'))),
+      ttlSeconds,
+      iat,
+      exp,
+      claims,
+    };
+    remember(signedCache, cacheKey, { key, signed });
+    return signed;
+  })().finally(() => {
+    acceptanceSignInFlight.delete(flightKey);
+  });
+
+  acceptanceSignInFlight.set(flightKey, work);
+  return work;
 }
 
 /**
@@ -499,7 +512,7 @@ async function sign(
  * `status_list` with `bits` 2 and `lst` (§4.2). `iss` is the registry.
  */
 export async function signTokenStatusList(snapshot: AcceptanceSnapshot, now: Date = new Date()): Promise<SignedStatusList> {
-  return sign(`tsl:${snapshot.listId}`, snapshot, now, 'statuslist+jwt', {}, ({ iat, exp, ttlSeconds }) => ({
+  return sign(`tsl:${snapshot.listId}`, snapshot, now, 'statuslist+jwt', {}, async ({ iat, exp, ttlSeconds }) => ({
     iss: config.jwtIssuer,
     sub: snapshot.uri,
     iat,
@@ -507,7 +520,7 @@ export async function signTokenStatusList(snapshot: AcceptanceSnapshot, now: Dat
     ttl: ttlSeconds,
     status_list: {
       bits: TSL_BITS,
-      lst: encodeTokenStatusList(snapshot.entries, { bits: TSL_BITS, size: snapshot.capacity }),
+      lst: await encodeTokenStatusListAsync(snapshot.entries, { bits: TSL_BITS, size: snapshot.capacity }),
     },
   }));
 }
@@ -528,7 +541,7 @@ export async function signBitstringStatusListCredential(
 ): Promise<SignedStatusList> {
   const wanted = purpose === 'revocation' ? TOKEN_STATUS.INVALID : TOKEN_STATUS.SUSPENDED;
   const id = bitstringCredentialId(snapshot.listId, purpose);
-  return sign(`bsl:${purpose}:${snapshot.listId}`, snapshot, now, 'vc+jwt', { cty: 'vc' }, ({ iat, exp, ttlSeconds }) => ({
+  return sign(`bsl:${purpose}:${snapshot.listId}`, snapshot, now, 'vc+jwt', { cty: 'vc' }, async ({ iat, exp, ttlSeconds }) => ({
     '@context': ['https://www.w3.org/ns/credentials/v2'],
     id,
     type: ['VerifiableCredential', 'BitstringStatusListCredential'],
@@ -539,7 +552,7 @@ export async function signBitstringStatusListCredential(
       id: `${id}#list`,
       type: 'BitstringStatusList',
       statusPurpose: purpose,
-      encodedList: encodeBitstringStatusList(
+      encodedList: await encodeBitstringStatusListAsync(
         snapshot.entries.filter((entry) => entry.status === wanted).map((entry) => entry.idx),
         snapshot.capacity,
       ),
