@@ -94,3 +94,23 @@ def test_get_tool_scopes_returns_scp_list() -> None:
 def test_get_tool_scopes_empty_token() -> None:
     scopes = get_tool_scopes(TOKEN_EMPTY)
     assert scopes == []
+
+
+def test_async_tool_runs_without_blocking_event_loop() -> None:
+    import asyncio
+
+    async def fetch_async(url: str) -> str:
+        await asyncio.sleep(0)
+        return f"async-fetched:{url}"
+
+    tool = create_grantex_tool(
+        name="fetch_async",
+        description="Fetch a URL asynchronously.",
+        grant_token=TOKEN_WITH_SCOPES,
+        required_scope="data:read",
+        func=fetch_async,
+    )
+    assert inspect.iscoroutinefunction(tool._func)
+    result = asyncio.run(tool._func(url="https://example.com"))
+    assert result == "async-fetched:https://example.com"
+

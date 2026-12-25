@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import inspect
 from typing import Any, Callable
 
 from grantex import GrantexTokenError, VerifiedGrant, VerifyGrantTokenOptions, verify_grant_token
@@ -15,7 +17,7 @@ def create_grantex_tool(
     description: str,
     grant_token: str,
     required_scope: str,
-    func: Callable[..., str],
+    func: Callable[..., Any],
     jwks_uri: str = DEFAULT_JWKS_URI,
     issuer: str | None = None,
     issuer_did: str | None = None,
@@ -24,13 +26,14 @@ def create_grantex_tool(
     current_authority: Callable[[str], VerifiedGrant] | None = None,
     expected_principal_id: str | None = None,
     expected_agent_did: str | None = None,
-) -> Callable[..., str]:
+) -> Callable[..., Any]:
     """Create a Google ADK-compatible tool function with Grantex scope enforcement.
 
     Google ADK uses plain functions with docstrings as tools — no decorator or
     base class required. This factory verifies the grant token contains the
     required scope, then returns a wrapper function with the correct
-    ``__name__`` and ``__doc__`` for ADK to discover.
+    ``__name__`` and ``__doc__`` for ADK to discover. Supports both sync and
+    ``async def`` callables without blocking the event loop on verification.
 
     Raises:
         PermissionError: if the grant token does not contain the required scope.
@@ -63,7 +66,16 @@ def create_grantex_tool(
 
     _verify_required_scope()
 
-    def _wrapper(**kwargs: Any) -> str:
+    if inspect.iscoroutinefunction(func):
+        async def _async_wrapper(**kwargs: Any) -> Any:
+            await asyncio.to_thread(_verify_required_scope)
+            return await func(**kwargs)
+
+        _async_wrapper.__name__ = name
+        _async_wrapper.__doc__ = description
+        return _async_wrapper
+
+    def _wrapper(**kwargs: Any) -> Any:
         _verify_required_scope()
         return func(**kwargs)
 

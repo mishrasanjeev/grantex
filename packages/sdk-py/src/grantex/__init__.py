@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ._async_client import AsyncAuditBuffer, AsyncGrantex
+from ._async_http import AsyncHttpClient
 from ._client import Grantex
 from ._errors import (
     GrantexApiError,
@@ -233,6 +235,9 @@ __version__ = "0.9.0"
 __all__ = [
     # Main client
     "Grantex",
+    "AsyncGrantex",
+    "AsyncHttpClient",
+    "AsyncAuditBuffer",
     "AgentPrepaidWalletClient",
     "PrincipalPrepaidWalletClient",
     "WalletSpendPoliciesClient",

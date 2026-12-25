@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Native Async Python SDK, Go Revocation Feed & Worker Mode Isolation (Wave 3)
+- **Auth Service Worker Isolation (`apps/auth-service`):**
+  - Add `GRANTEX_WORKER_MODE=all|api|worker` (default `all`) so autoscaled API replicas (`api`) can run without background workers while a dedicated worker service (`worker`) runs all periodic pollers alongside lightweight `/livez` and `/health` probes.
+  - Document Cloud Run API/worker pool and concurrency sizing in `docs/guides/operations.mdx`.
+- **Native Async Python SDK (`grantex`):**
+  - Add `AsyncGrantex`, `AsyncHttpClient` (`httpx.AsyncClient`), and bounded `AsyncAuditBuffer` so asyncio agent loops perform non-blocking HTTP I/O, offloaded token/manifest enforcement (`asyncio.to_thread`), async `wrap_tool`, and bounded fire-and-forget audit buffering without blocking or retrying non-idempotent POST routes.
+- **Async Python Integration Tool Wrappers (`grantex-openai-agents`, `grantex-adk`, `grantex-strands`, `grantex-crewai`):**
+  - Add native `async def` tool support and `_arun` execution offloading grant verification to `asyncio.to_thread` so async agents never block their event loop.
+- **Go SDK Local Revocation Feed (`grantex-go`):**
+  - Add fail-closed `RevocationFeed` (`NewRevocationFeed`, `Start`, `Stop`, `Ready`, `IsFresh`, `State`, `Match`) following `GET /v1/revocations` with snapshot pagination, incremental long-polling, exponential backoff, and expiry pruning for O(1) hot-path revocation checks.
+
 ### Prepaid Wallet Async Saga & Single-Flight SWR Caches (Wave 2)
 - **Prepaid Wallet 3-Phase Saga (`apps/auth-service`):**
   - Add forward-only migration `147_prepaid_wallet_async_saga.sql` extending reservation/reload status constraints with `'signing_pending'` and `'verifying_funding'` and partial sweeper indexes (preserving migration `091` `REVOKE DELETE` discipline with UPDATE-only compensation).
