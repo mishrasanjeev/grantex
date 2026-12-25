@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 import threading
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, TypeVar, Union, cast
 
 from ._codes import PASSPORT_INVALID_SIGNATURE, STATUS_STALE, Refusal
 from ._jose import JoseError, check_header, jwk_set_keys, parse, verify_with_keys
@@ -32,6 +32,7 @@ from ._staleness import (
 )
 from ._status_list import StatusListToken, read_status_list
 
+_T = TypeVar("_T")
 REGISTRY_MANIFEST_TYP = "grantex-registry-manifest+jwt"
 #: The platform's signing algorithms (apps/auth-service/src/lib/signing-algorithms.ts).
 REGISTRY_ALGORITHMS = ("RS256", "ES256")
@@ -150,7 +151,7 @@ class RegistrySource:
         self._lookups: Dict[str, _Cached] = {}
         self._inflight: Dict[str, _Flight] = {}
 
-    def _singleflight(self, key: str, fn: Callable[[], Any]) -> Any:
+    def _singleflight(self, key: str, fn: Callable[[], _T]) -> _T:
         with self._lock:
             existing = self._inflight.get(key)
             if existing is None:
@@ -164,10 +165,11 @@ class RegistrySource:
             flight.done.wait()
             if flight.error is not None:
                 raise flight.error
-            return flight.value
+            return cast(_T, flight.value)
         try:
-            flight.value = fn()
-            return flight.value
+            result = fn()
+            flight.value = result
+            return result
         except BaseException as exc:
             flight.error = exc
             raise
