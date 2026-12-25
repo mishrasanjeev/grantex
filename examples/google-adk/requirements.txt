@@ -1,4 +1,4 @@
-grantex>=0.8.0
+grantex>=0.9.0
 grantex-adk
 PyJWT>=2.15.1
 idna>=3.22
