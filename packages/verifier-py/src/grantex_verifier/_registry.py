@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 import threading
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, TypeVar, Union, cast
 
 from ._codes import PASSPORT_INVALID_SIGNATURE, STATUS_STALE, Refusal
 from ._jose import JoseError, check_header, jwk_set_keys, parse, verify_with_keys
@@ -32,6 +32,7 @@ from ._staleness import (
 )
 from ._status_list import StatusListToken, read_status_list
 
+_T = TypeVar("_T")
 REGISTRY_MANIFEST_TYP = "grantex-registry-manifest+jwt"
 #: The platform's signing algorithms (apps/auth-service/src/lib/signing-algorithms.ts).
 REGISTRY_ALGORITHMS = ("RS256", "ES256")
@@ -113,6 +114,13 @@ class _Cached:
     fetched_at: float
 
 
+class _Flight:
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.value: Any = None
+        self.error: Optional[BaseException] = None
+
+
 class RegistrySource:
     """The registry's and issuers' documents with their read times. Thread-safe."""
 
@@ -141,23 +149,57 @@ class RegistrySource:
         self._manifest: Optional[_Cached] = None
         self._lists: Dict[str, _Cached] = {}
         self._lookups: Dict[str, _Cached] = {}
+        self._inflight: Dict[str, _Flight] = {}
+
+    def _singleflight(self, key: str, fn: Callable[[], _T]) -> _T:
+        with self._lock:
+            existing = self._inflight.get(key)
+            if existing is None:
+                flight = _Flight()
+                self._inflight[key] = flight
+                leader = True
+            else:
+                flight = existing
+                leader = False
+        if not leader:
+            flight.done.wait()
+            if flight.error is not None:
+                raise flight.error
+            return cast(_T, flight.value)
+        try:
+            result = fn()
+            flight.value = result
+            return result
+        except BaseException as exc:
+            flight.error = exc
+            raise
+        finally:
+            with self._lock:
+                if self._inflight.get(key) is flight:
+                    del self._inflight[key]
+            flight.done.set()
 
     # ── registry keys (24 h) ────────────────────────────────────────────────
 
     def _fetch_keys(self, now: float) -> _Cached:
         assert self._jwks_url is not None
-        try:
-            keys = jwk_set_keys(json.loads(_text(self._fetch(self._jwks_url))))
-        except Exception as cause:
-            # Fail closed: without the registry's keys nothing it signed can be
-            # trusted. The cause is chained for the operator.
-            raise Refusal(STATUS_STALE, "registry keys could not be read") from cause
-        if keys is None:
-            raise Refusal(STATUS_STALE, "registry keys are not a JWK Set")
-        cached = _Cached(list(keys), now)
-        with self._lock:
-            self._keys = cached
-        return cached
+
+        def _load() -> _Cached:
+            assert self._jwks_url is not None
+            try:
+                keys = jwk_set_keys(json.loads(_text(self._fetch(self._jwks_url))))
+            except Exception as cause:
+                # Fail closed: without the registry's keys nothing it signed can be
+                # trusted. The cause is chained for the operator.
+                raise Refusal(STATUS_STALE, "registry keys could not be read") from cause
+            if keys is None:
+                raise Refusal(STATUS_STALE, "registry keys are not a JWK Set")
+            cached = _Cached(list(keys), now)
+            with self._lock:
+                self._keys = cached
+            return cached
+
+        return self._singleflight("keys:" + self._jwks_url, _load)
 
     def registry_keys(self, now: float) -> Tuple[List[Mapping[str, Any]], Optional[float]]:
         if self._static_keys is not None:
@@ -198,29 +240,39 @@ class RegistrySource:
             cached.value, now
         ):
             return cached.value, cached.fetched_at
-        try:
-            token = _text(self._fetch(self._manifest_url))
-        except Exception as cause:
-            # A copy still inside its hour may be used while the registry
-            # cannot be reached; past it, fail closed (never an expired copy).
-            if cached is not None and manifest_still_fresh(cached.value, now):
-                return cached.value, cached.fetched_at
-            raise Refusal(STATUS_STALE, "manifest could not be read") from cause
-        keys, _ = self.registry_keys(now)
-        try:
-            claims = verify_manifest(token, keys, now, self.registry_issuer)
-        except Refusal as refusal:
-            if refusal.code != PASSPORT_INVALID_SIGNATURE or "key_not_found" not in _reason(refusal):
-                raise
-            # The manifest names a registry key the cached set lacks: reread once.
+
+        def _load() -> Tuple[Dict[str, Any], float]:
             with self._lock:
-                self._keys = None
+                current = self._manifest
+            if current is not None and now - current.fetched_at < MANIFEST_REFRESH_SECONDS and manifest_still_fresh(
+                current.value, now
+            ):
+                return current.value, current.fetched_at
+            try:
+                token = _text(self._fetch(self._manifest_url))
+            except Exception as cause:
+                # A copy still inside its hour may be used while the registry
+                # cannot be reached; past it, fail closed (never an expired copy).
+                if current is not None and manifest_still_fresh(current.value, now):
+                    return current.value, current.fetched_at
+                raise Refusal(STATUS_STALE, "manifest could not be read") from cause
             keys, _ = self.registry_keys(now)
-            claims = verify_manifest(token, keys, now, self.registry_issuer)
-        fresh = _Cached(claims, now)
-        with self._lock:
-            self._manifest = fresh
-        return claims, now
+            try:
+                claims = verify_manifest(token, keys, now, self.registry_issuer)
+            except Refusal as refusal:
+                if refusal.code != PASSPORT_INVALID_SIGNATURE or "key_not_found" not in _reason(refusal):
+                    raise
+                # The manifest names a registry key the cached set lacks: reread once.
+                with self._lock:
+                    self._keys = None
+                keys, _ = self.registry_keys(now)
+                claims = verify_manifest(token, keys, now, self.registry_issuer)
+            fresh = _Cached(claims, now)
+            with self._lock:
+                self._manifest = fresh
+            return claims, now
+
+        return self._singleflight("manifest:" + self._manifest_url, _load)
 
     # ── status lists (ttl, at most the bound) ───────────────────────────────
 
@@ -242,20 +294,31 @@ class RegistrySource:
             limit = bound if read.ttl is None else min(bound, read.ttl)
             if now - cached.fetched_at <= limit and read.usable_at(now):
                 return read, cached.fetched_at
-        try:
-            token = _text(self._fetch(uri))
-        except Exception as cause:
-            # An unreadable list is status_stale, never a pass or an old copy.
-            raise Refusal(STATUS_STALE, "status list could not be read: " + uri) from cause
-        try:
-            read = read_status_list(token, uri=uri, keys=keys(), algorithms=algorithms, now=now, issuer=issuer)
-        except JoseError as cause:
-            raise Refusal(STATUS_STALE, "status list refused (%s): %s" % (cause.reason, cause)) from cause
-        with self._lock:
-            self._lists[uri] = _Cached(read, now)
-            while len(self._lists) > 1024:
-                del self._lists[next(iter(self._lists))]
-        return read, now
+
+        def _load() -> Tuple[StatusListToken, float]:
+            with self._lock:
+                current = self._lists.get(uri)
+            if current is not None:
+                cur_read: StatusListToken = current.value
+                cur_limit = bound if cur_read.ttl is None else min(bound, cur_read.ttl)
+                if now - current.fetched_at <= cur_limit and cur_read.usable_at(now):
+                    return cur_read, current.fetched_at
+            try:
+                token = _text(self._fetch(uri))
+            except Exception as cause:
+                # An unreadable list is status_stale, never a pass or an old copy.
+                raise Refusal(STATUS_STALE, "status list could not be read: " + uri) from cause
+            try:
+                parsed = read_status_list(token, uri=uri, keys=keys(), algorithms=algorithms, now=now, issuer=issuer)
+            except JoseError as cause:
+                raise Refusal(STATUS_STALE, "status list refused (%s): %s" % (cause.reason, cause)) from cause
+            with self._lock:
+                self._lists[uri] = _Cached(parsed, now)
+                while len(self._lists) > 1024:
+                    del self._lists[next(iter(self._lists))]
+            return parsed, now
+
+        return self._singleflight("list:" + uri, _load)
 
     # ── the registry lookup (60 s) ──────────────────────────────────────────
 

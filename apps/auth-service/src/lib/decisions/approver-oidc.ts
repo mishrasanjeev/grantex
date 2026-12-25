@@ -50,9 +50,12 @@ function fail(message: string): DecisionError {
 const DISCOVERY_TTL_MS = 3_600_000;
 const JWKS_TTL_MS = 3_600_000;
 const JWKS_REFRESH_COOLDOWN_MS = 30_000;
+const OIDC_FETCH_TIMEOUT_MS = 10_000;
 const MAX_CACHE_ENTRIES = 500;
 const discoveryCache = new Map<string, { doc: Discovery; fetchedAt: number }>();
+const discoveryInFlight = new Map<string, Promise<Discovery>>();
 const jwksCache = new Map<string, { keys: JSONWebKeySet; fetchedAt: number }>();
+const jwksInFlight = new Map<string, Promise<JSONWebKeySet>>();
 
 function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, maxEntries = MAX_CACHE_ENTRIES): void {
   if (map.has(key)) map.delete(key);
@@ -67,14 +70,19 @@ function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, maxEntries = MAX_
 /** Clears discovery and key caches (tests). */
 export function clearApproverIdpCaches(): void {
   discoveryCache.clear();
+  discoveryInFlight.clear();
   jwksCache.clear();
+  jwksInFlight.clear();
 }
 
 async function fetchJson(url: string, init: RequestInit = {}): Promise<unknown> {
   validateOutboundUrl(url, outboundPolicy());
   let res: Response;
   try {
-    res = await safeFetch(url, init, outboundPolicy());
+    const withTimeout: RequestInit = init.signal
+      ? init
+      : { ...init, signal: AbortSignal.timeout(OIDC_FETCH_TIMEOUT_MS) };
+    res = await safeFetch(url, withTimeout, outboundPolicy());
   } catch {
     throw fail('The identity provider could not be reached');
   }
@@ -86,40 +94,82 @@ async function fetchJson(url: string, init: RequestInit = {}): Promise<unknown> 
   }
 }
 
+function fetchDiscoverySingleFlight(issuer: string): Promise<Discovery> {
+  const inflight = discoveryInFlight.get(issuer);
+  if (inflight) return inflight;
+
+  const promise = (async () => {
+    const doc = await fetchJson(`${issuer.replace(/\/$/, '')}/.well-known/openid-configuration`) as Partial<Discovery> | null;
+    if (!doc || typeof doc !== 'object') throw fail('Invalid identity provider discovery document');
+    if (doc.issuer !== issuer) {
+      throw fail('The identity provider discovery issuer does not match the configured issuer');
+    }
+    for (const key of ['authorization_endpoint', 'token_endpoint', 'jwks_uri'] as const) {
+      const value = doc[key];
+      if (typeof value !== 'string') throw fail(`Discovery document has no ${key}`);
+      try {
+        validateOutboundUrl(value, outboundPolicy());
+      } catch {
+        throw fail(`Discovery ${key} is not an allowed URL`);
+      }
+    }
+    const valid = doc as Discovery;
+    setBoundedMap(discoveryCache, issuer, { doc: valid, fetchedAt: Date.now() });
+    return valid;
+  })().finally(() => {
+    discoveryInFlight.delete(issuer);
+  });
+
+  discoveryInFlight.set(issuer, promise);
+  return promise;
+}
+
 /** OpenID discovery with the issuer check of OpenID Connect Discovery section 4.3. */
 export async function discover(issuer: string): Promise<Discovery> {
   const cached = discoveryCache.get(issuer);
-  if (cached && Date.now() - cached.fetchedAt < DISCOVERY_TTL_MS) return cached.doc;
-  const doc = await fetchJson(`${issuer.replace(/\/$/, '')}/.well-known/openid-configuration`) as Partial<Discovery> | null;
-  if (!doc || typeof doc !== 'object') throw fail('Invalid identity provider discovery document');
-  if (doc.issuer !== issuer) {
-    throw fail('The identity provider discovery issuer does not match the configured issuer');
-  }
-  for (const key of ['authorization_endpoint', 'token_endpoint', 'jwks_uri'] as const) {
-    const value = doc[key];
-    if (typeof value !== 'string') throw fail(`Discovery document has no ${key}`);
-    try {
-      validateOutboundUrl(value, outboundPolicy());
-    } catch {
-      throw fail(`Discovery ${key} is not an allowed URL`);
+  if (cached) {
+    const age = Date.now() - cached.fetchedAt;
+    if (age < DISCOVERY_TTL_MS) {
+      if (age >= DISCOVERY_TTL_MS * 0.8 && !discoveryInFlight.has(issuer)) {
+        void fetchDiscoverySingleFlight(issuer).catch(() => { /* SWR background refresh failure keeps valid cache */ });
+      }
+      return cached.doc;
     }
   }
-  const valid = doc as Discovery;
-  setBoundedMap(discoveryCache, issuer, { doc: valid, fetchedAt: Date.now() });
-  return valid;
+  return fetchDiscoverySingleFlight(issuer);
+}
+
+function fetchJwksSingleFlight(jwksUri: string): Promise<JSONWebKeySet> {
+  const inflight = jwksInFlight.get(jwksUri);
+  if (inflight) return inflight;
+
+  const promise = (async () => {
+    const doc = await fetchJson(jwksUri) as JSONWebKeySet | null;
+    if (!doc || !Array.isArray(doc.keys)) throw fail('Invalid identity provider JWKS');
+    setBoundedMap(jwksCache, jwksUri, { keys: doc, fetchedAt: Date.now() });
+    return doc;
+  })().finally(() => {
+    jwksInFlight.delete(jwksUri);
+  });
+
+  jwksInFlight.set(jwksUri, promise);
+  return promise;
 }
 
 async function keysFor(jwksUri: string, kid: string | undefined): Promise<JSONWebKeySet> {
   const cached = jwksCache.get(jwksUri);
   const now = Date.now();
   const hasKid = (set: JSONWebKeySet) => kid === undefined || set.keys.some((k) => k.kid === kid);
-  if (cached && now - cached.fetchedAt < JWKS_TTL_MS && (hasKid(cached.keys) || now - cached.fetchedAt < JWKS_REFRESH_COOLDOWN_MS)) {
-    return cached.keys;
+  if (cached) {
+    const age = now - cached.fetchedAt;
+    if (age < JWKS_TTL_MS && (hasKid(cached.keys) || age < JWKS_REFRESH_COOLDOWN_MS)) {
+      if (age >= JWKS_TTL_MS * 0.8 && !jwksInFlight.has(jwksUri)) {
+        void fetchJwksSingleFlight(jwksUri).catch(() => { /* SWR background refresh failure keeps valid cache */ });
+      }
+      return cached.keys;
+    }
   }
-  const doc = await fetchJson(jwksUri) as JSONWebKeySet | null;
-  if (!doc || !Array.isArray(doc.keys)) throw fail('Invalid identity provider JWKS');
-  setBoundedMap(jwksCache, jwksUri, { keys: doc, fetchedAt: now });
-  return doc;
+  return fetchJwksSingleFlight(jwksUri);
 }
 
 export const base64url = (bytes: Buffer): string => bytes.toString('base64url');

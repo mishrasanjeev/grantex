@@ -38,6 +38,23 @@ interface WalletBinding {
   asset: string;
 }
 
+const MAX_VERIFIED_RPC_URLS = 64;
+const verifiedBaseRpcUrls = new Set<string>();
+
+/** Clear cached verified Base RPC chain IDs (intended for tests). */
+export function clearVerifiedBaseRpcCache(): void {
+  verifiedBaseRpcUrls.clear();
+}
+
+function rememberVerifiedBaseRpc(rpcUrl: string): void {
+  if (verifiedBaseRpcUrls.has(rpcUrl)) return;
+  if (verifiedBaseRpcUrls.size >= MAX_VERIFIED_RPC_URLS) {
+    const oldest = verifiedBaseRpcUrls.values().next().value;
+    if (oldest !== undefined) verifiedBaseRpcUrls.delete(oldest);
+  }
+  verifiedBaseRpcUrls.add(rpcUrl);
+}
+
 // These bindings are operator-provisioned secrets, never supplied by an agent.
 export function baseUsdcCustody(binding: WalletBinding) {
   const raw = process.env['BASE_USDC_WALLETS'];
@@ -70,10 +87,14 @@ export function baseUsdcCustody(binding: WalletBinding) {
     throw new BaseUsdcError('CUSTODY_WALLET_MISMATCH', 'Wallet network, asset, or address does not match custody configuration', 403);
   }
   const rpc = createPublicClient({ transport: http(rpcUrl, { timeout: 8_000, retryCount: 0 }) });
+  const rpcKey = rpcUrl;
   async function guarded<T>(operation: () => Promise<T>): Promise<T> {
     try {
-      if (await rpc.getChainId() !== 8453) {
-        throw new BaseUsdcError('CUSTODY_CHAIN_MISMATCH', 'Custody RPC is not Base');
+      if (!verifiedBaseRpcUrls.has(rpcKey)) {
+        if (await rpc.getChainId() !== 8453) {
+          throw new BaseUsdcError('CUSTODY_CHAIN_MISMATCH', 'Custody RPC is not Base');
+        }
+        rememberVerifiedBaseRpc(rpcKey);
       }
       return await operation();
     } catch (error) {
@@ -93,8 +114,10 @@ export function baseUsdcCustody(binding: WalletBinding) {
   return {
     address: account.address,
     sign: (amount: string, recipient: string, expiresAt: Date, alreadyReserved: string) => guarded(async () => {
-      const block = await freshBlock();
-      const balance = await rpc.readContract({ address: BASE_USDC, abi: USDC_ABI, functionName: 'balanceOf', args: [account.address] });
+      const [block, balance] = await Promise.all([
+        freshBlock(),
+        rpc.readContract({ address: BASE_USDC, abi: USDC_ABI, functionName: 'balanceOf', args: [account.address] }),
+      ]);
       if (balance < BigInt(alreadyReserved) + BigInt(amount)) {
         throw new BaseUsdcError('INSUFFICIENT_CUSTODY_FUNDS', 'On-chain USDC does not cover outstanding reservations and this payment', 402);
       }
@@ -115,8 +138,11 @@ export function baseUsdcCustody(binding: WalletBinding) {
     verifyFunding: (amount: string, reference: string, creditedBalance: string) => guarded(async () => {
       const match = /^(0x[0-9a-f]{64}):(0|[1-9][0-9]{0,8})$/.exec(reference);
       if (!match) throw new BaseUsdcError('INVALID_FUNDING_REFERENCE', 'Use a lowercase transactionHash:logIndex funding reference', 400);
-      const receipt = await rpc.getTransactionReceipt({ hash: match[1] as Hex });
-      const finalized = await rpc.getBlock({ blockTag: 'finalized' });
+      const [receipt, finalized, balance] = await Promise.all([
+        rpc.getTransactionReceipt({ hash: match[1] as Hex }),
+        rpc.getBlock({ blockTag: 'finalized' }),
+        rpc.readContract({ address: BASE_USDC, abi: USDC_ABI, functionName: 'balanceOf', args: [account.address] }),
+      ]);
       const canonical = await rpc.getBlock({ blockNumber: receipt.blockNumber });
       if (receipt.status !== 'success' || receipt.blockNumber > finalized.number! || canonical.hash !== receipt.blockHash) {
         throw new BaseUsdcError('FUNDING_NOT_FINAL', 'USDC funding transaction is not successful and finalized', 409);
@@ -129,14 +155,15 @@ export function baseUsdcCustody(binding: WalletBinding) {
           || transfer.args.value !== BigInt(amount)) {
         throw new BaseUsdcError('FUNDING_MISMATCH', 'USDC funding recipient or amount does not match', 400);
       }
-      const balance = await rpc.readContract({ address: BASE_USDC, abi: USDC_ABI, functionName: 'balanceOf', args: [account.address] });
       if (balance < BigInt(creditedBalance) + BigInt(amount)) {
         throw new BaseUsdcError('FUNDING_BALANCE_MISMATCH', 'On-chain funds do not cover the credited wallet balance', 409);
       }
     }),
     reconcile: (payment: EvmPayment, fromBlock: string) => guarded(async () => {
-      await freshBlock();
-      const finalized = await rpc.getBlock({ blockTag: 'finalized' });
+      const [, finalized] = await Promise.all([
+        freshBlock(),
+        rpc.getBlock({ blockTag: 'finalized' }),
+      ]);
       const start = BigInt(fromBlock);
       const used = await rpc.readContract({ address: BASE_USDC, abi: USDC_ABI, functionName: 'authorizationState',
         args: [account.address, payment.authorization.nonce], blockNumber: finalized.number! });

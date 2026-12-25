@@ -671,8 +671,17 @@ async function releaseReservations(
   const targetWallets = await tx`
     SELECT DISTINCT wallet_id
     FROM wallet_payment_reservations
-    WHERE status = 'reserved'
-      AND evm_payment_ciphertext IS NULL
+    WHERE evm_payment_ciphertext IS NULL
+      AND (
+        (${predicate.expiredOnly ?? false}::boolean = FALSE AND status IN ('reserved', 'signing_pending'))
+        OR (
+          ${predicate.expiredOnly ?? false}::boolean = TRUE
+          AND (
+            (status = 'reserved' AND expires_at <= NOW())
+            OR (status = 'signing_pending' AND (expires_at <= NOW() OR created_at <= NOW() - INTERVAL '60 seconds'))
+          )
+        )
+      )
       AND (${predicate.reservationId ?? null}::text IS NULL OR id = ${predicate.reservationId ?? null})
       AND (${predicate.walletId ?? null}::text IS NULL OR wallet_id = ${predicate.walletId ?? null})
       AND (${predicate.assignmentId ?? null}::text IS NULL OR assignment_id = ${predicate.assignmentId ?? null})
@@ -680,7 +689,6 @@ async function releaseReservations(
       AND (${predicate.principalId ?? null}::text IS NULL OR principal_id = ${predicate.principalId ?? null})
       AND (${predicate.agentId ?? null}::text IS NULL OR agent_id = ${predicate.agentId ?? null})
       AND (${predicate.grantIds ?? null}::text[] IS NULL OR grant_id = ANY(${predicate.grantIds ?? null}::text[]))
-      AND (${predicate.expiredOnly ?? false}::boolean = FALSE OR expires_at <= NOW())
     ORDER BY wallet_id
   `;
   const walletIds = targetWallets.map((row) => row['wallet_id'] as string);
@@ -695,8 +703,17 @@ async function releaseReservations(
     UPDATE wallet_payment_reservations
     SET status = ${predicate.expiredOnly ? 'expired' : 'released'},
         released_at = NOW(), release_reason = ${reason}, updated_at = NOW()
-    WHERE status = 'reserved'
-      AND evm_payment_ciphertext IS NULL
+    WHERE evm_payment_ciphertext IS NULL
+      AND (
+        (${predicate.expiredOnly ?? false}::boolean = FALSE AND status IN ('reserved', 'signing_pending'))
+        OR (
+          ${predicate.expiredOnly ?? false}::boolean = TRUE
+          AND (
+            (status = 'reserved' AND expires_at <= NOW())
+            OR (status = 'signing_pending' AND (expires_at <= NOW() OR created_at <= NOW() - INTERVAL '60 seconds'))
+          )
+        )
+      )
       AND (${predicate.reservationId ?? null}::text IS NULL OR id = ${predicate.reservationId ?? null})
       AND (${predicate.walletId ?? null}::text IS NULL OR wallet_id = ${predicate.walletId ?? null})
       AND (${predicate.assignmentId ?? null}::text IS NULL OR assignment_id = ${predicate.assignmentId ?? null})
@@ -704,7 +721,6 @@ async function releaseReservations(
       AND (${predicate.principalId ?? null}::text IS NULL OR principal_id = ${predicate.principalId ?? null})
       AND (${predicate.agentId ?? null}::text IS NULL OR agent_id = ${predicate.agentId ?? null})
       AND (${predicate.grantIds ?? null}::text[] IS NULL OR grant_id = ANY(${predicate.grantIds ?? null}::text[]))
-      AND (${predicate.expiredOnly ?? false}::boolean = FALSE OR expires_at <= NOW())
     RETURNING id, wallet_id, developer_id, principal_id, amount
   `;
   const byWallet = new Map<string, { amount: bigint; developerId: string; principalId: string; ids: string[] }>();
@@ -1006,6 +1022,20 @@ export async function reserveWalletPayment(
   let createdReservation = false;
   let lowBalanceThreshold = '0';
   let decisionError: WalletPolicyDecisionError | undefined;
+  let pendingExternalSign: {
+    custody: ReturnType<typeof baseUsdcCustody>;
+    walletId: string;
+    assignmentId: string;
+    paymentExpiry: Date;
+    alreadyReservedBeforeHold: string;
+    requestHash: string;
+    policyContext: WalletPaymentPolicyContext;
+    policyEvaluation: Awaited<ReturnType<typeof evaluateWalletSpendPolicies>>;
+    cumulativeLimit: bigint;
+    alreadySpent: bigint;
+    remainingAvailable: string;
+    lowBalanceThreshold: string;
+  } | undefined;
 
   try {
     await sql.begin(async (_tx) => {
@@ -1172,6 +1202,9 @@ export async function reserveWalletPayment(
           if (existing['status'] === 'settled') {
             throw new PrepaidWalletError(409, 'PAYMENT_ALREADY_SETTLED', 'The prior payment authorization is already settled');
           }
+          if (existing['status'] === 'signing_pending') {
+            throw new PrepaidWalletError(409, 'RESERVATION_SIGNING_IN_PROGRESS', 'The prior payment authorization is currently being signed');
+          }
           if (existing['status'] !== 'reserved') {
             throw new PrepaidWalletError(409, 'IDEMPOTENCY_EXPIRED', 'The prior payment authorization is no longer usable');
           }
@@ -1184,8 +1217,8 @@ export async function reserveWalletPayment(
               SELECT COALESCE(SUM(amount), 0) AS spent
               FROM wallet_payment_reservations
               WHERE assignment_id = ${assignmentId}
-                AND status IN ('reserved', 'settled')
-                AND (status = 'reserved' OR created_at > NOW() - (${Number(row['cumulative_period_seconds'])} * INTERVAL '1 second'))
+                AND status IN ('signing_pending', 'reserved', 'settled')
+                AND (status IN ('signing_pending', 'reserved') OR created_at > NOW() - (${Number(row['cumulative_period_seconds'])} * INTERVAL '1 second'))
             `,
           ]);
           const currentSpent = BigInt(String(spentRows[0]?.['spent'] ?? '0'));
@@ -1237,8 +1270,8 @@ export async function reserveWalletPayment(
           SELECT COALESCE(SUM(amount), 0) AS spent
           FROM wallet_payment_reservations
           WHERE assignment_id = ${assignmentId}
-            AND status IN ('reserved', 'settled')
-            AND (status = 'reserved' OR created_at > NOW() - (${Number(row['cumulative_period_seconds'])} * INTERVAL '1 second'))
+            AND status IN ('signing_pending', 'reserved', 'settled')
+            AND (status IN ('signing_pending', 'reserved') OR created_at > NOW() - (${Number(row['cumulative_period_seconds'])} * INTERVAL '1 second'))
         `;
         const alreadySpent = BigInt(String(spentRows[0]?.['spent'] ?? '0'));
         const cumulativeLimit = BigInt(String(row['cumulative_limit']));
@@ -1283,8 +1316,6 @@ export async function reserveWalletPayment(
           throw new WalletPolicyDecisionError(409, 'PAYMENT_APPROVAL_REQUIRED', 'Principal approval is required for this payment', policyContext, policyEvaluation);
         }
 
-        // Persist the exact signature in the same transaction as the balance hold.
-        // It is never exposed unless the entire transaction commits successfully.
         const paymentExpiry = custody ? new Date(Math.floor(Math.min(expiresAt.getTime(),
           new Date(authority[0]['grant_expires_at'] as string).getTime(),
           new Date(authority[0]['token_expires_at'] as string).getTime(),
@@ -1292,8 +1323,7 @@ export async function reserveWalletPayment(
         if (BigInt(String(row['available_amount'])) < BigInt(input.amount)) {
           throw new PrepaidWalletError(402, 'INSUFFICIENT_WALLET_FUNDS', 'The prepaid wallet does not have enough available funds');
         }
-        const signed = custody ? await custody.sign(input.amount, input.recipient, paymentExpiry, String(row['reserved_amount'])) : undefined;
-        const ciphertext = signed ? encrypt(JSON.stringify({ reservationId, payment: signed.payment })) : null;
+        const alreadyReservedBeforeHold = String(row['reserved_amount']);
 
         const walletRows = await tx`
           UPDATE prepaid_wallets
@@ -1309,6 +1339,46 @@ export async function reserveWalletPayment(
         if (!wallet) {
           throw new PrepaidWalletError(402, 'INSUFFICIENT_WALLET_FUNDS', 'The prepaid wallet does not have enough available funds');
         }
+
+        if (custody) {
+          // 3-phase Saga Phase 1: commit the balance hold in `signing_pending`
+          // so external Base USDC RPC calls run with zero DB connections or
+          // advisory/row locks held.
+          await tx`
+            INSERT INTO wallet_payment_reservations (
+              id, wallet_id, assignment_id, developer_id, principal_id, agent_id,
+              grant_id, access_token_jti, authorization_jti, idempotency_key_hash,
+              request_hash, amount, asset, network, recipient, resource, scope,
+              merchant_id, purpose, project_id, cost_center, resource_origin,
+              status, expires_at, evm_payment_ciphertext, evm_from_block
+            ) VALUES (
+              ${reservationId}, ${row['wallet_id'] as string}, ${assignmentId},
+              ${identity.developerId}, ${identity.principalId}, ${identity.agentId},
+              ${identity.grantId}, ${identity.accessTokenJti}, ${authorizationId},
+              ${idempotencyHash}, ${requestHash}, ${input.amount}, ${input.asset},
+              ${input.network}, ${input.recipient}, ${input.resource}, ${input.scope},
+              ${input.merchantId ?? null}, ${input.purpose ?? null}, ${input.projectId ?? null},
+              ${input.costCenter ?? null}, ${new URL(input.resource).origin},
+              'signing_pending', ${paymentExpiry}, ${null}, ${null}
+            )
+          `;
+          pendingExternalSign = {
+            custody,
+            walletId: row['wallet_id'] as string,
+            assignmentId,
+            paymentExpiry,
+            alreadyReservedBeforeHold,
+            requestHash,
+            policyContext,
+            policyEvaluation,
+            cumulativeLimit,
+            alreadySpent,
+            remainingAvailable: String(wallet['available_amount']),
+            lowBalanceThreshold: String(row['low_balance_threshold']),
+          };
+          break;
+        }
+
         await tx`
           INSERT INTO wallet_payment_reservations (
             id, wallet_id, assignment_id, developer_id, principal_id, agent_id,
@@ -1324,7 +1394,7 @@ export async function reserveWalletPayment(
             ${input.network}, ${input.recipient}, ${input.resource}, ${input.scope},
             ${input.merchantId ?? null}, ${input.purpose ?? null}, ${input.projectId ?? null},
             ${input.costCenter ?? null}, ${new URL(input.resource).origin}, ${paymentExpiry},
-            ${ciphertext}, ${signed?.fromBlock ?? null}
+            ${null}, ${null}
           )
         `;
         const policyDecisionId = await recordWalletPolicyDecision(tx, policyContext, policyEvaluation, { reservationId });
@@ -1353,7 +1423,6 @@ export async function reserveWalletPayment(
           expiresAt: Math.floor(paymentExpiry.getTime() / 1000),
         };
         result = {
-          ...(signed ? { evmPayment: signed.payment } : {}),
           reservationId,
           walletId: row['wallet_id'] as string,
           assignmentId,
@@ -1375,13 +1444,153 @@ export async function reserveWalletPayment(
         if (input.walletId) throw error;
       }
     }
-    if (!result || !authorizationClaims) {
+    if (!result && !pendingExternalSign) {
       throw lastPolicyError ?? new PrepaidWalletError(402, 'NO_ELIGIBLE_WALLET', 'No assigned wallet can authorize this payment');
     }
     });
   } catch (error) {
     if (error instanceof WalletPolicyDecisionError) decisionError = error;
     else throw error;
+  }
+
+  if (pendingExternalSign) {
+    const saga = pendingExternalSign;
+    let signed: Awaited<ReturnType<typeof saga.custody.sign>>;
+    try {
+      // Phase 2: external Base USDC RPC signing completely outside PostgreSQL.
+      signed = await saga.custody.sign(
+        input.amount,
+        input.recipient,
+        saga.paymentExpiry,
+        saga.alreadyReservedBeforeHold,
+      );
+    } catch (error) {
+      try {
+        await sql.begin(async (_tx) => {
+          await releaseReservations(_tx as unknown as TxSql, { reservationId }, 'custody_sign_failed');
+        });
+      } catch {
+        // Stale signing_pending recovery sweeper will release after 60s.
+      }
+      throw error;
+    }
+
+    const ciphertext = encrypt(JSON.stringify({ reservationId, payment: signed.payment }));
+    // Phase 3: short CAS commit promoting `signing_pending` -> `reserved` only if
+    // authority, wallet, assignment, and reservation hold remain intact.
+    let phase3AbortError: PrepaidWalletError | undefined;
+    try {
+      await sql.begin(async (_tx) => {
+        const tx = _tx as unknown as TxSql;
+        const authority = await tx`
+          SELECT g.id
+          FROM grants g
+          JOIN grant_tokens gt ON gt.grant_id = g.id AND gt.jti = ${identity.accessTokenJti}
+          JOIN agents ag ON ag.id = g.agent_id AND ag.developer_id = g.developer_id
+          WHERE g.id = ${identity.grantId}
+            AND g.developer_id = ${identity.developerId}
+            AND g.principal_id = ${identity.principalId}
+            AND g.agent_id = ${identity.agentId}
+            AND g.status = 'active'
+            AND g.expires_at > NOW()
+            AND gt.is_revoked = FALSE
+            AND gt.expires_at > NOW()
+            AND ag.status = 'active'
+          FOR SHARE OF g, gt, ag
+        `;
+        if (!authority[0]) {
+          await releaseReservations(tx, { reservationId }, 'oauth_grant_revoked');
+          phase3AbortError = new PrepaidWalletError(401, 'AGENT_AUTHORIZATION_REVOKED', 'The agent grant or access token is no longer active');
+          return;
+        }
+        const activeRows = await tx`
+          SELECT w.status AS wallet_status, a.status AS assignment_status,
+                 COALESCE(c.all_wallets_blocked, FALSE) AS all_wallets_blocked
+          FROM agent_wallet_assignments a
+          JOIN prepaid_wallets w ON w.id = a.wallet_id
+          LEFT JOIN agent_wallet_controls c
+            ON c.developer_id = a.developer_id
+           AND c.principal_id = a.principal_id
+           AND c.agent_id = a.agent_id
+          WHERE a.id = ${saga.assignmentId}
+          FOR SHARE OF w, a
+        `;
+        const active = activeRows[0] as Record<string, unknown> | undefined;
+        if (!active || active['wallet_status'] !== 'active' || active['assignment_status'] !== 'active' || active['all_wallets_blocked'] === true) {
+          await releaseReservations(tx, { reservationId }, 'wallet_blocked');
+          phase3AbortError = new PrepaidWalletError(403, 'WALLET_BLOCKED', 'The wallet or assignment is blocked');
+          return;
+        }
+        const promoted = await tx`
+          UPDATE wallet_payment_reservations
+          SET status = 'reserved',
+              evm_payment_ciphertext = ${ciphertext},
+              evm_from_block = ${signed.fromBlock},
+              updated_at = NOW()
+          WHERE id = ${reservationId}
+            AND status = 'signing_pending'
+          RETURNING id
+        `;
+        if (!promoted[0]) {
+          phase3AbortError = new PrepaidWalletError(409, 'RESERVATION_STATE_CHANGED', 'Payment reservation was released or expired while signing');
+          return;
+        }
+        const policyDecisionId = await recordWalletPolicyDecision(tx, saga.policyContext, saga.policyEvaluation, { reservationId });
+        await tx`UPDATE wallet_payment_reservations SET policy_decision_id = ${policyDecisionId} WHERE id = ${reservationId}`;
+        await consumeWalletPaymentApproval(tx, input.approvalRequestId ?? null, reservationId);
+        authorizationClaims = {
+          authorizationId,
+          reservationId,
+          walletId: saga.walletId,
+          assignmentId: saga.assignmentId,
+          agentId: identity.agentId,
+          principalId: identity.principalId,
+          developerId: identity.developerId,
+          grantId: identity.grantId,
+          amount: input.amount,
+          asset: input.asset,
+          network: input.network,
+          recipient: input.recipient,
+          resource: input.resource,
+          scope: input.scope,
+          merchantId: input.merchantId ?? null,
+          purpose: input.purpose ?? null,
+          projectId: input.projectId ?? null,
+          costCenter: input.costCenter ?? null,
+          requestHash: saga.requestHash,
+          expiresAt: Math.floor(saga.paymentExpiry.getTime() / 1000),
+        };
+        result = {
+          evmPayment: signed.payment,
+          reservationId,
+          walletId: saga.walletId,
+          assignmentId: saga.assignmentId,
+          amount: input.amount,
+          asset: input.asset,
+          network: input.network,
+          recipient: input.recipient,
+          expiresAt: saga.paymentExpiry.toISOString(),
+          remainingAvailable: saga.remainingAvailable,
+          remainingCumulative: (saga.cumulativeLimit - saga.alreadySpent - BigInt(input.amount)).toString(),
+          policyDecisionId,
+        };
+        createdReservation = true;
+        lowBalanceThreshold = saga.lowBalanceThreshold;
+      });
+    } catch (error) {
+      if (error instanceof WalletSpendPolicyError) {
+        try {
+          await sql.begin(async (_tx) => {
+            await releaseReservations(_tx as unknown as TxSql, { reservationId }, 'approval_consume_failed');
+          });
+        } catch {
+          // Stale signing_pending recovery sweeper will release after 60s.
+        }
+        throw new PrepaidWalletError(error.statusCode, error.code, error.message);
+      }
+      throw error;
+    }
+    if (phase3AbortError) throw phase3AbortError;
   }
 
   if (decisionError) {
@@ -1910,9 +2119,15 @@ export async function createPrincipalReload(
   const boundedReference = externalReference === undefined
     ? undefined
     : boundedText(externalReference, 'externalReference');
-  const requestId = newWalletReloadRequestId();
+  let activeRequestId = newWalletReloadRequestId();
   let reload: Record<string, unknown> | undefined;
   let created = false;
+  let pendingExternalVerify: {
+    requestId: string;
+    wallet: Record<string, unknown>;
+    reference: string;
+  } | undefined;
+
   await sql.begin(async (_tx) => {
     const tx = _tx as unknown as TxSql;
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${owner.developerId}:${owner.principalId}:${idempotencyHash}`}, 12))`;
@@ -1938,19 +2153,39 @@ export async function createPrincipalReload(
       LIMIT 1
       FOR UPDATE
     `;
+    let reusableCancelledId: string | undefined;
     if (existing[0]) {
-      if (existing[0]['wallet_id'] !== walletId
-          || String(existing[0]['amount']) !== amount
-          || (boundedReference !== undefined && existing[0]['external_reference'] !== boundedReference)) {
-        throw new PrepaidWalletError(409, 'IDEMPOTENCY_CONFLICT', 'idempotencyKey was already used for another principal reload');
+      const prior = existing[0] as Record<string, unknown>;
+      const priorStatus = String(prior['status']);
+      const staleVerify = priorStatus === 'verifying_funding'
+        && Date.now() - new Date(String(prior['updated_at'])).getTime() >= 60_000;
+      if (priorStatus === 'verifying_funding' && !staleVerify) {
+        throw new PrepaidWalletError(409, 'RELOAD_VERIFICATION_IN_PROGRESS', 'Reload funding verification is currently in progress');
       }
-      reload = existing[0] as Record<string, unknown>;
-      return;
+      if (priorStatus === 'cancelled' || staleVerify) {
+        if (prior['wallet_id'] !== walletId || String(prior['amount']) !== amount) {
+          throw new PrepaidWalletError(409, 'IDEMPOTENCY_CONFLICT', 'idempotencyKey was already used for another principal reload');
+        }
+        reusableCancelledId = String(prior['id']);
+      } else {
+        if (prior['wallet_id'] !== walletId
+            || String(prior['amount']) !== amount
+            || (boundedReference !== undefined && prior['external_reference'] !== boundedReference)) {
+          throw new PrepaidWalletError(409, 'IDEMPOTENCY_CONFLICT', 'idempotencyKey was already used for another principal reload');
+        }
+        reload = prior;
+        return;
+      }
+    }
+    if (reusableCancelledId) {
+      activeRequestId = reusableCancelledId;
     }
     if (boundedReference !== undefined) {
       const referenceRows = await tx`
         SELECT id FROM wallet_reload_requests
-        WHERE wallet_id = ${walletId} AND external_reference = ${boundedReference}
+        WHERE wallet_id = ${walletId}
+          AND external_reference = ${boundedReference}
+          AND id <> ${activeRequestId}
         LIMIT 1
       `;
       if (referenceRows[0]) {
@@ -1959,17 +2194,48 @@ export async function createPrincipalReload(
     }
     await assertReloadControls(tx, wallet, amount);
     const reference = boundedReference
-      ?? (wallet['custody_mode'] === 'sandbox_ledger' ? `sandbox:${requestId}` : undefined);
+      ?? (wallet['custody_mode'] === 'sandbox_ledger' ? `sandbox:${activeRequestId}` : undefined);
     if (!reference) {
       throw new PrepaidWalletError(400, 'EXTERNAL_REFERENCE_REQUIRED', 'External wallet reloads require a provider funding reference');
     }
-    await verifyBaseFunding(wallet, owner, amount, reference);
+
+    if (wallet['custody_mode'] === 'external') {
+      // 3-phase Saga Phase 1: persist verifying_funding claim so on-chain
+      // receipt verification runs without holding a PostgreSQL connection.
+      if (reusableCancelledId) {
+        await tx`
+          UPDATE wallet_reload_requests
+          SET status = 'verifying_funding',
+              external_reference = ${reference},
+              updated_at = NOW()
+          WHERE id = ${activeRequestId}
+            AND status IN ('cancelled', 'verifying_funding')
+        `;
+      } else {
+        await tx`
+          INSERT INTO wallet_reload_requests (
+            id, wallet_id, developer_id, principal_id, amount, status,
+            requested_by, external_reference, idempotency_key_hash
+          ) VALUES (
+            ${activeRequestId}, ${walletId}, ${owner.developerId}, ${owner.principalId},
+            ${amount}, 'verifying_funding', 'principal', ${reference}, ${idempotencyHash}
+          )
+        `;
+      }
+      pendingExternalVerify = {
+        requestId: activeRequestId,
+        wallet: { ...wallet },
+        reference,
+      };
+      return;
+    }
+
     const inserted = await tx`
       INSERT INTO wallet_reload_requests (
         id, wallet_id, developer_id, principal_id, amount, status,
         requested_by, decided_at, funded_at, external_reference, idempotency_key_hash
       ) VALUES (
-        ${requestId}, ${walletId}, ${owner.developerId}, ${owner.principalId},
+        ${activeRequestId}, ${walletId}, ${owner.developerId}, ${owner.principalId},
         ${amount}, 'funded', 'principal', NOW(), NOW(), ${reference}, ${idempotencyHash}
       )
       RETURNING *
@@ -1987,15 +2253,106 @@ export async function createPrincipalReload(
       ) VALUES (
         ${newWalletLedgerEntryId()}, ${walletId}, ${owner.developerId}, ${owner.principalId},
         'credit', ${amount}, ${String(walletRows[0]!['available_amount'])},
-        ${String(walletRows[0]!['reserved_amount'])}, ${requestId}, ${reference}
+        ${String(walletRows[0]!['reserved_amount'])}, ${activeRequestId}, ${reference}
       )
     `;
     reload = inserted[0] as Record<string, unknown>;
     created = true;
   });
+
+  if (pendingExternalVerify) {
+    const saga = pendingExternalVerify;
+    try {
+      // Phase 2: external Base USDC funding verification outside PostgreSQL.
+      await verifyBaseFunding(saga.wallet, owner, amount, saga.reference);
+    } catch (error) {
+      try {
+        await sql.begin(async (_tx) => {
+          const tx = _tx as unknown as TxSql;
+          await tx`
+            UPDATE wallet_reload_requests
+            SET status = 'cancelled', external_reference = NULL, updated_at = NOW()
+            WHERE id = ${saga.requestId} AND status = 'verifying_funding'
+          `;
+        });
+      } catch {
+        // Stale verifying_funding row is automatically reclaimable after 60s.
+      }
+      throw error;
+    }
+
+    // Phase 3: short CAS commit re-checking wallet state & reload controls.
+    let phase3Error: PrepaidWalletError | undefined;
+    await sql.begin(async (_tx) => {
+      const tx = _tx as unknown as TxSql;
+      const wallets = await tx`
+        SELECT * FROM prepaid_wallets
+        WHERE id = ${walletId}
+          AND developer_id = ${owner.developerId}
+          AND principal_id = ${owner.principalId}
+          AND status <> 'closed'
+        FOR UPDATE
+      `;
+      const freshWallet = wallets[0] as Record<string, unknown> | undefined;
+      if (!freshWallet) {
+        await tx`
+          UPDATE wallet_reload_requests
+          SET status = 'cancelled', external_reference = NULL, updated_at = NOW()
+          WHERE id = ${saga.requestId} AND status = 'verifying_funding'
+        `;
+        phase3Error = new PrepaidWalletError(409, 'WALLET_CLOSED', 'Closed wallets cannot be funded');
+        return;
+      }
+      try {
+        await assertReloadControls(tx, freshWallet, amount);
+      } catch (err) {
+        if (err instanceof PrepaidWalletError) {
+          await tx`
+            UPDATE wallet_reload_requests
+            SET status = 'cancelled', external_reference = NULL, updated_at = NOW()
+            WHERE id = ${saga.requestId} AND status = 'verifying_funding'
+          `;
+          phase3Error = err;
+          return;
+        }
+        throw err;
+      }
+      const updated = await tx`
+        UPDATE wallet_reload_requests
+        SET status = 'funded', decided_at = NOW(), funded_at = NOW(),
+            external_reference = ${saga.reference}, updated_at = NOW()
+        WHERE id = ${saga.requestId} AND status = 'verifying_funding'
+        RETURNING *
+      `;
+      if (!updated[0]) {
+        phase3Error = new PrepaidWalletError(409, 'RELOAD_STATE_CHANGED', 'Reload request state changed during funding verification');
+        return;
+      }
+      const walletRows = await tx`
+        UPDATE prepaid_wallets
+        SET available_amount = available_amount + ${amount}, updated_at = NOW()
+        WHERE id = ${walletId}
+        RETURNING available_amount, reserved_amount
+      `;
+      await tx`
+        INSERT INTO wallet_ledger_entries (
+          id, wallet_id, developer_id, principal_id, entry_type, amount,
+          available_after, reserved_after, reload_request_id, external_reference
+        ) VALUES (
+          ${newWalletLedgerEntryId()}, ${walletId}, ${owner.developerId}, ${owner.principalId},
+          'credit', ${amount}, ${String(walletRows[0]!['available_amount'])},
+          ${String(walletRows[0]!['reserved_amount'])}, ${saga.requestId}, ${saga.reference}
+        )
+      `;
+      reload = updated[0] as Record<string, unknown>;
+      created = true;
+    });
+    if (phase3Error) throw phase3Error;
+  }
+
   if (created) {
     await safeEvent(owner.developerId, 'wallet.reloaded', {
-      reloadRequestId: requestId, walletId, principalId: owner.principalId, amount,
+      reloadRequestId: activeRequestId, walletId, principalId: owner.principalId, amount,
     });
   }
   return mapReload(reload!);
@@ -2012,6 +2369,13 @@ export async function fundApprovedReload(
     : boundedText(externalReference, 'externalReference');
   let reload: Record<string, unknown> | undefined;
   let funded = false;
+  let pendingExternalVerify: {
+    row: Record<string, unknown>;
+    walletId: string;
+    amount: string;
+    reference: string;
+  } | undefined;
+
   await sql.begin(async (_tx) => {
     const tx = _tx as unknown as TxSql;
     const targetRows = await tx`
@@ -2056,7 +2420,12 @@ export async function fundApprovedReload(
       reload = row;
       return;
     }
-    if (row['status'] !== 'approved') {
+    const staleVerify = row['status'] === 'verifying_funding'
+      && Date.now() - new Date(String(row['updated_at'])).getTime() >= 60_000;
+    if (row['status'] === 'verifying_funding' && !staleVerify) {
+      throw new PrepaidWalletError(409, 'RELOAD_VERIFICATION_IN_PROGRESS', 'Reload funding verification is currently in progress');
+    }
+    if (row['status'] !== 'approved' && !staleVerify) {
       throw new PrepaidWalletError(409, 'RELOAD_NOT_APPROVED', 'Reload request is not approved for funding');
     }
     if (row['custody_mode'] !== 'sandbox_ledger' && row['provider'] !== BASE_USDC_PROVIDER) {
@@ -2078,7 +2447,24 @@ export async function fundApprovedReload(
     if (referenceRows[0]) {
       throw new PrepaidWalletError(409, 'EXTERNAL_REFERENCE_CONFLICT', 'externalReference was already used for this wallet');
     }
-    await verifyBaseFunding(row, owner, String(row['amount']), reference);
+
+    if (row['custody_mode'] === 'external') {
+      // 3-phase Saga Phase 1: transition approved -> verifying_funding so
+      // on-chain verification executes outside PostgreSQL locks.
+      await tx`
+        UPDATE wallet_reload_requests
+        SET status = 'verifying_funding', external_reference = ${reference}, updated_at = NOW()
+        WHERE id = ${requestId} AND status IN ('approved', 'verifying_funding')
+      `;
+      pendingExternalVerify = {
+        row: { ...row },
+        walletId: row['wallet_id'] as string,
+        amount: String(row['amount']),
+        reference,
+      };
+      return;
+    }
+
     const walletRows = await tx`
       UPDATE prepaid_wallets
       SET available_amount = available_amount + ${String(row['amount'])}, updated_at = NOW()
@@ -2106,6 +2492,98 @@ export async function fundApprovedReload(
     reload = updated[0] as Record<string, unknown>;
     funded = true;
   });
+
+  if (pendingExternalVerify) {
+    const saga = pendingExternalVerify;
+    try {
+      // Phase 2: external Base USDC funding verification outside PostgreSQL.
+      await verifyBaseFunding(saga.row, owner, saga.amount, saga.reference);
+    } catch (error) {
+      try {
+        await sql.begin(async (_tx) => {
+          const tx = _tx as unknown as TxSql;
+          await tx`
+            UPDATE wallet_reload_requests
+            SET status = 'approved', external_reference = NULL, updated_at = NOW()
+            WHERE id = ${requestId} AND status = 'verifying_funding'
+          `;
+        });
+      } catch {
+        // Stale verifying_funding row is reclaimable after 60s.
+      }
+      throw error;
+    }
+
+    // Phase 3: short CAS commit re-checking wallet state & reload controls.
+    let phase3Error: PrepaidWalletError | undefined;
+    await sql.begin(async (_tx) => {
+      const tx = _tx as unknown as TxSql;
+      const lockedWallets = await tx`
+        SELECT * FROM prepaid_wallets
+        WHERE id = ${saga.walletId} AND status <> 'closed'
+        FOR UPDATE
+      `;
+      const freshWallet = lockedWallets[0] as Record<string, unknown> | undefined;
+      if (!freshWallet) {
+        await tx`
+          UPDATE wallet_reload_requests
+          SET status = 'approved', external_reference = NULL, updated_at = NOW()
+          WHERE id = ${requestId} AND status = 'verifying_funding'
+        `;
+        phase3Error = new PrepaidWalletError(409, 'WALLET_CLOSED', 'Closed wallets cannot be funded');
+        return;
+      }
+      try {
+        await assertReloadControls(tx, freshWallet, saga.amount);
+      } catch (err) {
+        if (err instanceof PrepaidWalletError) {
+          await tx`
+            UPDATE wallet_reload_requests
+            SET status = 'approved', external_reference = NULL, updated_at = NOW()
+            WHERE id = ${requestId} AND status = 'verifying_funding'
+          `;
+          phase3Error = err;
+          return;
+        }
+        throw err;
+      }
+      const updated = await tx`
+        UPDATE wallet_reload_requests
+        SET status = 'funded', funded_at = NOW(), external_reference = ${saga.reference}, updated_at = NOW()
+        WHERE id = ${requestId} AND status = 'verifying_funding'
+        RETURNING *
+      `;
+      if (!updated[0]) {
+        phase3Error = new PrepaidWalletError(409, 'RELOAD_STATE_CHANGED', 'Reload request state changed during funding verification');
+        return;
+      }
+      const walletRows = await tx`
+        UPDATE prepaid_wallets
+        SET available_amount = available_amount + ${saga.amount}, updated_at = NOW()
+        WHERE id = ${saga.walletId} AND status <> 'closed'
+        RETURNING available_amount, reserved_amount
+      `;
+      if (!walletRows[0]) {
+        phase3Error = new PrepaidWalletError(409, 'WALLET_CLOSED', 'Closed wallets cannot be funded');
+        return;
+      }
+      await tx`
+        INSERT INTO wallet_ledger_entries (
+          id, wallet_id, developer_id, principal_id, entry_type, amount,
+          available_after, reserved_after, reload_request_id, external_reference
+        ) VALUES (
+          ${newWalletLedgerEntryId()}, ${saga.walletId}, ${owner.developerId},
+          ${owner.principalId}, 'credit', ${saga.amount},
+          ${String(walletRows[0]['available_amount'])}, ${String(walletRows[0]['reserved_amount'])},
+          ${requestId}, ${saga.reference}
+        )
+      `;
+      reload = updated[0] as Record<string, unknown>;
+      funded = true;
+    });
+    if (phase3Error) throw phase3Error;
+  }
+
   if (funded) {
     await safeEvent(owner.developerId, 'wallet.reloaded', {
       reloadRequestId: requestId, walletId: reload!['wallet_id'], principalId: owner.principalId,
