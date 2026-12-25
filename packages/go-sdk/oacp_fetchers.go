@@ -166,29 +166,21 @@ func newOacpJWKSFetcher(issuer string, opts OacpJWKSFetcherOptions, clock func()
 	jwksURI := oacpHref(jwksURL)
 	client := oacpNoRedirectClient(opts.HTTPClient)
 
+	type jwksFlight struct {
+		done chan struct{}
+		val  json.RawMessage
+		err  error
+	}
+
 	var (
 		mu       sync.Mutex
 		cached   json.RawMessage
 		cachedAt time.Time
+		flight   *jwksFlight
 	)
-	return func(ctx context.Context, refresh bool) (json.RawMessage, error) {
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		now := clock()
-		mu.Lock()
-		if cached != nil {
-			age := now.Sub(cachedAt)
-			fresh := age < OacpJWKSCacheDuration
-			mayRefresh := age >= OacpJWKSRefreshCooldown
-			if fresh && !(refresh && mayRefresh) {
-				out := cached
-				mu.Unlock()
-				return out, nil
-			}
-		}
-		mu.Unlock()
-		text, err := oacpBoundedText(ctx, client, jwksURI, OacpJWKSMaxBytes, func(mt string) bool {
+
+	doFetch := func(fetchCtx context.Context, fetchNow time.Time) (json.RawMessage, error) {
+		text, err := oacpBoundedText(fetchCtx, client, jwksURI, OacpJWKSMaxBytes, func(mt string) bool {
 			return mt == "application/json" || mt == "application/jwk-set+json"
 		})
 		if err != nil {
@@ -208,9 +200,67 @@ func newOacpJWKSFetcher(issuer string, opts OacpJWKSFetcherOptions, clock func()
 		}
 		out := json.RawMessage(text)
 		mu.Lock()
-		cached, cachedAt = out, now
+		cached, cachedAt = out, fetchNow
 		mu.Unlock()
 		return out, nil
+	}
+
+	startFlight := func(fetchNow time.Time) (*jwksFlight, bool) {
+		mu.Lock()
+		if flight != nil {
+			f := flight
+			mu.Unlock()
+			return f, false
+		}
+		f := &jwksFlight{done: make(chan struct{})}
+		flight = f
+		mu.Unlock()
+		go func() {
+			// Detach from any single caller's cancellation so one aborted waiter
+			// never fails other coalesced callers; oacpBoundedText enforces OacpFetchTimeout.
+			f.val, f.err = doFetch(context.Background(), fetchNow)
+			mu.Lock()
+			if flight == f {
+				flight = nil
+			}
+			mu.Unlock()
+			close(f.done)
+		}()
+		return f, true
+	}
+
+	return func(ctx context.Context, refresh bool) (json.RawMessage, error) {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		now := clock()
+		mu.Lock()
+		if cached != nil {
+			age := now.Sub(cachedAt)
+			fresh := age < OacpJWKSCacheDuration
+			mayRefresh := age >= OacpJWKSRefreshCooldown
+			if fresh && !(refresh && mayRefresh) {
+				out := cached
+				triggerSWR := age >= (OacpJWKSCacheDuration*4)/5 && flight == nil
+				mu.Unlock()
+				if triggerSWR {
+					// Proactive background SWR refresh keeps hot verifications lock-free.
+					startFlight(now)
+				}
+				return out, nil
+			}
+		}
+		mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		f, _ := startFlight(now)
+		select {
+		case <-f.done:
+			return f.val, f.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}, nil
 }
 
@@ -235,6 +285,12 @@ type oacpCachedStatusList struct {
 	until time.Time
 }
 
+type oacpStatusListFlight struct {
+	done  chan struct{}
+	token string
+	err   error
+}
+
 // OacpStatusListFetcher fetches Token Status Lists from the configured
 // prefixes. It caches each list for no longer than the list's ttl
 // (draft-ietf-oauth-status-list §13.7); the verifier still checks the
@@ -247,8 +303,10 @@ type OacpStatusListFetcher struct {
 	client            *http.Client
 	now               func() time.Time
 
-	mu    sync.Mutex
-	cache map[string]oacpCachedStatusList
+	mu       sync.Mutex
+	gen      uint64
+	cache    map[string]oacpCachedStatusList
+	inflight map[string]*oacpStatusListFlight
 }
 
 // NewOacpStatusListFetcher returns a status-list source restricted to
@@ -277,6 +335,7 @@ func NewOacpStatusListFetcher(opts OacpStatusListFetcherOptions) (*OacpStatusLis
 		client:            oacpNoRedirectClient(opts.HTTPClient),
 		now:               time.Now,
 		cache:             map[string]oacpCachedStatusList{},
+		inflight:          map[string]*oacpStatusListFlight{},
 	}, nil
 }
 
@@ -329,49 +388,84 @@ func (f *OacpStatusListFetcher) Fetch(ctx context.Context, uri string) (string, 
 		return "", errors.New("status list URI is outside the configured issuer prefixes")
 	}
 	f.mu.Lock()
-	hit, ok := f.cache[href]
-	f.mu.Unlock()
-	if ok && hit.until.After(f.now()) {
+	if hit, ok := f.cache[href]; ok && hit.until.After(f.now()) {
+		f.mu.Unlock()
 		return hit.token, nil
 	}
-	text, err := oacpBoundedText(ctx, f.client, href, OacpStatusListMaxBytes, func(mt string) bool {
-		return mt == OacpStatusListTokenMediaType
-	})
-	if err != nil {
+	if err := ctx.Err(); err != nil {
+		f.mu.Unlock()
 		return "", err
 	}
-	token := oacpTrimJS(text)
-	now := f.now()
-	ttl, ok := oacpUnverifiedTTLSeconds(token, now)
-	f.mu.Lock()
-	if ok && ttl > 0 && f.maxCacheSeconds > 0 {
-		keep := ttl
-		if int64(f.maxCacheSeconds) < keep {
-			keep = int64(f.maxCacheSeconds)
-		}
-		if _, exists := f.cache[href]; !exists && len(f.cache) >= oacpStatusListCacheMaxEntries {
-			var oldestKey string
-			var oldestUntil time.Time
-			for k, v := range f.cache {
-				if oldestKey == "" || v.until.Before(oldestUntil) {
-					oldestKey, oldestUntil = k, v.until
-				}
-			}
-			if oldestKey != "" {
-				delete(f.cache, oldestKey)
-			}
-		}
-		f.cache[href] = oacpCachedStatusList{token: token, until: now.Add(time.Duration(keep) * time.Second)}
-	} else {
-		delete(f.cache, href)
+	if f.inflight == nil {
+		f.inflight = map[string]*oacpStatusListFlight{}
+	}
+	fl, joining := f.inflight[href]
+	startGen := f.gen
+	if !joining {
+		fl = &oacpStatusListFlight{done: make(chan struct{})}
+		f.inflight[href] = fl
 	}
 	f.mu.Unlock()
-	return token, nil
+
+	if !joining {
+		go func() {
+			text, fetchErr := oacpBoundedText(context.Background(), f.client, href, OacpStatusListMaxBytes, func(mt string) bool {
+				return mt == OacpStatusListTokenMediaType
+			})
+			if fetchErr != nil {
+				fl.err = fetchErr
+			} else {
+				token := oacpTrimJS(text)
+				now := f.now()
+				ttl, ok := oacpUnverifiedTTLSeconds(token, now)
+				f.mu.Lock()
+				if f.gen == startGen {
+					if ok && ttl > 0 && f.maxCacheSeconds > 0 {
+						keep := ttl
+						if int64(f.maxCacheSeconds) < keep {
+							keep = int64(f.maxCacheSeconds)
+						}
+						if _, exists := f.cache[href]; !exists && len(f.cache) >= oacpStatusListCacheMaxEntries {
+							var oldestKey string
+							var oldestUntil time.Time
+							for k, v := range f.cache {
+								if oldestKey == "" || v.until.Before(oldestUntil) {
+									oldestKey, oldestUntil = k, v.until
+								}
+							}
+							if oldestKey != "" {
+								delete(f.cache, oldestKey)
+							}
+						}
+						f.cache[href] = oacpCachedStatusList{token: token, until: now.Add(time.Duration(keep) * time.Second)}
+					} else {
+						delete(f.cache, href)
+					}
+				}
+				f.mu.Unlock()
+				fl.token = token
+			}
+			f.mu.Lock()
+			if f.inflight[href] == fl {
+				delete(f.inflight, href)
+			}
+			f.mu.Unlock()
+			close(fl.done)
+		}()
+	}
+
+	select {
+	case <-fl.done:
+		return fl.token, fl.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 }
 
 // Invalidate drops a single cached list entry (e.g. after verification fails).
 func (f *OacpStatusListFetcher) Invalidate(uri string) {
 	f.mu.Lock()
+	f.gen++
 	if u, err := oacpRequireHTTPS(uri, f.allowLoopbackHTTP, "status list URI"); err == nil {
 		delete(f.cache, oacpHref(u))
 	}
@@ -382,6 +476,7 @@ func (f *OacpStatusListFetcher) Invalidate(uri string) {
 // Clear drops every cached list.
 func (f *OacpStatusListFetcher) Clear() {
 	f.mu.Lock()
+	f.gen++
 	f.cache = map[string]oacpCachedStatusList{}
 	f.mu.Unlock()
 }

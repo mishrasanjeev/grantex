@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Prepaid Wallet Async Saga & Single-Flight SWR Caches (Wave 2)
+- **Prepaid Wallet 3-Phase Saga (`apps/auth-service`):**
+  - Add forward-only migration `147_prepaid_wallet_async_saga.sql` extending reservation/reload status constraints with `'signing_pending'` and `'verifying_funding'` and partial sweeper indexes (preserving migration `091` `REVOKE DELETE` discipline with UPDATE-only compensation).
+  - Split `reserveWalletPayment`, `createPrincipalReload`, and `fundApprovedReload` for external Base USDC custody wallets into 3 phases so external RPC signing and on-chain funding verification never hold PostgreSQL row locks or transactions open; parallelize independent Base RPC reads with `Promise.all` and cache verified `eth_chainId` per RPC URL.
+- **OIDC, JWKS & Verifier Single-Flight + SWR Caches (`apps/auth-service`, `grantex`, `grantex-go`, `grantex-verifier`):**
+  - Add single-flight coalescing, 10s request timeouts, and 80%-TTL proactive background stale-while-revalidate refresh to `sso.ts`, `decisions/approver-oidc.ts`, Python `sdk-py` JWKS cache, and Go `NewOacpJWKSFetcher`, plus single-flight coalescing on Go `OacpStatusListFetcher` and `verifier-py` registry keys, manifest, and status-list fetches.
+
 ### Timeout, Idempotency & Async Resilience (Wave 1)
 - **Breaking default flip (`auth-service`):** `BUDGET_DEBIT_IDEMPOTENCY_ENABLED` now defaults to `true` (migration `139_budget_debit_idempotency.sql` is live; callers without `Idempotency-Key` keep legacy behavior while SDK retries with `Idempotency-Key` deduplicate safely). Explicit opt-out: `BUDGET_DEBIT_IDEMPOTENCY_ENABLED=false`.
 - **Auth Service Runtime & Event-Loop Hardening (`apps/auth-service`):**

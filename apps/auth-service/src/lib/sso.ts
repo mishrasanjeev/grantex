@@ -132,7 +132,9 @@ export async function findSsoSession(token: string): Promise<SsoSessionRow | nul
 
 const MAX_CACHE_ENTRIES = 500;
 const discoveryCache = new Map<string, { doc: OidcDiscoveryDocument; fetchedAt: number }>();
+const discoveryInFlight = new Map<string, Promise<OidcDiscoveryDocument>>();
 const DISCOVERY_TTL_MS = 3600_000;
+const OIDC_FETCH_TIMEOUT_MS = 10_000;
 
 function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, maxEntries = MAX_CACHE_ENTRIES): void {
   if (map.has(key)) map.delete(key);
@@ -144,15 +146,9 @@ function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, maxEntries = MAX_
   map.set(key, value);
 }
 
-/**
- * Fetch and cache the OIDC Discovery document from the issuer's
- * `.well-known/openid-configuration` endpoint.
- */
-export async function discoverOidcProvider(issuerUrl: string): Promise<OidcDiscoveryDocument> {
-  const cached = discoveryCache.get(issuerUrl);
-  if (cached && Date.now() - cached.fetchedAt < DISCOVERY_TTL_MS) {
-    return cached.doc;
-  }
+function fetchDiscoverySingleFlight(issuerUrl: string): Promise<OidcDiscoveryDocument> {
+  const inflight = discoveryInFlight.get(issuerUrl);
+  if (inflight) return inflight;
 
   const issuer = validateOutboundUrl(issuerUrl, {
     allowedProtocols: ['https:', 'http:'],
@@ -160,33 +156,64 @@ export async function discoverOidcProvider(issuerUrl: string): Promise<OidcDisco
     allowPrivateHosts: config.allowPrivateSsoHosts,
   });
   const url = `${issuer.toString().replace(/\/$/, '')}/.well-known/openid-configuration`;
-  const res = await safeFetch(url, {}, {
-    allowedProtocols: ['https:', 'http:'],
-    allowInsecureHttp: config.allowInsecureSsoUrls,
-    allowPrivateHosts: config.allowPrivateSsoHosts,
-  });
-  if (!res.ok) {
-    throw new Error(`OIDC discovery failed for ${issuerUrl}: ${res.status}`);
-  }
 
-  const doc = (await res.json()) as OidcDiscoveryDocument;
-  // OIDC Discovery 1.0 §4.3: the returned issuer value MUST match the Issuer URL.
-  const normalizeIssuer = (v: string) => v.trim().replace(/\/+$/, '');
-  if (typeof doc.issuer !== 'string' || normalizeIssuer(doc.issuer) !== normalizeIssuer(issuerUrl)) {
-    throw new Error(`OIDC discovery issuer mismatch for ${issuerUrl}`);
+  const promise = (async () => {
+    const res = await safeFetch(url, { signal: AbortSignal.timeout(OIDC_FETCH_TIMEOUT_MS) }, {
+      allowedProtocols: ['https:', 'http:'],
+      allowInsecureHttp: config.allowInsecureSsoUrls,
+      allowPrivateHosts: config.allowPrivateSsoHosts,
+    });
+    if (!res.ok) {
+      throw new Error(`OIDC discovery failed for ${issuerUrl}: ${res.status}`);
+    }
+
+    const doc = (await res.json()) as OidcDiscoveryDocument;
+    // OIDC Discovery 1.0 §4.3: the returned issuer value MUST match the Issuer URL.
+    const normalizeIssuer = (v: string) => v.trim().replace(/\/+$/, '');
+    if (typeof doc.issuer !== 'string' || normalizeIssuer(doc.issuer) !== normalizeIssuer(issuerUrl)) {
+      throw new Error(`OIDC discovery issuer mismatch for ${issuerUrl}`);
+    }
+    setBoundedMap(discoveryCache, issuerUrl, { doc, fetchedAt: Date.now() });
+    return doc;
+  })().finally(() => {
+    discoveryInFlight.delete(issuerUrl);
+  });
+
+  discoveryInFlight.set(issuerUrl, promise);
+  return promise;
+}
+
+/**
+ * Fetch and cache the OIDC Discovery document from the issuer's
+ * `.well-known/openid-configuration` endpoint with single-flight coalescing
+ * and proactive background refresh before TTL expiry.
+ */
+export async function discoverOidcProvider(issuerUrl: string): Promise<OidcDiscoveryDocument> {
+  const cached = discoveryCache.get(issuerUrl);
+  if (cached) {
+    const age = Date.now() - cached.fetchedAt;
+    if (age < DISCOVERY_TTL_MS) {
+      if (age >= DISCOVERY_TTL_MS * 0.8 && !discoveryInFlight.has(issuerUrl)) {
+        void fetchDiscoverySingleFlight(issuerUrl).catch(() => { /* SWR background refresh failure keeps valid cache */ });
+      }
+      return cached.doc;
+    }
   }
-  setBoundedMap(discoveryCache, issuerUrl, { doc, fetchedAt: Date.now() });
-  return doc;
+  return fetchDiscoverySingleFlight(issuerUrl);
 }
 
 /** Clear the discovery cache (useful in tests). */
 export function clearDiscoveryCache(): void {
   discoveryCache.clear();
+  discoveryInFlight.clear();
+  jwksCache.clear();
+  jwksInFlight.clear();
 }
 
 // ── OIDC ID-token verification ────────────────────────────────────────────
 
 const jwksCache = new Map<string, { keySet: jose.JSONWebKeySet; fetchedAt: number }>();
+const jwksInFlight = new Map<string, Promise<{ keySet: jose.JSONWebKeySet; fetchedAt: number }>>();
 const JWKS_TTL_MS = 3600_000;
 const JWKS_REFRESH_COOLDOWN_MS = 30_000;
 
@@ -203,18 +230,28 @@ const ID_TOKEN_ALGORITHMS = [
 ];
 
 async function fetchJwks(jwksUri: string): Promise<{ keySet: jose.JSONWebKeySet; fetchedAt: number }> {
-  const res = await safeFetch(jwksUri, {}, {
-    allowedProtocols: ['https:', 'http:'],
-    allowInsecureHttp: config.allowInsecureSsoUrls,
-    allowPrivateHosts: config.allowPrivateSsoHosts,
+  const inflight = jwksInFlight.get(jwksUri);
+  if (inflight) return inflight;
+
+  const promise = (async () => {
+    const res = await safeFetch(jwksUri, { signal: AbortSignal.timeout(OIDC_FETCH_TIMEOUT_MS) }, {
+      allowedProtocols: ['https:', 'http:'],
+      allowInsecureHttp: config.allowInsecureSsoUrls,
+      allowPrivateHosts: config.allowPrivateSsoHosts,
+    });
+    if (!res.ok) {
+      throw new Error(`Failed to fetch JWKS from ${jwksUri}: ${res.status}`);
+    }
+    const keySet = (await res.json()) as jose.JSONWebKeySet;
+    const entry = { keySet, fetchedAt: Date.now() };
+    setBoundedMap(jwksCache, jwksUri, entry);
+    return entry;
+  })().finally(() => {
+    jwksInFlight.delete(jwksUri);
   });
-  if (!res.ok) {
-    throw new Error(`Failed to fetch JWKS from ${jwksUri}: ${res.status}`);
-  }
-  const keySet = (await res.json()) as jose.JSONWebKeySet;
-  const entry = { keySet, fetchedAt: Date.now() };
-  setBoundedMap(jwksCache, jwksUri, entry);
-  return entry;
+
+  jwksInFlight.set(jwksUri, promise);
+  return promise;
 }
 
 /**
@@ -232,9 +269,12 @@ export async function verifyIdToken(
   const jwksUri = discovery.jwks_uri;
 
   let jwks = jwksCache.get(jwksUri);
-  const usedCache = Boolean(jwks && Date.now() - jwks.fetchedAt <= JWKS_TTL_MS);
+  const age = jwks ? Date.now() - jwks.fetchedAt : Infinity;
+  const usedCache = Boolean(jwks && age <= JWKS_TTL_MS);
   if (!usedCache) {
     jwks = await fetchJwks(jwksUri);
+  } else if (age >= JWKS_TTL_MS * 0.8 && !jwksInFlight.has(jwksUri)) {
+    void fetchJwks(jwksUri).catch(() => { /* SWR background refresh failure keeps valid cache */ });
   }
 
   const verifyWith = async (keySet: jose.JSONWebKeySet): Promise<IdTokenClaims> => {

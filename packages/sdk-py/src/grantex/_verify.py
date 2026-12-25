@@ -101,16 +101,28 @@ class _JwksCacheEntry:
     fetched_at: float
 
 
+class _JwksInFlight:
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.entry: _JwksCacheEntry | None = None
+        self.error: BaseException | None = None
+
+
 # Keyed by (bounded, jwks_uri): keys read without the bounds never answer a
 # verification that asked for them, and the reverse.
 _jwks_cache: dict[tuple[bool, str], _JwksCacheEntry] = {}
+_jwks_inflight: dict[tuple[bool, str], _JwksInFlight] = {}
+_jwks_cache_generation = 0
 _jwks_cache_lock = threading.Lock()
 
 
 def clear_jwks_cache() -> None:
     """Drop every cached JWKS. Intended for deterministic tests."""
+    global _jwks_cache_generation
     with _jwks_cache_lock:
+        _jwks_cache_generation += 1
         _jwks_cache.clear()
+        _jwks_inflight.clear()
 
 
 def verify_grant_token(
@@ -502,16 +514,51 @@ def _read_jwks(jwks_uri: str, deadline: float) -> list[dict[str, Any]]:
     return keys
 
 
+def _run_jwks_flight(
+    cache_key: tuple[bool, str],
+    jwks_uri: str,
+    bounded: bool,
+    flight: _JwksInFlight,
+    start_gen: int,
+) -> None:
+    download = _download_jwks_bounded if bounded else _download_jwks
+    try:
+        fresh = _JwksCacheEntry(keys=download(jwks_uri), fetched_at=time.monotonic())
+        with _jwks_cache_lock:
+            if _jwks_cache_generation == start_gen:
+                _jwks_cache.pop(cache_key, None)
+                if len(_jwks_cache) >= _JWKS_CACHE_MAX_ENTRIES:
+                    oldest = next(iter(_jwks_cache))
+                    del _jwks_cache[oldest]
+                _jwks_cache[cache_key] = fresh
+        flight.entry = fresh
+    except BaseException as exc:  # noqa: BLE001 — propagate exact error to coalesced waiters
+        flight.error = exc
+    finally:
+        with _jwks_cache_lock:
+            if _jwks_inflight.get(cache_key) is flight:
+                del _jwks_inflight[cache_key]
+        flight.done.set()
+
+
 def _get_jwks(
     jwks_uri: str, *, force_refresh: bool = False, bounded: bool = False
 ) -> _JwksCacheEntry:
     """Return the cached key set for ``jwks_uri``, fetching when stale.
 
     ``bounded`` selects the bounded fetch (``bounded_jwks_fetch``); each mode
-    has its own cache entry for the URL.
+    has its own cache entry for the URL. Concurrent misses coalesce on a single
+    in-flight fetch, and hits past 80% of the TTL trigger one background
+    stale-while-revalidate refresh without blocking the caller.
     """
     cache_key = (bounded, jwks_uri)
     now = time.monotonic()
+    bg_flight: _JwksInFlight | None = None
+    bg_gen = 0
+    leader_flight: _JwksInFlight | None = None
+    leader_gen = 0
+    wait_flight: _JwksInFlight | None = None
+
     with _jwks_cache_lock:
         entry = _jwks_cache.get(cache_key)
         if (
@@ -519,17 +566,48 @@ def _get_jwks(
             and not force_refresh
             and now - entry.fetched_at < _JWKS_CACHE_TTL_SECONDS
         ):
-            return entry
+            age = now - entry.fetched_at
+            if age >= _JWKS_CACHE_TTL_SECONDS * 0.8 and cache_key not in _jwks_inflight:
+                bg_flight = _JwksInFlight()
+                bg_gen = _jwks_cache_generation
+                _jwks_inflight[cache_key] = bg_flight
+            cached_hit = entry
+        else:
+            cached_hit = None
+            existing = _jwks_inflight.get(cache_key)
+            if existing is not None:
+                wait_flight = existing
+            else:
+                leader_flight = _JwksInFlight()
+                leader_gen = _jwks_cache_generation
+                _jwks_inflight[cache_key] = leader_flight
 
-    download = _download_jwks_bounded if bounded else _download_jwks
-    fresh = _JwksCacheEntry(keys=download(jwks_uri), fetched_at=time.monotonic())
-    with _jwks_cache_lock:
-        _jwks_cache.pop(cache_key, None)
-        if len(_jwks_cache) >= _JWKS_CACHE_MAX_ENTRIES:
-            oldest = next(iter(_jwks_cache))
-            del _jwks_cache[oldest]
-        _jwks_cache[cache_key] = fresh
-    return fresh
+    if cached_hit is not None:
+        if bg_flight is not None:
+            threading.Thread(
+                target=_run_jwks_flight,
+                args=(cache_key, jwks_uri, bounded, bg_flight, bg_gen),
+                daemon=True,
+                name="grantex-jwks-swr",
+            ).start()
+        return cached_hit
+
+    if leader_flight is not None:
+        _run_jwks_flight(cache_key, jwks_uri, bounded, leader_flight, leader_gen)
+        if leader_flight.error is not None:
+            raise leader_flight.error
+        if leader_flight.entry is None:
+            raise GrantexTokenError("JWKS fetch finished without keys")
+        return leader_flight.entry
+
+    if wait_flight is None:
+        raise GrantexTokenError("JWKS single-flight state missing")
+    wait_flight.done.wait()
+    if wait_flight.error is not None:
+        raise wait_flight.error
+    if wait_flight.entry is None:
+        raise GrantexTokenError("JWKS fetch finished without keys")
+    return wait_flight.entry
 
 
 def _fetch_signing_key(
