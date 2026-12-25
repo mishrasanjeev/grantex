@@ -30,7 +30,7 @@ test('Go validation and release workflows use the patched toolchain', () => {
 test('both auth image stages pin the reviewed Node security release', () => {
   const dockerfile = readFileSync(new URL('../../apps/auth-service/Dockerfile', import.meta.url), 'utf8');
   const images = [...dockerfile.matchAll(/^FROM (\S+)/gm)].map((match) => match[1]);
-  assert.deepEqual(images, Array(2).fill('node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb'));
+  assert.deepEqual(images, Array(2).fill('node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33'));
 });
 
 test('CI checks native fetch in the actual isolated production image', () => {
