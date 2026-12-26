@@ -1,5 +1,10 @@
 # Grantex Go SDK
 
+Version v0.7.0 adds the fail-closed `RevocationFeed` (snapshot pagination,
+incremental long-polling, exponential backoff, and expiry pruning for O(1)
+hot-path checks), single-flight stale-while-revalidate caching on OACP JWKS
+and status-list fetchers, and default HTTP timeout/retry hardening.
+
 Version v0.6.0 adds local fail-closed `Enforce` / `ToolManifest` enforcement,
 `Registry`, `ConsentBundles`, `EmergencyStop`, `Revocations`, and `Decisions`
 services, `AuthorizeParams.Purpose`, `UpdatePolicyParams.ClearFields`, developer

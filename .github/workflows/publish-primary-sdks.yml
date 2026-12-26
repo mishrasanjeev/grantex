@@ -62,6 +62,11 @@ on:
         required: true
         default: false
         type: boolean
+      publish_async_py_integrations:
+        description: 'Publish changed async-capable Python tool integrations (google-adk, crewai, openai-agents, strands-py)'
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -78,7 +83,7 @@ jobs:
       - name: Validate confirmation
         env:
           CONFIRMATION: ${{ inputs.confirmation }}
-          PUBLISH: ${{ inputs.publish_typescript_sdk || inputs.publish_x402 || inputs.publish_pypi || inputs.publish_go || inputs.publish_integrations || inputs.publish_mcp_auth || inputs.publish_mcp || inputs.publish_dpdp || inputs.publish_auxiliary_npm || inputs.publish_auxiliary_pypi || inputs.publish_auxiliary_extras }}
+          PUBLISH: ${{ inputs.publish_typescript_sdk || inputs.publish_x402 || inputs.publish_pypi || inputs.publish_go || inputs.publish_integrations || inputs.publish_mcp_auth || inputs.publish_mcp || inputs.publish_dpdp || inputs.publish_auxiliary_npm || inputs.publish_auxiliary_pypi || inputs.publish_auxiliary_extras || inputs.publish_async_py_integrations }}
         run: |
           test "$CONFIRMATION" = 'RELEASE_PRIMARY_SDKS'
           if [ "${{ inputs.publish_mcp }}" = 'true' ] && [ "${{ inputs.publish_auxiliary_npm }}" = 'true' ]; then
@@ -91,6 +96,10 @@ jobs:
           fi
           if [ "${{ inputs.publish_auxiliary_extras }}" = 'true' ] && ( [ "${{ inputs.publish_auxiliary_npm }}" = 'true' ] || [ "${{ inputs.publish_auxiliary_pypi }}" = 'true' ] ); then
             echo 'Do not combine publish_auxiliary_extras with publish_auxiliary_npm or publish_auxiliary_pypi' >&2
+            exit 1
+          fi
+          if [ "${{ inputs.publish_async_py_integrations }}" = 'true' ] && ( [ "${{ inputs.publish_integrations }}" = 'true' ] || [ "${{ inputs.publish_auxiliary_pypi }}" = 'true' ] ); then
+            echo 'Do not combine publish_async_py_integrations with publish_integrations or publish_auxiliary_pypi' >&2
             exit 1
           fi
           if [ "$PUBLISH" = 'true' ]; then
@@ -172,9 +181,20 @@ jobs:
           PUBLISH_AUX_NPM: ${{ inputs.publish_auxiliary_npm }}
           PUBLISH_AUX_PYPI: ${{ inputs.publish_auxiliary_pypi }}
           PUBLISH_AUX_EXTRAS: ${{ inputs.publish_auxiliary_extras }}
+          PUBLISH_ASYNC_PY: ${{ inputs.publish_async_py_integrations }}
         run: |
           set -euo pipefail
           fail=0
+          if [ "$PUBLISH_ASYNC_PY" = 'true' ]; then
+            for package in google-adk crewai openai-agents strands-py; do
+              name=$(grep -Eo '^name = "[^"]+"' "packages/$package/pyproject.toml" | cut -d'"' -f2)
+              version=$(grep -Eo '^version = "[^"]+"' "packages/$package/pyproject.toml" | cut -d'"' -f2)
+              if curl -fsSL "https://pypi.org/pypi/$name/$version/json" >/dev/null 2>&1; then
+                echo "::error::$name $version already exists"
+                fail=1
+              fi
+            done
+          fi
           if [ "$PUBLISH_MCP" = 'true' ]; then
             version=$(node -p "require('./packages/mcp/package.json').version")
             node scripts/require-unpublished-npm.mjs '@grantex/mcp' "$version"
@@ -369,6 +389,17 @@ jobs:
             (cd "packages/$package" && python -m mypy --strict src && python -m pytest)
             python -m build "packages/$package" --outdir "release-artifacts/auxiliary-pypi/$package"
             python -m twine check "release-artifacts/auxiliary-pypi/$package"/*
+          done
+
+      - name: Verify and build changed async Python integrations
+        if: ${{ inputs.publish_async_py_integrations }}
+        run: |
+          set -euo pipefail
+          for package in google-adk crewai openai-agents strands-py; do
+            python -m pip install -e "packages/$package[dev]"
+            (cd "packages/$package" && python -m mypy --strict src && python -m pytest)
+            python -m build "packages/$package" --outdir "release-artifacts/async-py-integrations/$package"
+            python -m twine check "release-artifacts/async-py-integrations/$package"/*
           done
 
       - name: Upload immutable release candidates
@@ -610,3 +641,25 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           packages-dir: release-artifacts/auxiliary-pypi/gemma-py/
+
+  pypi-async-integrations:
+    name: Publish async Python integration (${{ matrix.package }})
+    needs: [verify, pypi]
+    if: ${{ always() && inputs.publish_async_py_integrations && needs.verify.result == 'success' && (needs.pypi.result == 'success' || needs.pypi.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    environment: sdk-release
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [google-adk, crewai, openai-agents, strands-py]
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: primary-sdk-distributions
+          path: release-artifacts
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: release-artifacts/async-py-integrations/${{ matrix.package }}/

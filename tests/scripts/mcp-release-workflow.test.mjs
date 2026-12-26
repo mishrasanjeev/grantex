@@ -63,3 +63,24 @@ test('registry publication is downstream of validated npm bytes and uses short-l
   assert.match(steps[3], /verify-mcp-publication\.mjs.*after-registry/);
   assert.doesNotMatch(JSON.stringify(registry), /secrets\./);
 });
+
+test('async Python integration batch is default-off, main-only, non-overlapping, and uses PyPI OIDC', () => {
+  assert.deepEqual(
+    {
+      type: workflow.on.workflow_dispatch.inputs.publish_async_py_integrations.type,
+      default: workflow.on.workflow_dispatch.inputs.publish_async_py_integrations.default,
+      required: workflow.on.workflow_dispatch.inputs.publish_async_py_integrations.required,
+    },
+    { type: 'boolean', default: false, required: true },
+  );
+  assert.match(authorization.env.PUBLISH, /inputs\.publish_async_py_integrations/);
+  assert.equal(authorize({ publish_async_py_integrations: true }).status, 0);
+  assert.equal(authorize({ publish_async_py_integrations: true }, 'refs/heads/test-release').status, 1);
+  assert.equal(authorize({ publish_async_py_integrations: true, publish_auxiliary_pypi: true }).status, 1);
+  assert.equal(authorize({ publish_async_py_integrations: true, publish_integrations: true }).status, 1);
+  const job = workflow.jobs['pypi-async-integrations'];
+  assert.ok(job, 'missing pypi-async-integrations publish job');
+  assert.equal(job.environment, 'sdk-release');
+  assert.equal(job.permissions['id-token'], 'write');
+  assert.deepEqual(job.strategy.matrix.package, ['google-adk', 'crewai', 'openai-agents', 'strands-py']);
+});
