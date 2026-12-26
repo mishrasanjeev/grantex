@@ -85,7 +85,12 @@ jobs:
           # Use ^@^ delimiter so comma-separated CORS_ALLOWED_ORIGINS is passed verbatim.
           # Remove legacy seed keys that may still exist on the Cloud Run service;
           # production configuration rejects them at startup.
-          flags: '--memory=512Mi --max-instances=5 --update-env-vars=^@^SSO_HUMAN_ENFORCEMENT_ENABLED=true@EVENT_STREAM_READY_ENABLED=true@TRUST_PROXY=1@ED25519_STABLE_KID=true@CORS_ALLOWED_ORIGINS=https://grantex.dev,https://portal.grantex.dev --remove-env-vars=SEED_API_KEY,SEED_SANDBOX_KEY --remove-secrets=SEED_API_KEY,SEED_SANDBOX_KEY'
+          flags: >-
+            --memory=512Mi
+            --max-instances=5
+            --update-env-vars=^@^SSO_HUMAN_ENFORCEMENT_ENABLED=true@EVENT_STREAM_READY_ENABLED=true@TRUST_PROXY=1@ED25519_STABLE_KID=true@CORS_ALLOWED_ORIGINS=https://grantex.dev,https://portal.grantex.dev@GRANTEX_WORKER_MODE=all@BUDGET_DEBIT_IDEMPOTENCY_ENABLED=true@FASTIFY_RATE_LIMIT_REDIS_ENABLED=true@POLICY_DENY_BEFORE_ALLOW=true@GRANTEX_V1_REFRESH_REUSE_REVOKES_GRANT=true@SCIM_DEPROVISION_REVOKES_GRANTS=true@DELEGATE_ENFORCE_GRANT_QUOTA=true@PASSPORT_BOUND_GRANTS_ENABLED=true@DATA_REGION_ISSUANCE_ENABLED=true@AGENT_LIFECYCLE_STATES_ENABLED=true@VAULT_CREDENTIAL_REFERENCES_ENABLED=true@AGENT_KEY_HISTORY_MIRROR_ENABLED=true@REGISTRY_ATTESTATION_EDDSA_ENABLED=true@REGISTRY_SCHEME_AGENT_IDS_ENABLED=true@DPDP_WITHDRAWAL_REVOKES_GRANT=true@DPDP_ENFORCE_GRANT_PRINCIPAL=true@DPDP_REVOCATION_CASCADE=true@DPDP_CONSENT_EXPIRY_ENABLED=true@DPDP_CONSENT_EXPIRY_REVOKES_GRANT=true@DPDP_BREACH_DEADLINE_ALERTS_ENABLED=true@COMMERCE_ENFORCE_INVENTORY_AND_STALENESS=true@ACP_ALLOWANCE_BIND_REQUESTED_AMOUNT=true
+            --remove-env-vars=SEED_API_KEY,SEED_SANDBOX_KEY
+            --remove-secrets=SEED_API_KEY,SEED_SANDBOX_KEY
 
       - name: Verify live revision health
         env:
