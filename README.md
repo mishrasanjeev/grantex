@@ -106,7 +106,7 @@ For AgenticOrg business onboarding cases, Grantex grants provide delegated
 tool authority while AgenticOrg owns tenant isolation, case state, the local
 case-purpose allowlist, human review and the provider call boundary. The
 last verified AgenticOrg integration does not enforce token-level case
-purpose or per-case caps. Published Python `grantex==0.9.0` contains purpose
+purpose or per-case caps. Published Python `grantex==0.10.0` contains purpose
 and cap APIs, but that integration has not been verified
 to use them. See the [governed-case integration boundary](docs/guides/agenticorg-governed-cases.mdx)
 and [release status](docs/release-status.mdx). Neither this repository nor an
@@ -130,7 +130,7 @@ external custody records deliberately fail closed unless a configured provider
 can verify funding and settlement. The source checkout now includes opt-in
 Base native USDC EIP-3009 payments with policy-gated signing, verified funding,
 durable signature retries and finalized-chain reconciliation. Python `0.9.0`
-and Go `v0.6.0` publish the EVM response and reconciliation APIs; neither adds
+and Go `v0.7.0` publish the EVM response and reconciliation APIs; neither adds
 an automatic HTTP payment wrapper. Published TypeScript `0.10.0` and x402 `0.4.2`
 include the opt-in automatic Base 402/sign/retry flow. All four releases are
 registry verified. See the
@@ -179,8 +179,8 @@ See [Agent Wallet Governance](docs/guides/agent-wallet-governance.mdx) for the
 complete responsibility matrix, policy composition, exact approval protocol,
 and honest residual gap list.
 
-The managed clients are implemented in registry-verified `@grantex/sdk@0.10.0`,
-`@grantex/x402@0.4.2`, Python `grantex==0.9.0`, and Go `v0.6.0`. External
+The managed clients are implemented in registry-verified `@grantex/sdk@0.11.0`,
+`@grantex/x402@0.4.2`, Python `grantex==0.10.0`, and Go `v0.7.0`. External
 custody, principal notification delivery, and
 merchant result idempotency remain operator responsibilities.
 See the [x402 integration
@@ -255,7 +255,7 @@ and 255 tests across 23 sequential Docker E2E files. This is self-assessed evide
 the tested Grantex configuration, not independent interoperability
 certification, OAuth Working Group adoption, or IETF endorsement. The
 updated `OAuthAgentClient` is published in registry-verified
-`@grantex/sdk@0.10.0`.
+`@grantex/sdk@0.11.0`.
 
 Revision `-02` remains the current Datatracker publication. Candidate `-03`
 must not be uploaded before 2026-09-09 and requires a fresh explicit approval
@@ -342,7 +342,7 @@ and [Verifying Agents](https://docs.grantex.dev/relying-parties/verifying-agents
 
 Grantex components are independently versioned. The protocol specification remains **v1.0 Final**; SDK, MCP package, and roadmap milestone versions are separate release lines and do not represent a monorepo-wide version.
 
-Public releases below were verified on 2026-12-20. Repository versions are
+Public releases below were verified on 2026-12-26. Repository versions are
 release candidates until the corresponding registry confirms publication.
 
 The current published releases are TypeScript `0.10.0`, Python `0.9.0`, Go
@@ -358,32 +358,32 @@ authorization, configure the intended audience at the service boundary, and
 supply a validated amount for every capped call. Offline verification alone
 does not prove current revocation; integrations must explicitly wire their
 current-state enforcement. Node.js 22.12+ is required for the changed npm
-packages, and Python 3.10+ is required for `grantex==0.9.0`.
+packages, and Python 3.10+ is required for `grantex==0.10.0`.
 See [release limitations](https://docs.grantex.dev/release-status#known-limitations-in-the-current-published-artifacts).
 
 | Component | Published version | Repository version | Reproducible install |
 | --- | ---: | ---: | --- |
-| TypeScript SDK | `@grantex/sdk` `0.10.0` | `0.10.0` | `npm install @grantex/sdk@0.10.0` |
-| x402 Payment Protocol | `@grantex/x402` `0.4.2` | `0.4.2` | `npm install @grantex/x402@0.4.2 @grantex/sdk@0.10.0` |
-| Python SDK | `grantex` `0.9.0` | `0.9.0` | `python -m pip install grantex==0.9.0` |
-| Go SDK | `github.com/mishrasanjeev/grantex-go` `v0.6.0` (Go 1.26.1+) | `v0.6.0` | `go get github.com/mishrasanjeev/grantex-go@v0.6.0` |
-| MCP Authorization Server | `@grantex/mcp-auth` `4.2.1` | `4.2.1` | `npm install @grantex/mcp-auth@4.2.1 @grantex/sdk@0.10.0` |
+| TypeScript SDK | `@grantex/sdk` `0.10.0` | `0.11.0` | `npm install @grantex/sdk@0.11.0` |
+| x402 Payment Protocol | `@grantex/x402` `0.4.2` | `0.4.2` | `npm install @grantex/x402@0.4.2 @grantex/sdk@0.11.0` |
+| Python SDK | `grantex` `0.9.0` | `0.10.0` | `python -m pip install grantex==0.10.0` |
+| Go SDK | `github.com/mishrasanjeev/grantex-go` `v0.6.0` (Go 1.26.1+) | `v0.7.0` | `go get github.com/mishrasanjeev/grantex-go@v0.7.0` |
+| MCP Authorization Server | `@grantex/mcp-auth` `4.2.1` | `4.2.1` | `npm install @grantex/mcp-auth@4.2.1 @grantex/sdk@0.11.0` |
 | CLI | `@grantex/cli` `0.5.0` | `0.5.0` | `npm install -g @grantex/cli@0.5.0` |
-| Gateway | `@grantex/gateway` `0.3.1` | `0.3.1` | `npm install @grantex/gateway@0.3.1 @grantex/sdk@0.10.0` |
-| Service adapters | `@grantex/adapters` `0.2.2` | `0.2.2` | `npm install @grantex/adapters@0.2.2 @grantex/sdk@0.10.0` |
-| Strands TypeScript | `@grantex/strands` `0.2.2` | `0.2.2` | `npm install @grantex/strands@0.2.2 @grantex/sdk@0.10.0` |
-| Strands Python | `grantex-strands` `0.2.3` | `0.2.3` | `python -m pip install grantex-strands==0.2.3 grantex==0.9.0` |
+| Gateway | `@grantex/gateway` `0.3.1` | `0.3.1` | `npm install @grantex/gateway@0.3.1 @grantex/sdk@0.11.0` |
+| Service adapters | `@grantex/adapters` `0.2.2` | `0.2.2` | `npm install @grantex/adapters@0.2.2 @grantex/sdk@0.11.0` |
+| Strands TypeScript | `@grantex/strands` `0.2.2` | `0.2.2` | `npm install @grantex/strands@0.2.2 @grantex/sdk@0.11.0` |
+| Strands Python | `grantex-strands` `0.2.3` | `0.3.0` | `python -m pip install grantex-strands==0.3.0 grantex==0.10.0` |
 
-All 8 PyPI packages (`grantex==0.9.0` via PyPI trusted publishing with digital
-attestations, plus `grantex-strands==0.2.3`, `grantex-crewai==0.1.10`,
-`grantex-openai-agents==0.1.9`, `grantex-adk==0.1.9`, `grantex-fastapi==0.1.8`,
+All 8 PyPI packages (`grantex==0.10.0` via PyPI trusted publishing with digital
+attestations, plus `grantex-strands==0.3.0`, `grantex-crewai==0.2.0`,
+`grantex-openai-agents==0.2.0`, `grantex-adk==0.2.0`, `grantex-fastapi==0.1.8`,
 `grantex-a2a==0.1.7`, and `grantex-gemma==0.1.3`), all 19 npm packages
-(`@grantex/sdk@0.10.0`, `@grantex/cli@0.5.0`, `@grantex/dpdp@0.3.0`,
+(`@grantex/sdk@0.11.0`, `@grantex/cli@0.5.0`, `@grantex/dpdp@0.3.0`,
 `@grantex/mcp-auth@4.2.1`, `@grantex/mcp@0.1.13`, `@grantex/x402@0.4.2`,
 `@grantex/destinations@0.1.3`, and all 12 npm integrations), and Go
-`github.com/mishrasanjeev/grantex-go@v0.6.0` were published and verified live
+`github.com/mishrasanjeev/grantex-go@v0.7.0` were published and verified live
 on December 19–20, 2026; clean public-index / proxy installations passed for
-`grantex==0.9.0`, `@grantex/sdk@0.10.0`, and `grantex-go@v0.6.0`.
+`grantex==0.10.0`, `@grantex/sdk@0.11.0`, and `grantex-go@v0.7.0`.
 Earlier Docker testing applies to the versions in the historical
 [validation report](https://docs.grantex.dev/sdk-release-validation).
 
@@ -430,7 +430,7 @@ package boundaries and release requirements.
 
 
 ```bash
-npm install @grantex/sdk@0.10.0
+npm install @grantex/sdk@0.11.0
 ```
 
 ```typescript
@@ -466,9 +466,9 @@ if (!auth.code) {
 ```
 
 ```bash
-python -m pip install grantex==0.9.0               # Python SDK
-go get github.com/mishrasanjeev/grantex-go@v0.6.0 # Go SDK (Go 1.26.1+)
-npm install @grantex/mcp-auth@4.2.1 @grantex/sdk@0.10.0 # MCP endpoint authorization
+python -m pip install grantex==0.10.0               # Python SDK
+go get github.com/mishrasanjeev/grantex-go@v0.7.0 # Go SDK (Go 1.26.1+)
+npm install @grantex/mcp-auth@4.2.1 @grantex/sdk@0.11.0 # MCP endpoint authorization
 npm install -g @grantex/cli@0.5.0                   # Optional CLI tooling
 ```
 
@@ -881,8 +881,8 @@ Grantex supports passkey-based human presence verification using FIDO2/WebAuthn.
 
 ### SDK Usage
 
-Hosted enrollment is included in published `@grantex/sdk@0.10.0`,
-`grantex==0.9.0`, and `github.com/mishrasanjeev/grantex-go@v0.6.0`.
+Hosted enrollment is included in published `@grantex/sdk@0.11.0`,
+`grantex==0.10.0`, and `github.com/mishrasanjeev/grantex-go@v0.7.0`.
 The Grantex-hosted service has `PASSKEY_ENROLLMENT_ENABLED=true` and uses
 `grantex.dev` as its WebAuthn RP ID; self-hosted operators must configure
 their own HTTPS origin and enable the flag. Publishing an SDK does not enable
@@ -1604,7 +1604,7 @@ bundles = client.policies.bundles()
 
 DPDP Act 2023 support includes consent records bound to grants and versioned notices with a signed proof, withdrawal with optional grant revocation, erasure that reports what is retained and why, grievances with a published response period, a breach register, and exports (DPDP audit, per-person GDPR Art. 15, EU AI Act evidence). This is a technical control mapping, not a legal certification: Grantex is not a registered Consent Manager and does not notify the Data Protection Board or data principals. Most DPDP obligations apply from 13 May 2027 (DPDP Rules 2025). See [DPDP Compliance](https://docs.grantex.dev/features/dpdp-compliance).
 
-The published SDKs (`@grantex/sdk@0.10.0`, `grantex==0.9.0`, `grantex-go@v0.6.0`) and CLI (`@grantex/cli@0.5.0`) cover the routes in the first table below; call the routes in the second table over REST unless your SDK version lists them.
+The published SDKs (`@grantex/sdk@0.11.0`, `grantex==0.10.0`, `grantex-go@v0.7.0`) and CLI (`@grantex/cli@0.5.0`) cover the routes in the first table below; call the routes in the second table over REST unless your SDK version lists them.
 
 ```typescript
 import { Grantex } from '@grantex/sdk';
@@ -1790,7 +1790,7 @@ curl -s -X POST http://localhost:3001/v1/token \
 
 **Developer portal** is available at [grantex.dev/dashboard](https://grantex.dev/dashboard) — sign up or enter an API key to manage agents, grants, policies, anomalies, compliance exports, and billing from the browser.
 
-**Account settings for live consent and irregularities:** The Billing page shows your account's actual plan. The source limits are 1,000 active grants on Free, 50,000 on Pro, and unlimited on Enterprise, counted across the developer account rather than per agent. Check the deployed account with authenticated `GET /v1/billing/subscription`; an agent ID alone cannot reveal its plan. The Irregularities page offers an account-wide `alert_only` response to findings from `POST /v1/anomalies/detect` when `IRREGULARITY_RESPONSE_POLICY_ENABLED=true`. Without that server flag, the detector retains its existing agent-wide revocation of active grants on high/critical findings. Alert-only preserves alerts and does not bypass manual revocation or independent security gates. See the [setup guide](https://docs.grantex.dev/guides/anomaly-detection-setup). Server availability depends on deployment and rollout flags. TypeScript `@grantex/sdk@0.10.0`, Python `grantex==0.9.0`, and Go `v0.6.0` publish the client methods.
+**Account settings for live consent and irregularities:** The Billing page shows your account's actual plan. The source limits are 1,000 active grants on Free, 50,000 on Pro, and unlimited on Enterprise, counted across the developer account rather than per agent. Check the deployed account with authenticated `GET /v1/billing/subscription`; an agent ID alone cannot reveal its plan. The Irregularities page offers an account-wide `alert_only` response to findings from `POST /v1/anomalies/detect` when `IRREGULARITY_RESPONSE_POLICY_ENABLED=true`. Without that server flag, the detector retains its existing agent-wide revocation of active grants on high/critical findings. Alert-only preserves alerts and does not bypass manual revocation or independent security gates. See the [setup guide](https://docs.grantex.dev/guides/anomaly-detection-setup). Server availability depends on deployment and rollout flags. TypeScript `@grantex/sdk@0.11.0`, Python `grantex==0.10.0`, and Go `v0.7.0` publish the client methods.
 
 For local development, the auth service also serves a lightweight dashboard at `http://localhost:3001/dashboard`.
 
@@ -1843,22 +1843,22 @@ check its registry page and compatibility notes before choosing a version.
 | **DPDP Compliance** | `@grantex/dpdp` (`0.3.0`) | `npm install @grantex/dpdp@0.3.0` | Published package |
 | **Adapters** | `@grantex/adapters` (`0.2.2`) | `npm install @grantex/adapters@0.2.2` | Published package |
 | **MCP Tool Server** | `@grantex/mcp` (`0.1.13`) | `npm install @grantex/mcp@0.1.13` | Published package |
-| **MCP Authorization Server** | `@grantex/mcp-auth` (`4.2.1`) | `npm install @grantex/mcp-auth@4.2.1 @grantex/sdk@0.10.0` | Published; configure durable state, principal handoff and revocation |
-| **Gateway** | `@grantex/gateway` (`0.3.1`) | `npm install @grantex/gateway@0.3.1 @grantex/sdk@0.10.0` | Published package |
+| **MCP Authorization Server** | `@grantex/mcp-auth` (`4.2.1`) | `npm install @grantex/mcp-auth@4.2.1 @grantex/sdk@0.11.0` | Published; configure durable state, principal handoff and revocation |
+| **Gateway** | `@grantex/gateway` (`0.3.1`) | `npm install @grantex/gateway@0.3.1 @grantex/sdk@0.11.0` | Published package |
 | **Express.js** | `@grantex/express` (`0.1.7`) | `npm install @grantex/express@0.1.7` | Published package |
 | **FastAPI** | `grantex-fastapi` (`0.1.8`) | `pip install grantex-fastapi==0.1.8` | Published package |
 | **LangChain** | `@grantex/langchain` (`0.1.9`) | `npm install @grantex/langchain@0.1.9` | Published package |
 | **AutoGen / OpenAI** | `@grantex/autogen` (`0.1.8`) | `npm install @grantex/autogen@0.1.8` | Published package |
-| **CrewAI** | `grantex-crewai` (`0.1.10`) | `pip install grantex-crewai==0.1.10` | Published package |
-| **OpenAI Agents SDK** | `grantex-openai-agents` (`0.1.9`) | `pip install grantex-openai-agents==0.1.9` | Published package |
-| **Google ADK** | `grantex-adk` (`0.1.9`) | `pip install grantex-adk==0.1.9` | Published package |
+| **CrewAI** | `grantex-crewai` (`0.1.10`) | `pip install grantex-crewai==0.2.0` | Published package |
+| **OpenAI Agents SDK** | `grantex-openai-agents` (`0.1.9`) | `pip install grantex-openai-agents==0.2.0` | Published package |
+| **Google ADK** | `grantex-adk` (`0.1.9`) | `pip install grantex-adk==0.2.0` | Published package |
 | **Strands Agents SDK (TypeScript)** | `@grantex/strands` (`0.2.2`) | `npm install @grantex/strands@0.2.2` | Published package |
-| **Strands Agents SDK (Python)** | `grantex-strands` (`0.2.3`) | `pip install grantex-strands==0.2.3` | Published package |
+| **Strands Agents SDK (Python)** | `grantex-strands` (`0.2.3`) | `pip install grantex-strands==0.3.0` | Published package |
 | **Anthropic SDK** | `@grantex/anthropic` (`0.1.3`) | `npm install @grantex/anthropic@0.1.3` | Published package |
 | **Vercel AI SDK** | `@grantex/vercel-ai` (`0.1.8`) | `npm install @grantex/vercel-ai@0.1.8` | Published package |
-| **TypeScript SDK** | `@grantex/sdk` (`0.10.0`) | `npm install @grantex/sdk@0.10.0` | Registry-verified published package |
-| **Python SDK** | `grantex` (`0.9.0`) | `python -m pip install grantex==0.9.0` | Registry-verified published package |
-| **Go SDK** | `grantex-go` (`v0.6.0`, Go 1.26.1+) | `go get github.com/mishrasanjeev/grantex-go@v0.6.0` | Tag and public Go-proxy verified |
+| **TypeScript SDK** | `@grantex/sdk` (`0.10.0`) | `npm install @grantex/sdk@0.11.0` | Registry-verified published package |
+| **Python SDK** | `grantex` (`0.9.0`) | `python -m pip install grantex==0.10.0` | Registry-verified published package |
+| **Go SDK** | `grantex-go` (`v0.6.0`, Go 1.26.1+) | `go get github.com/mishrasanjeev/grantex-go@v0.7.0` | Tag and public Go-proxy verified |
 | **CLI** | `@grantex/cli` (`0.5.0`) | `npm install -g @grantex/cli@0.5.0` | Registry-verified published package; Node.js 22.12+ |
 | **Hermes Agent** | `@grantex/cli` 0.3.0+ + Agent Skills | `grantex agent install --target hermes` | Published in 0.3.0; no dedicated SDK needed |
 | **OpenClaw** | `@grantex/cli` 0.3.0+ + Agent Skills | `grantex agent install --target openclaw` | Published in 0.3.0; no dedicated SDK needed |
@@ -1868,7 +1868,7 @@ check its registry page and compatibility notes before choosing a version.
 | **A2A Bridge (Py)** | `grantex-a2a` (`0.1.7`) | `pip install grantex-a2a==0.1.7` | Published package |
 | **Event Destinations** | `@grantex/destinations` (`0.1.3`) | `npm install @grantex/destinations@0.1.3` | Published package |
 | **Terraform Provider** | `terraform-provider-grantex` | [Source-build evaluation](https://docs.grantex.dev/guides/terraform) | Source only; public registry lookup returned 404 on September 7, 2026 |
-| **x402 Payment Protocol** | `@grantex/x402` (`0.4.2`) | `npm install @grantex/x402@0.4.2 @grantex/sdk@0.10.0` | Registry-verified layered x402 v2 release; external custody remains operator-supplied |
+| **x402 Payment Protocol** | `@grantex/x402` (`0.4.2`) | `npm install @grantex/x402@0.4.2 @grantex/sdk@0.11.0` | Registry-verified layered x402 v2 release; external custody remains operator-supplied |
 
 The guarded `publish-primary-sdks.yml` workflow builds and tests each prepared
 version once, then publishes those immutable artifacts. Before it can publish, a

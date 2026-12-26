@@ -1,7 +1,7 @@
 # Grantex — Full Implementation Brief for AI Assistants
 
-> Last updated: 2026-12-20 (live registry release snapshot synced)
-> Release snapshot verified: 2026-12-20
+> Last updated: 2026-12-26 (live registry release snapshot synced)
+> Release snapshot verified: 2026-12-26
 
 Grantex is a delegated authorization protocol and reference implementation for AI agents, with open-source SDKs and a source-available server. It gives each agent a verifiable identity and scoped, time-limited, revocable authority from a human or organization, with multi-agent delegation, service-side verification, and audit records.
 
@@ -81,7 +81,7 @@ SDK tests, and 255 Docker E2E tests, plus an encrypted refresh-recovery restart
 test. This is self-assessed evidence, not
 independent interoperability certification, OAuth Working Group adoption, or
 IETF endorsement. OAuthAgentClient is included in registry-verified
-@grantex/sdk@0.10.0.
+@grantex/sdk@0.11.0.
 
 Implementation guide: https://docs.grantex.dev/guides/oauth-agent-grants
 
@@ -89,14 +89,14 @@ Implementation guide: https://docs.grantex.dev/guides/oauth-agent-grants
 
 | Use case | Recommended implementation | Current status |
 |---|---|---|
-| TypeScript or Node.js application | `@grantex/sdk@0.10.0` | Published; npm archive integrity and release tests verified; Node.js 22.12+ ESM |
-| x402 prepaid-wallet application | `@grantex/x402@0.4.2` with `@grantex/sdk@0.10.0` | Published and registry verified; Node.js 22.12+ when paired; external custody is operator-supplied |
-| Python application | `grantex==0.9.0` | Published; PyPI file hashes and clean public-index install verified; Python 3.10+ |
-| Go application | `github.com/mishrasanjeev/grantex-go@v0.6.0` | Published; tag, public Go proxy, downloaded-module tests and vet verified; Go 1.26.1+ |
+| TypeScript or Node.js application | `@grantex/sdk@0.11.0` | Published; npm archive integrity and release tests verified; Node.js 22.12+ ESM |
+| x402 prepaid-wallet application | `@grantex/x402@0.4.2` with `@grantex/sdk@0.11.0` | Published and registry verified; Node.js 22.12+ when paired; external custody is operator-supplied |
+| Python application | `grantex==0.10.0` | Published; PyPI file hashes and clean public-index install verified; Python 3.10+ |
+| Go application | `github.com/mishrasanjeev/grantex-go@v0.7.0` | Published; tag, public Go proxy, downloaded-module tests and vet verified; Go 1.26.1+ |
 | Service-side JWT enforcement | SDK verifier or direct verification with issuer JWKS | Signature and claim verification; add online or synchronized state for current revocation |
 | MCP HTTP transport authorization | Established MCP-compatible authorization server and maintained MCP SDK | Follow the current MCP authorization specification; a Grantex SDK alone does not provide this layer |
 | Agent-specific enforcement in MCP tools | Primary Grantex SDK or direct JWKS-backed validation | Add after transport authorization when the tool must verify delegated agent authority |
-| MCP endpoints | `@grantex/mcp-auth@4.2.1` plus `@grantex/sdk@0.10.0` | Configure durable state, resource binding, authenticated principal handoff and revocation; Node.js 22.12+ |
+| MCP endpoints | `@grantex/mcp-auth@4.2.1` plus `@grantex/sdk@0.11.0` | Configure durable state, resource binding, authenticated principal handoff and revocation; Node.js 22.12+ |
 | Terminal automation | `@grantex/cli` | Optional operational tooling |
 | Hermes, OpenClaw, or another shell-capable agent | Published `@grantex/cli@0.5.0` plus the bundled Agent Skills | No agent-specific SDK required; enforce again at the protected service |
 | Framework-specific tools | Named Grantex adapter plus its primary SDK where required | Verify each package's registry status before pinning |
@@ -104,11 +104,11 @@ Implementation guide: https://docs.grantex.dev/guides/oauth-agent-grants
 Primary reproducible installs:
 
 ```bash
-npm install @grantex/sdk@0.10.0
-npm install @grantex/x402@0.4.2 @grantex/sdk@0.10.0
-python -m pip install grantex==0.9.0
-go get github.com/mishrasanjeev/grantex-go@v0.6.0
-npm install @grantex/mcp-auth@4.2.1 @grantex/sdk@0.10.0
+npm install @grantex/sdk@0.11.0
+npm install @grantex/x402@0.4.2 @grantex/sdk@0.11.0
+python -m pip install grantex==0.10.0
+go get github.com/mishrasanjeev/grantex-go@v0.7.0
+npm install @grantex/mcp-auth@4.2.1 @grantex/sdk@0.11.0
 npm install -g @grantex/cli@0.5.0
 ```
 
@@ -145,9 +145,9 @@ custody adapter.
 
 The newer source checkout includes an opt-in native Base USDC EIP-3009 adapter
 with policy-gated signing, verified finalized funding and chain reconciliation.
-It requires operator-provisioned custody and trusted RPC. Python 0.9.0 and Go
+It requires operator-provisioned custody and trusted RPC. Python 0.10.0 and Go
 v0.6.0 publish EVM response and reconciliation APIs, not automatic HTTP payment
-wrappers. Published TypeScript 0.10.0 and x402 0.4.2 support the opt-in automatic
+wrappers. Published TypeScript 0.11.0 and x402 0.4.2 support the opt-in automatic
 Base 402/sign/retry flow. All four versions are registry verified. Server deployment
 alone does not activate real
 wallets. Blocks stop new signatures; existing signed exposure stays reserved
@@ -410,7 +410,7 @@ Grantex is not a transaction toll booth and must not be described as executing p
 - MPP identity: https://grantex.dev/for/mpp
 - x402 prepaid wallets: https://grantex.dev/x402
 
-Published `@grantex/x402@0.4.2` with `@grantex/sdk@0.10.0` provides official x402 v2 handling backed by principal-owned prepaid-wallet reservations, hash-chained wallet ledger entries, EVM recipient canonicalization, OACP `commitment_evidence` linkage, per-transaction and rolling cumulative policy, reload approval, and assignment/wallet/all-wallet stop controls. `sandbox_ledger` is the built-in accounting mode; external Base USDC EIP-3009 custody remains opt-in and fail-closed until an operator configures and verifies a provider adapter.
+Published `@grantex/x402@0.4.2` with `@grantex/sdk@0.11.0` provides official x402 v2 handling backed by principal-owned prepaid-wallet reservations, hash-chained wallet ledger entries, EVM recipient canonicalization, OACP `commitment_evidence` linkage, per-transaction and rolling cumulative policy, reload approval, and assignment/wallet/all-wallet stop controls. `sandbox_ledger` is the built-in accounting mode; external Base USDC EIP-3009 custody remains opt-in and fail-closed until an operator configures and verifies a provider adapter.
 
 ## Trust Registry, DPDP, and Server Hardening
 
@@ -446,7 +446,7 @@ MCP connects models to tools. Grantex carries and enforces the delegated authori
 
 ### Which SDK should I install?
 
-Use npm-verified `@grantex/sdk@0.10.0` for TypeScript, published `grantex==0.9.0` for Python, or public-proxy-verified `github.com/mishrasanjeev/grantex-go@v0.6.0` for Go. Read the machine release status before upgrading.
+Use npm-verified `@grantex/sdk@0.11.0` for TypeScript, published `grantex==0.10.0` for Python, or public-proxy-verified `github.com/mishrasanjeev/grantex-go@v0.7.0` for Go. Read the machine release status before upgrading.
 
 ### Does local verification check revocation?
 
@@ -462,7 +462,7 @@ Not in the currently published AgenticOrg/Python integration. AgenticOrg source
 checks an exact case-purpose allowlist locally and verifies a delegated tool
 grant before provider calls. The last verified integration does not wire
 token-level case purpose or per-case caps; its pooled grant is not bound to a
-single case. Published Python `grantex==0.9.0` provides general-purpose and cap
+single case. Published Python `grantex==0.10.0` provides general-purpose and cap
 APIs, but the integration must be upgraded and wired with case context. A human case decision remains
 outside MCP and agent-token authority. See the
 [AgenticOrg governed-case guide](https://docs.grantex.dev/guides/agenticorg-governed-cases).
