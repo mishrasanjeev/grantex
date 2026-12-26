@@ -145,9 +145,9 @@ custody adapter.
 
 The newer source checkout includes an opt-in native Base USDC EIP-3009 adapter
 with policy-gated signing, verified finalized funding and chain reconciliation.
-It requires operator-provisioned custody and trusted RPC. Python 0.9.0 and Go
+It requires operator-provisioned custody and trusted RPC. Python 0.10.0 and Go
 v0.6.0 publish EVM response and reconciliation APIs, not automatic HTTP payment
-wrappers. Published TypeScript 0.10.0 and x402 0.4.2 support the opt-in automatic
+wrappers. Published TypeScript 0.11.0 and x402 0.4.2 support the opt-in automatic
 Base 402/sign/retry flow. All four versions are registry verified. Server deployment
 alone does not activate real
 wallets. Blocks stop new signatures; existing signed exposure stays reserved

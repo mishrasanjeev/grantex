@@ -130,7 +130,7 @@ external custody records deliberately fail closed unless a configured provider
 can verify funding and settlement. The source checkout now includes opt-in
 Base native USDC EIP-3009 payments with policy-gated signing, verified funding,
 durable signature retries and finalized-chain reconciliation. Python `0.9.0`
-and Go `v0.6.0` publish the EVM response and reconciliation APIs; neither adds
+and Go `v0.7.0` publish the EVM response and reconciliation APIs; neither adds
 an automatic HTTP payment wrapper. Published TypeScript `0.10.0` and x402 `0.4.2`
 include the opt-in automatic Base 402/sign/retry flow. All four releases are
 registry verified. See the
@@ -180,7 +180,7 @@ complete responsibility matrix, policy composition, exact approval protocol,
 and honest residual gap list.
 
 The managed clients are implemented in registry-verified `@grantex/sdk@0.11.0`,
-`@grantex/x402@0.4.2`, Python `grantex==0.10.0`, and Go `v0.6.0`. External
+`@grantex/x402@0.4.2`, Python `grantex==0.10.0`, and Go `v0.7.0`. External
 custody, principal notification delivery, and
 merchant result idempotency remain operator responsibilities.
 See the [x402 integration
@@ -1790,7 +1790,7 @@ curl -s -X POST http://localhost:3001/v1/token \
 
 **Developer portal** is available at [grantex.dev/dashboard](https://grantex.dev/dashboard) — sign up or enter an API key to manage agents, grants, policies, anomalies, compliance exports, and billing from the browser.
 
-**Account settings for live consent and irregularities:** The Billing page shows your account's actual plan. The source limits are 1,000 active grants on Free, 50,000 on Pro, and unlimited on Enterprise, counted across the developer account rather than per agent. Check the deployed account with authenticated `GET /v1/billing/subscription`; an agent ID alone cannot reveal its plan. The Irregularities page offers an account-wide `alert_only` response to findings from `POST /v1/anomalies/detect` when `IRREGULARITY_RESPONSE_POLICY_ENABLED=true`. Without that server flag, the detector retains its existing agent-wide revocation of active grants on high/critical findings. Alert-only preserves alerts and does not bypass manual revocation or independent security gates. See the [setup guide](https://docs.grantex.dev/guides/anomaly-detection-setup). Server availability depends on deployment and rollout flags. TypeScript `@grantex/sdk@0.11.0`, Python `grantex==0.10.0`, and Go `v0.6.0` publish the client methods.
+**Account settings for live consent and irregularities:** The Billing page shows your account's actual plan. The source limits are 1,000 active grants on Free, 50,000 on Pro, and unlimited on Enterprise, counted across the developer account rather than per agent. Check the deployed account with authenticated `GET /v1/billing/subscription`; an agent ID alone cannot reveal its plan. The Irregularities page offers an account-wide `alert_only` response to findings from `POST /v1/anomalies/detect` when `IRREGULARITY_RESPONSE_POLICY_ENABLED=true`. Without that server flag, the detector retains its existing agent-wide revocation of active grants on high/critical findings. Alert-only preserves alerts and does not bypass manual revocation or independent security gates. See the [setup guide](https://docs.grantex.dev/guides/anomaly-detection-setup). Server availability depends on deployment and rollout flags. TypeScript `@grantex/sdk@0.11.0`, Python `grantex==0.10.0`, and Go `v0.7.0` publish the client methods.
 
 For local development, the auth service also serves a lightweight dashboard at `http://localhost:3001/dashboard`.
 
