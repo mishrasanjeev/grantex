@@ -1,7 +1,7 @@
 # Grantex Compatibility Matrix
 
-Last updated: 2026-12-20
-Release snapshot verified: 2026-12-20
+Last updated: 2026-12-26
+Release snapshot verified: 2026-12-26
 
 This repository uses package-specific versions; there is no monorepo-wide SDK or package release number. The protocol specification remains v1.0 Final, while repository metadata and package registries can move independently during a release.
 
@@ -70,13 +70,13 @@ The repository contains 35 packages under `packages/`. Each row maps a directory
   `@grantex/dpdp` 0.3.0, and `@grantex/cli` 0.5.0 include the DPDP breach register,
   `Registry`, `ConsentBundles`, `EmergencyStop`, and SSO enforcement/logout.
 - **Integration artifact parity:** all 19 npm packages, all 8 PyPI packages
-  (`grantex==0.9.0`, `grantex-strands==0.2.3`, `grantex-crewai==0.1.10`,
-  `grantex-openai-agents==0.1.9`, `grantex-adk==0.1.9`, `grantex-fastapi==0.1.8`,
-  `grantex-a2a==0.1.7`, `grantex-gemma==0.1.3`), and Go `github.com/mishrasanjeev/grantex-go@v0.6.0`
+  (`grantex==0.10.0`, `grantex-strands==0.3.0`, `grantex-crewai==0.2.0`,
+  `grantex-openai-agents==0.2.0`, `grantex-adk==0.2.0`, `grantex-fastapi==0.1.8`,
+  `grantex-a2a==0.1.7`, `grantex-gemma==0.1.3`), and Go `github.com/mishrasanjeev/grantex-go@v0.7.0`
   were published and verified live against npm, PyPI, and the public Go proxy.
 - **Current SDK enforcement:** Node.js 22.12+ is required for all published npm
-  packages; Python 3.10+ is required for `grantex==0.9.0`; Go 1.26.1+ is required
-  for `grantex-go@v0.6.0`. Local verification is not current-state enforcement;
+  packages; Python 3.10+ is required for `grantex==0.10.0`; Go 1.26.1+ is required
+  for `grantex-go@v0.7.0`. Local verification is not current-state enforcement;
   legacy aliases remain enabled until explicitly disabled.
 
 ## Release boundaries
@@ -85,18 +85,18 @@ The repository contains 35 packages under `packages/`. Each row maps a directory
 | --- | --- | --- |
 | Wallet governance | Layered policy, exact approvals, reload limits, safe assignment defaults, and durable decisions are implemented across the auth service and primary SDKs. | External custody, issuer controls, and merchant result recovery remain separately operated dependencies. |
 | Standard-auth throughput | Auth service source enforces Redis-backed Free/Pro/Enterprise budgets of 100/500/2,000 requests per minute per developer on API-key routes handled by the standard auth plugin, after the active Fastify per-IP policy (5,000/min default, shareable in Redis via `FASTIFY_RATE_LIMIT_REDIS_ENABLED=true`, or route override). Revocation and emergency-stop routes use a 2,000/min containment budget instead, which is not refused when Redis is unavailable; the revocation feed and status reads use a 6,000/min status budget. Commerce, SCIM Bearer data-plane, admin, and other custom-auth routes remain outside these plan buckets. | Source completion does not confirm managed-service deployment. |
-| Dec 2026 server, portal, and SDK parity | `auth-service` and `portal` on `main` include `safeFetch` SSRF enforcement, `/livez` + coalesced `/health`, authenticated `/metrics`, `TRUST_PROXY` 1–8, production `CORS_ALLOWED_ORIGINS` validation, `DELETE /v1/sso/sessions/current`, `POLICY_DENY_BEFORE_ALLOW`, advisory-locked workers (`withWorkerLock`), `EventSubscriberHub`, and opt-in hardening flags (`BILLING_ENFORCE_ACTIVE_STATUS`, `GRANTEX_V1_REFRESH_REUSE_REVOKES_GRANT`, `SCIM_DEPROVISION_REVOKES_GRANTS`, `WEBAUTHN_REQUIRE_ACTION_BINDING`, `VC_STRICT_REVOCATION_CHECK`, `CONSENT_BUNDLES_REQUIRE_EXISTING_GRANT`, `DELEGATE_ENFORCE_GRANT_QUOTA`, `COMMERCE_ENFORCE_INVENTORY_AND_STALENESS`, `ACP_ALLOWANCE_BIND_REQUESTED_AMOUNT`). Cross-SDK parity (`Registry`, `ConsentBundles`, `EmergencyStop`, DPDP breaches, SSO enforcement/logout, Go fail-closed `Enforce`/`ToolManifest`, CLI registry fix) is merged on `main` and CI-verified in run `50486981776`. | `auth-service`, `portal`, all 8 PyPI packages (`grantex==0.9.0` and all 7 Python integrations), all 19 npm packages (`@grantex/sdk@0.10.0`, `@grantex/cli@0.5.0`, `@grantex/dpdp@0.3.0`, `@grantex/mcp-auth@4.2.1`, `@grantex/mcp@0.1.13`, `@grantex/x402@0.4.2`, `@grantex/destinations@0.1.3`, and all 12 npm integrations), and Go `v0.6.0` (run `50562340011`) are published/deployed and registry-verified. |
+| Dec 2026 server, portal, and SDK parity | `auth-service` and `portal` on `main` include `safeFetch` SSRF enforcement, `/livez` + coalesced `/health`, authenticated `/metrics`, `TRUST_PROXY` 1–8, production `CORS_ALLOWED_ORIGINS` validation, `DELETE /v1/sso/sessions/current`, `POLICY_DENY_BEFORE_ALLOW`, advisory-locked workers (`withWorkerLock`), `EventSubscriberHub`, and opt-in hardening flags (`BILLING_ENFORCE_ACTIVE_STATUS`, `GRANTEX_V1_REFRESH_REUSE_REVOKES_GRANT`, `SCIM_DEPROVISION_REVOKES_GRANTS`, `WEBAUTHN_REQUIRE_ACTION_BINDING`, `VC_STRICT_REVOCATION_CHECK`, `CONSENT_BUNDLES_REQUIRE_EXISTING_GRANT`, `DELEGATE_ENFORCE_GRANT_QUOTA`, `COMMERCE_ENFORCE_INVENTORY_AND_STALENESS`, `ACP_ALLOWANCE_BIND_REQUESTED_AMOUNT`). Cross-SDK parity (`Registry`, `ConsentBundles`, `EmergencyStop`, DPDP breaches, SSO enforcement/logout, Go fail-closed `Enforce`/`ToolManifest`, CLI registry fix) is merged on `main` and CI-verified in run `50486981776`. | `auth-service`, `portal`, all 8 PyPI packages (`grantex==0.10.0` and all 7 Python integrations), all 19 npm packages (`@grantex/sdk@0.11.0`, `@grantex/cli@0.5.0`, `@grantex/dpdp@0.3.0`, `@grantex/mcp-auth@4.2.1`, `@grantex/mcp@0.1.13`, `@grantex/x402@0.4.2`, `@grantex/destinations@0.1.3`, and all 12 npm integrations), and Go `v0.6.0` (run `50562340011`) are published/deployed and registry-verified. |
 
 ## Installation Guidance
 
 Install the verified public releases needed by your application:
 
 ```bash
-npm install @grantex/sdk@0.10.0
-npm install @grantex/x402@0.4.2 @grantex/sdk@0.10.0
-pip install grantex==0.9.0
-go get github.com/mishrasanjeev/grantex-go@v0.6.0
-npm install @grantex/mcp-auth@4.2.1 @grantex/sdk@0.10.0
+npm install @grantex/sdk@0.11.0
+npm install @grantex/x402@0.4.2 @grantex/sdk@0.11.0
+pip install grantex==0.10.0
+go get github.com/mishrasanjeev/grantex-go@v0.7.0
+npm install @grantex/mcp-auth@4.2.1 @grantex/sdk@0.11.0
 ```
 
 Unpinned install commands resolve to the registry's current release. For reproducible builds, keep the explicit versions above and review this matrix before upgrading.

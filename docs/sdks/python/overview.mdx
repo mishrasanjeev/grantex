@@ -6,15 +6,15 @@ description: "Install and configure the Grantex Python SDK for delegated authori
 
 ## Installation
 
-Published release: **`grantex==0.9.0`**. Published via PyPI trusted publishing
+Published release: **`grantex==0.10.0`**. Published via PyPI trusted publishing
 with digital attestations; a clean pinned public-index installation and import
-passed. Version `0.9.0` adds `Registry`, `ConsentBundles`, `EmergencyStop`,
+passed. Version `0.10.0` adds `AsyncGrantex` / `AsyncHttpClient` / `AsyncAuditBuffer` alongside single-flight SWR JWKS caching and `Registry`, `ConsentBundles`, `EmergencyStop`,
 DPDP breach register, SSO enforcement/logout, `budgets.allocations`,
 `me`/`livez`/`health`, and explicit `null` policy clears. See
 [Release Status](/release-status).
 
 ```bash
-python -m pip install grantex==0.9.0
+python -m pip install grantex==0.10.0
 ```
 
 The unpinned `python -m pip install grantex` command follows PyPI's current
@@ -23,7 +23,7 @@ release. Keep the exact version above in reproducible builds. See
 
 ### Requirements
 
-Version `0.9.0` requires Python 3.10+ and security-fixed dependencies.
+Version `0.10.0` requires Python 3.10+ and security-fixed dependencies.
 
 Version `0.7.1` adds opt-in `current_authority`, `expected_principal_id` and
 `expected_agent_did` verification options. Use host-authenticated identity and
