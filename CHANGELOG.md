@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### SDK & Python Integration Releases (Wave 1-3 Resilience)
+- Bump release manifests for all SDK and Python integration packages updated across Waves 1-3: `@grantex/sdk` `0.11.0`, `grantex` `0.10.0`, `github.com/mishrasanjeev/grantex-go` `v0.7.0`, `grantex-crewai` `0.2.0`, `grantex-adk` `0.2.0`, `grantex-openai-agents` `0.2.0`, and `grantex-strands` `0.3.0`.
+- Add `publish_async_py_integrations` opt-in batch to `.github/workflows/publish-primary-sdks.yml` so changed async Python tool integrations publish independently via PyPI trusted publishing without bumping unchanged auxiliary packages.
+
 ### Native Async Python SDK, Go Revocation Feed & Worker Mode Isolation (Wave 3)
 - **Auth Service Worker Isolation (`apps/auth-service`):**
   - Add `GRANTEX_WORKER_MODE=all|api|worker` (default `all`) so autoscaled API replicas (`api`) can run without background workers while a dedicated worker service (`worker`) runs all periodic pollers alongside lightweight `/livez` and `/health` probes.
