@@ -77,7 +77,7 @@ def test_update_partial(client: Grantex) -> None:
     import json
 
     updated = {**MOCK_AGENT, "name": "updated-booker"}
-    route = respx.post("https://api.grantex.dev/v1/agents/ag_01HXYZ123abc").mock(
+    route = respx.patch("https://api.grantex.dev/v1/agents/ag_01HXYZ123abc").mock(
         return_value=httpx.Response(200, json=updated)
     )
     agent = client.agents.update("ag_01HXYZ123abc", name="updated-booker")

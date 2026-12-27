@@ -230,7 +230,7 @@ from .resources._emergency_stop import EmergencyStopClient
 SsoConnectionListResponse = ListSsoConnectionsResponse
 SsoSessionListResponse = ListSsoSessionsResponse
 
-__version__ = "0.10.0"
+__version__ = "0.10.1"
 
 __all__ = [
     # Main client

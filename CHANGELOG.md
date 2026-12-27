@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Python SDK `0.10.1` (`grantex`)
+- Fix `AgentsClient.update` to send `PATCH /v1/agents/{id}` (matching `apps/auth-service` and `@grantex/sdk`) instead of `POST`.
+- Add native async `register_agent`, `get_agent`, `update_agent`, `delegate_grant`, and `create_principal_session` methods to `AsyncGrantex`.
+
 ### SDK & Python Integration Releases (Wave 1-3 Resilience)
 - Bump release manifests for all SDK and Python integration packages updated across Waves 1-3: `@grantex/sdk` `0.11.0`, `grantex` `0.10.0`, `github.com/mishrasanjeev/grantex-go` `v0.7.0`, `grantex-crewai` `0.2.0`, `grantex-adk` `0.2.0`, `grantex-openai-agents` `0.2.0`, and `grantex-strands` `0.3.0`.
 - Add `publish_async_py_integrations` opt-in batch to `.github/workflows/publish-primary-sdks.yml` so changed async Python tool integrations publish independently via PyPI trusted publishing without bumping unchanged auxiliary packages.

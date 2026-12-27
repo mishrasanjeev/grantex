@@ -197,3 +197,94 @@ def test_async_audit_buffer_rejects_non_positive_max_size() -> None:
             await http.aclose()
 
     asyncio.run(_run())
+
+
+def test_async_grantex_agents_delegation_and_principal_session() -> None:
+    from grantex import CreatePrincipalSessionParams
+
+    calls: list[tuple[str, str, dict[str, Any] | None]] = []
+    mock_agent = {
+        "agentId": "ag_async_1",
+        "did": "did:grantex:ag_async_1",
+        "name": "async-agent",
+        "description": "desc",
+        "scopes": ["tool:erp:read:list_invoices"],
+        "status": "active",
+        "developerId": "dev_1",
+        "createdAt": "2026-12-27T00:00:00Z",
+        "updatedAt": "2026-12-27T00:00:00Z",
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8")) if request.content else None
+        calls.append((request.method, request.url.path, body))
+        if request.method == "POST" and request.url.path == "/v1/agents":
+            return httpx.Response(201, json=mock_agent)
+        if request.method == "GET" and request.url.path == "/v1/agents/ag_async_1":
+            return httpx.Response(200, json=mock_agent)
+        if request.method == "PATCH" and request.url.path == "/v1/agents/ag_async_1":
+            return httpx.Response(200, json={**mock_agent, "scopes": body["scopes"]})
+        if request.method == "POST" and request.url.path == "/v1/grants/delegate":
+            return httpx.Response(
+                201,
+                json={
+                    "grantToken": "tok_delegated",
+                    "grantId": "grnt_del_1",
+                    "expiresAt": "2026-12-27T08:00:00Z",
+                },
+            )
+        if request.method == "POST" and request.url.path == "/v1/principal-sessions":
+            return httpx.Response(
+                201,
+                json={
+                    "sessionToken": "ps_tok",
+                    "dashboardUrl": "https://portal.example.test/sessions/1",
+                    "expiresAt": "2026-12-27T01:00:00Z",
+                },
+            )
+        return httpx.Response(404, json={"message": "not found"})
+
+    async def _run() -> None:
+        async with AsyncGrantex(
+            api_key="gx_test_key",
+            base_url="https://api.example.test",
+            transport=httpx.MockTransport(handler),
+        ) as client:
+            reg = await client.register_agent(
+                name="async-agent",
+                scopes=["tool:erp:read:list_invoices"],
+                description="desc",
+            )
+            assert reg.id == "ag_async_1"
+
+            got = await client.get_agent("ag_async_1")
+            assert got.did == "did:grantex:ag_async_1"
+
+            upd = await client.update_agent(
+                "ag_async_1",
+                scopes=["tool:erp:read:list_invoices", "tool:erp:write:post_entry"],
+            )
+            assert len(upd.scopes) == 2
+
+            delegated = await client.delegate_grant(
+                parent_grant_token="parent_jwt",
+                sub_agent_id="ag_async_1",
+                scopes=["tool:erp:read:list_invoices"],
+                expires_in="8h",
+            )
+            assert delegated["grantId"] == "grnt_del_1"
+
+            session = await client.create_principal_session(
+                CreatePrincipalSessionParams(principal_id="usr_1", expires_in="30m")
+            )
+            assert session.dashboard_url == "https://portal.example.test/sessions/1"
+
+    asyncio.run(_run())
+    assert [f"{m} {p}" for m, p, _ in calls] == [
+        "POST /v1/agents",
+        "GET /v1/agents/ag_async_1",
+        "PATCH /v1/agents/ag_async_1",
+        "POST /v1/grants/delegate",
+        "POST /v1/principal-sessions",
+    ]
+
