@@ -12,15 +12,19 @@ import httpx
 from ._async_http import AsyncHttpClient
 from ._client import _DEFAULT_BASE_URL, Grantex
 from ._types import (
+    Agent,
     AuditEntry,
     AuthorizationRequest,
     AuthorizeParams,
+    CreatePrincipalSessionParams,
+    DelegateParams,
     ExchangeTokenParams,
     ExchangeTokenResponse,
     Grant,
     ListGrantsParams,
     ListGrantsResponse,
     LogAuditParams,
+    PrincipalSessionResponse,
     RateLimit,
     VerifiedGrant,
     VerifyGrantTokenOptions,
@@ -232,6 +236,98 @@ class AsyncGrantex:
 
     async def revoke_grant(self, grant_id: str) -> None:
         await self._http.delete(f"/v1/grants/{quote(grant_id, safe='')}")
+
+    async def register_agent(
+        self,
+        *,
+        name: str,
+        scopes: list[str],
+        description: str = "",
+        redirect_uris: list[str] | None = None,
+        resource_servers: list[str] | None = None,
+        public_jwk: dict[str, Any] | None = None,
+        status: str | None = None,
+    ) -> Agent:
+        """Register an agent on Grantex without blocking the event loop."""
+        body: dict[str, Any] = {
+            "name": name,
+            "description": description,
+            "scopes": list(scopes),
+        }
+        if status is not None:
+            body["status"] = status
+        if redirect_uris is not None:
+            body["redirectUris"] = list(redirect_uris)
+        if resource_servers is not None:
+            body["resourceServers"] = list(resource_servers)
+        if public_jwk is not None:
+            body["publicJwk"] = public_jwk
+        data = await self._http.post("/v1/agents", body, retry=False)
+        return Agent.from_dict(data)
+
+    async def get_agent(self, agent_id: str) -> Agent:
+        """Fetch an agent record asynchronously."""
+        data = await self._http.get(f"/v1/agents/{quote(agent_id, safe='')}")
+        return Agent.from_dict(data)
+
+    async def update_agent(
+        self,
+        agent_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        scopes: list[str] | None = None,
+        redirect_uris: list[str] | None = None,
+        resource_servers: list[str] | None = None,
+        public_jwk: dict[str, Any] | None = None,
+        status: str | None = None,
+        status_reason: str | None = None,
+    ) -> Agent:
+        """Update an agent record via PATCH /v1/agents/{id} without blocking the event loop."""
+        body: dict[str, Any] = {}
+        if status is not None:
+            body["status"] = status
+        if status_reason is not None:
+            body["statusReason"] = status_reason
+        if name is not None:
+            body["name"] = name
+        if description is not None:
+            body["description"] = description
+        if scopes is not None:
+            body["scopes"] = list(scopes)
+        if redirect_uris is not None:
+            body["redirectUris"] = list(redirect_uris)
+        if resource_servers is not None:
+            body["resourceServers"] = list(resource_servers)
+        if public_jwk is not None:
+            body["publicJwk"] = public_jwk
+        data = await self._http.patch(f"/v1/agents/{quote(agent_id, safe='')}", body)
+        return Agent.from_dict(data)
+
+    async def delegate_grant(
+        self,
+        *,
+        parent_grant_token: str,
+        sub_agent_id: str,
+        scopes: list[str],
+        expires_in: str | None = None,
+    ) -> Any:
+        """Delegate a subset of scopes to a sub-agent (non-retrying POST)."""
+        params = DelegateParams(
+            parent_grant_token=parent_grant_token,
+            sub_agent_id=sub_agent_id,
+            scopes=list(scopes),
+            expires_in=expires_in,
+        )
+        return await self._http.post("/v1/grants/delegate", params.to_dict(), retry=False)
+
+    async def create_principal_session(
+        self,
+        params: CreatePrincipalSessionParams,
+    ) -> PrincipalSessionResponse:
+        """Create a principal dashboard session asynchronously."""
+        data = await self._http.post("/v1/principal-sessions", params.to_dict(), retry=False)
+        return PrincipalSessionResponse.from_dict(data)
 
     async def log_audit(self, params: LogAuditParams) -> AuditEntry:
         body: dict[str, Any] = {
