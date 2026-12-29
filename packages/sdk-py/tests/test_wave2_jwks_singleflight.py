@@ -29,7 +29,7 @@ def test_get_jwks_singleflight_coalesces_concurrent_misses(
     monkeypatch.setattr(_verify, "_download_jwks", slow_download)
 
     results: list[list[dict[str, Any]]] = []
-    errors: list[BaseException] = []
+    errors: list[Exception] = []
     out_lock = threading.Lock()
 
     def worker() -> None:
@@ -37,7 +37,7 @@ def test_get_jwks_singleflight_coalesces_concurrent_misses(
             entry = _verify._get_jwks("https://issuer.example/.well-known/jwks.json")
             with out_lock:
                 results.append(entry.keys)
-        except BaseException as exc:  # pragma: no cover - defensive
+        except Exception as exc:  # pragma: no cover - defensive
             with out_lock:
                 errors.append(exc)
 

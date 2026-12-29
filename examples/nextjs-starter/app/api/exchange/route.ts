@@ -2,17 +2,24 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Grantex } from '@grantex/sdk';
 import { cookies } from 'next/headers';
 
-const ALLOWED_HOSTS = [
-  'https://api.grantex.dev',
-  'http://localhost:3001',
-];
+const ALLOWED_BASE_URLS = new Map<string, string>([
+  ['https://api.grantex.dev', 'https://api.grantex.dev'],
+  ['http://localhost:3001', 'http://localhost:3001'],
+]);
 
 function getBaseUrl(): string {
-  const url = process.env['GRANTEX_URL'] ?? 'https://api.grantex.dev';
-  if (!ALLOWED_HOSTS.includes(url)) {
-    throw new Error(`GRANTEX_URL must be one of: ${ALLOWED_HOSTS.join(', ')}`);
+  const raw = process.env['GRANTEX_URL'] ?? 'https://api.grantex.dev';
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`GRANTEX_URL must be one of: ${[...ALLOWED_BASE_URLS.keys()].join(', ')}`);
   }
-  return url;
+  const canonical = ALLOWED_BASE_URLS.get(parsed.origin);
+  if (!canonical || parsed.pathname !== '/' || parsed.search !== '' || parsed.hash !== '' || parsed.username !== '' || parsed.password !== '') {
+    throw new Error(`GRANTEX_URL must be one of: ${[...ALLOWED_BASE_URLS.keys()].join(', ')}`);
+  }
+  return canonical;
 }
 
 const API_KEY = process.env['GRANTEX_API_KEY'] ?? '';

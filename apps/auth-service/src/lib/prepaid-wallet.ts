@@ -1359,7 +1359,7 @@ export async function reserveWalletPayment(
               ${input.network}, ${input.recipient}, ${input.resource}, ${input.scope},
               ${input.merchantId ?? null}, ${input.purpose ?? null}, ${input.projectId ?? null},
               ${input.costCenter ?? null}, ${new URL(input.resource).origin},
-              'signing_pending', ${paymentExpiry}, ${null}, ${null}
+              'signing_pending', ${paymentExpiry}, NULL, NULL
             )
           `;
           pendingExternalSign = {
@@ -1394,7 +1394,7 @@ export async function reserveWalletPayment(
             ${input.network}, ${input.recipient}, ${input.resource}, ${input.scope},
             ${input.merchantId ?? null}, ${input.purpose ?? null}, ${input.projectId ?? null},
             ${input.costCenter ?? null}, ${new URL(input.resource).origin}, ${paymentExpiry},
-            ${null}, ${null}
+            NULL, NULL
           )
         `;
         const policyDecisionId = await recordWalletPolicyDecision(tx, policyContext, policyEvaluation, { reservationId });

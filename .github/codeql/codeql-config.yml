@@ -12,3 +12,12 @@ query-filters:
   # unreadable. New bundles use scrypt in bundle-storage.ts.
   - exclude:
       id: js/insufficient-password-hash
+  # Supply-chain exfiltration heuristics produce false positives on legitimate
+  # CLI and test-harness flows: reading ~/.grantex/config.json to authenticate
+  # API requests (packages/cli), posting mock-issuer state attestations
+  # (packages/mock-issuer), writing --output compliance exports (packages/cli),
+  # and writing validated .tmp fixture env files (scripts/commerce-option-a-smoke-seed.mjs).
+  - exclude:
+      id: js/file-access-to-http
+  - exclude:
+      id: js/http-to-file-access

@@ -335,20 +335,18 @@ export async function commerceConsentRoutes(app: FastifyInstance): Promise<void>
       //
       // The sensitive action (cookie set + redirect) is gated solely on
       // verifiedSession, which is bound only after server-side
-      // cryptographic verification of the JWT succeeds. The user-controlled
-      // presence/length test is only used to decide whether to attempt
-      // verification, never as the security gate itself.
-      const querySession = request.query.session;
+      // cryptographic verification of the JWT succeeds. Calling
+      // verifyPrincipalSessionToken unconditionally ensures no user-controlled
+      // branch can guard verification.
+      const querySession = typeof request.query.session === 'string' ? request.query.session : '';
       let verifiedSession: string | null = null;
-      if (typeof querySession === 'string' && querySession.length > 0) {
-        try {
-          await verifyPrincipalSessionToken(querySession);
-          verifiedSession = querySession;
-        } catch {
-          // Invalid session in the URL — do NOT set a cookie, do NOT
-          // redirect. Fall through and render sign_in_required so the
-          // user sees a useful error rather than a redirect loop.
-        }
+      try {
+        await verifyPrincipalSessionToken(querySession);
+        verifiedSession = querySession;
+      } catch {
+        // Missing or invalid session in the URL — do NOT set a cookie, do NOT
+        // redirect. Fall through and render sign_in_required so the
+        // user sees a useful error rather than a redirect loop.
       }
       if (verifiedSession !== null) {
         setSessionCookie(reply, verifiedSession);

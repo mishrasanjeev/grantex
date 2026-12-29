@@ -12,17 +12,6 @@ function statusIcon(status: TestResult['status']): string {
   }
 }
 
-function statusLabel(status: TestResult['status']): string {
-  switch (status) {
-    case 'pass':
-      return chalk.green('PASS');
-    case 'fail':
-      return chalk.red('FAIL');
-    case 'skip':
-      return chalk.yellow('SKIP');
-  }
-}
-
 function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
   return `${(ms / 1000).toFixed(2)}s`;

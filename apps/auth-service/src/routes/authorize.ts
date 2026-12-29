@@ -17,12 +17,12 @@ import { resolveRequestedDataRegion, resolveRequestedPurpose } from '../lib/purp
 import {
   PassportBindingError,
   checkPassportParameter,
-  evaluatePassportForAuthorization,
+  resolvePassportBinding,
   type PassportBinding,
 } from '../lib/registry/passport-binding.js';
 import {
   ChildGrantError,
-  parseAuthorizeCommerceDetails,
+  parseCommerceDetails,
   type CommerceConstraints,
 } from '../lib/registry/child-grant.js';
 
@@ -186,7 +186,7 @@ export async function authorizeRoutes(app: FastifyInstance): Promise<void> {
           throw new ChildGrantError('invalid_authorization_details', 'passport_required',
             'authorization_details names the merchants of a passport-bound grant and requires a passport');
         }
-        commerce = parseAuthorizeCommerceDetails(body.authorization_details);
+        commerce = parseCommerceDetails(body.authorization_details);
       } catch (err) {
         if (err instanceof ChildGrantError) {
           return reply.status(err.statusCode).send({ message: err.message, code: err.code, reason: err.reason, requestId: request.id });
@@ -320,14 +320,11 @@ export async function authorizeRoutes(app: FastifyInstance): Promise<void> {
     // PRD §8.4: the passport is checked before anything is recorded, and every
     // refusal leaves no authorization request behind.
     let binding: PassportBinding | null = null;
-    if (passport !== null) {
-      try {
-        binding = await evaluatePassportForAuthorization(sql, { passport, developerId, agentId, scopes });
-        if (commerce !== null) binding = { ...binding, commerce };
-      } catch (err) {
-        if (err instanceof PassportBindingError) return reply.status(err.statusCode).send(passportRefusal(err, request.id));
-        throw err;
-      }
+    try {
+      binding = await resolvePassportBinding(sql, { passport, developerId, agentId, scopes, commerce });
+    } catch (err) {
+      if (err instanceof PassportBindingError) return reply.status(err.statusCode).send(passportRefusal(err, request.id));
+      throw err;
     }
 
     // Evaluate policies via pluggable backend (builtin, OPA, or Cedar)

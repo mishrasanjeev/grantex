@@ -18,6 +18,17 @@ export function meCommand(): Command {
       process.exit(1);
     }
 
+    let parsedBase: URL;
+    try {
+      parsedBase = new URL(config.baseUrl);
+    } catch {
+      console.error(`Error: Invalid Grantex URL: ${config.baseUrl}`);
+      process.exit(1);
+    }
+    if (parsedBase.protocol !== 'https:' && parsedBase.protocol !== 'http:') {
+      console.error(`Error: Unsupported Grantex URL protocol: ${parsedBase.protocol}`);
+      process.exit(1);
+    }
     const url = `${config.baseUrl.replace(/\/$/, '')}/v1/me`;
     const apiKey = String(config.apiKey);
     const res = await fetch(url, {

@@ -504,16 +504,18 @@ export function requirePayment(options: RequirePaymentOptions): RequestHandler {
     res.type('application/problem+json').json(problem);
   };
 
+  const parseMiddlewareHeader = (header: string | undefined): PaymentCredential => {
+    if (header === undefined || !/^Payment\s/i.test(header)) {
+      throw new PaymentAuthError('payment-required', 'This resource requires payment');
+    }
+    return parsePaymentCredential(header);
+  };
+
   return async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const header = req.headers.authorization;
-      if (header === undefined || !/^Payment\s/i.test(header)) {
-        await challenge(req, res, paymentProblem('payment-required', 'This resource requires payment'));
-        return;
-      }
       let credential: PaymentCredential;
       try {
-        credential = parsePaymentCredential(header);
+        credential = parseMiddlewareHeader(req.headers.authorization);
         const offers = await options.offers(req);
         const methods = offers.map((o) => o.method);
         const body = rawBody(req);

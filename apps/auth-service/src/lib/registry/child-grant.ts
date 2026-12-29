@@ -200,7 +200,7 @@ function singleCommerceEntry(value: unknown): Record<string, unknown> {
  * (decision 3: allowed_merchants holds exact origins). Throws ChildGrantError
  * (invalid_authorization_details).
  */
-export function parseAuthorizeCommerceDetails(value: unknown): CommerceConstraints {
+export function parseCommerceDetails(value: unknown): CommerceConstraints {
   const entry = singleCommerceEntry(value);
   return {
     allowed_merchants: parseMerchants(entry['allowed_merchants']),
@@ -208,6 +208,8 @@ export function parseAuthorizeCommerceDetails(value: unknown): CommerceConstrain
     ...(entry['budget'] !== undefined ? { budget: parseBudget(entry['budget']) } : {}),
   };
 }
+
+export const parseAuthorizeCommerceDetails = parseCommerceDetails;
 
 /**
  * Constraints as stored (auth_requests.passport_binding.commerce,

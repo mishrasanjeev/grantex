@@ -105,7 +105,7 @@ class _JwksInFlight:
     def __init__(self) -> None:
         self.done = threading.Event()
         self.entry: _JwksCacheEntry | None = None
-        self.error: BaseException | None = None
+        self.error: Exception | None = None
 
 
 # Keyed by (bounded, jwks_uri): keys read without the bounds never answer a
@@ -532,7 +532,7 @@ def _run_jwks_flight(
                     del _jwks_cache[oldest]
                 _jwks_cache[cache_key] = fresh
         flight.entry = fresh
-    except BaseException as exc:  # noqa: BLE001 — propagate exact error to coalesced waiters
+    except Exception as exc:  # noqa: BLE001 — propagate exact error to coalesced waiters
         flight.error = exc
     finally:
         with _jwks_cache_lock:
