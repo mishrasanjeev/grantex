@@ -409,6 +409,21 @@ export interface PassportRequest {
  * Steps 2 to 8 of the module comment for a passport presented at
  * POST /v1/authorize. Returns the binding, or throws PassportBindingError.
  */
+export async function resolvePassportBinding(
+  sql: Sql,
+  request: Omit<PassportRequest, 'passport'> & { passport: string | null; commerce?: CommerceConstraints | null },
+): Promise<PassportBinding | null> {
+  if (request.passport === null) return null;
+  const binding = await evaluatePassportForAuthorization(sql, {
+    passport: request.passport,
+    developerId: request.developerId,
+    agentId: request.agentId,
+    scopes: request.scopes,
+    ...(request.now !== undefined ? { now: request.now } : {}),
+  });
+  return request.commerce != null ? { ...binding, commerce: request.commerce } : binding;
+}
+
 export async function evaluatePassportForAuthorization(sql: Sql, request: PassportRequest): Promise<PassportBinding> {
   const q = queries(sql);
   const now = request.now ?? new Date();

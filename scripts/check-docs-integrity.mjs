@@ -795,18 +795,26 @@ async function fetchJson(url) {
 async function validatePublishedVersions(releaseSnapshot) {
   const releaseByName = new Map(releaseSnapshot.artifacts.map((artifact) => [artifact.name, artifact]));
 
+  const goProxyUrls = new Map([
+    ['github.com/mishrasanjeev/grantex-go', 'https://proxy.golang.org/github.com/mishrasanjeev/grantex-go/@latest'],
+  ]);
+
   const manifests = await walk(path.join(root, 'packages'), (file) => path.basename(file) === 'package.json');
   for (const manifestPath of manifests) {
     const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
     if (manifest.private || !manifest.name?.startsWith('@grantex/') || !manifest.version) continue;
     const advertised = releaseByName.get(manifest.name);
-    const registryUrl = advertised?.registryUrl || npmRegistryUrls.get(manifest.name);
-    if (!registryUrl) {
+    const approvedUrl = npmRegistryUrls.get(manifest.name);
+    if (!approvedUrl) {
       failures.push(relative(manifestPath) + ' has no approved npm registry URL');
       continue;
     }
+    if (advertised?.registryUrl && advertised.registryUrl !== approvedUrl) {
+      failures.push('release-status.json has unexpected npm registryUrl for ' + manifest.name);
+      continue;
+    }
     try {
-      const metadata = await fetchJson(registryUrl);
+      const metadata = await fetchJson(approvedUrl);
       const publishedVersion = String(metadata.version || '');
       if (!publishedVersion) throw new Error('npm response has no version');
       if (advertised && advertised.status !== 'release-candidate') {
@@ -832,13 +840,17 @@ async function validatePublishedVersions(releaseSnapshot) {
     // as an unpublished npm package carries "private": true.
     if (/"Private :: Do Not Upload"/.test(project?.[1] ?? '')) continue;
     const advertised = releaseByName.get(name);
-    const registryUrl = advertised?.registryUrl || pypiRegistryUrls.get(name);
-    if (!registryUrl) {
+    const approvedUrl = pypiRegistryUrls.get(name);
+    if (!approvedUrl) {
       failures.push(relative(projectPath) + ' has no approved PyPI registry URL');
       continue;
     }
+    if (advertised?.registryUrl && advertised.registryUrl !== approvedUrl) {
+      failures.push('release-status.json has unexpected PyPI registryUrl for ' + name);
+      continue;
+    }
     try {
-      const metadata = await fetchJson(registryUrl);
+      const metadata = await fetchJson(approvedUrl);
       const publishedVersion = String(metadata.info?.version || '');
       if (!publishedVersion) throw new Error('PyPI response has no version');
       if (advertised && advertised.status !== 'release-candidate') {
@@ -855,11 +867,14 @@ async function validatePublishedVersions(releaseSnapshot) {
 
   const goModule = 'github.com/mishrasanjeev/grantex-go';
   const advertisedGo = releaseByName.get(goModule);
+  const approvedGoUrl = goProxyUrls.get(goModule);
   if (!advertisedGo) {
     failures.push('release-status.json is missing the Go SDK');
+  } else if (!approvedGoUrl || (advertisedGo.registryUrl && advertisedGo.registryUrl !== approvedGoUrl)) {
+    failures.push('release-status.json has unexpected Go proxy registryUrl');
   } else {
     try {
-      const metadata = await fetchJson(advertisedGo.registryUrl);
+      const metadata = await fetchJson(approvedGoUrl);
       const publishedVersion = String(metadata.Version || '');
       if (!publishedVersion) throw new Error('Go proxy response has no Version');
       if (advertisedGo.status !== 'release-candidate' && advertisedGo.version !== publishedVersion) {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildTestApp, sqlMock, seedAuth, authHeader, TEST_DEVELOPER } from './helpers.js';
+import { buildTestApp, sqlMock, seedAuth, authHeader } from './helpers.js';
 
 describe('POST /v1/signup', () => {
   it('creates a developer and returns 201 with API key', async () => {

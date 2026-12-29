@@ -213,11 +213,13 @@ function presenceFor(requested: unknown, floor: PresenceMode): PresenceMode {
   if (requested !== undefined && !isPresenceMode(requested)) {
     refuse('presence_mismatch', 'presence must be "human_present" or "human_not_present"');
   }
-  const presence = (requested as PresenceMode | undefined) ?? floor;
-  if (floor === 'human_present' && presence !== 'human_present') {
-    refuse('presence_mismatch', 'The buyer consented to confirm each purchase; a human_not_present mandate is refused', 403);
+  if (floor === 'human_present') {
+    if (requested === 'human_not_present') {
+      refuse('presence_mismatch', 'The buyer consented to confirm each purchase; a human_not_present mandate is refused', 403);
+    }
+    return 'human_present';
   }
-  return presence;
+  return requested === 'human_present' ? 'human_present' : 'human_not_present';
 }
 
 function withinPassportCap(passport: VerifiedPassport, amount: number, currency: string): void {

@@ -36,7 +36,6 @@ function ok(cond, msg) {
   if (cond) { passed++; console.log(`  ✓ ${msg}`); }
   else { failed++; console.log(`  ✗ FAIL: ${msg}`); }
 }
-function skip(msg) { skipped++; console.log(`  ⊘ SKIP: ${msg}`); }
 
 /** Helper: register agent + get sandbox grant token */
 async function setupAgent(name, scopes = ['calendar:read', 'email:send']) {
@@ -201,7 +200,7 @@ async function test_token_verify_errors() {
   }
 
   // Verify a revoked token
-  const { agentId, grantToken, grantId } = await setupAgent('verify-revoked');
+  const { grantToken, grantId } = await setupAgent('verify-revoked');
   const beforeRevoke = await grantex.tokens.verify(grantToken);
   ok(beforeRevoke.valid === true, 'Token valid before revocation');
 
@@ -297,7 +296,7 @@ async function test_scope_enforcement() {
 async function test_delegation_errors() {
   console.log('\n── 7. Delegation Failures ──');
 
-  const { agentId, grantToken, grantId } = await setupAgent('delegation', ['calendar:read', 'email:send']);
+  const { grantToken } = await setupAgent('delegation', ['calendar:read', 'email:send']);
 
   // Register a sub-agent
   const subAgent = await grantex.agents.register({ name: `neg-sub-${Date.now()}`, description: 'sub', scopes: ['email:send'] });
@@ -342,7 +341,7 @@ async function test_delegation_errors() {
 async function test_revocation_cascade() {
   console.log('\n── 8. Revocation + Cascade ──');
 
-  const { agentId, grantToken, grantId } = await setupAgent('cascade', ['calendar:read', 'email:send']);
+  const { grantToken, grantId } = await setupAgent('cascade', ['calendar:read', 'email:send']);
 
   const subAgent = await grantex.agents.register({ name: `neg-cascade-sub-${Date.now()}`, description: 'sub', scopes: ['email:send'] });
   const subAgentId = subAgent.id ?? subAgent['agentId'];

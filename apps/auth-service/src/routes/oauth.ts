@@ -43,17 +43,17 @@ const REFRESH_REPLAY_WINDOW_SECONDS = 300;
 
 type OAuthBody = Record<string, unknown>;
 
-interface OAuthFailure {
+interface ProtocolError {
   statusCode: number;
   error: string;
   description: string;
 }
 
-function oauthFailure(statusCode: number, error: string, description: string): never {
-  throw { statusCode, error, description } satisfies OAuthFailure;
+function failRequest(statusCode: number, error: string, description: string): never {
+  throw { statusCode, error, description } satisfies ProtocolError;
 }
 
-function isOAuthFailure(value: unknown): value is OAuthFailure {
+function isProtocolError(value: unknown): value is ProtocolError {
   return typeof value === 'object'
     && value !== null
     && 'statusCode' in value
@@ -61,7 +61,7 @@ function isOAuthFailure(value: unknown): value is OAuthFailure {
     && 'description' in value;
 }
 
-function sendOAuthFailure(reply: FastifyReply, failure: OAuthFailure) {
+function sendProtocolError(reply: FastifyReply, failure: ProtocolError) {
   return reply.status(failure.statusCode).send({
     error: failure.error,
     error_description: failure.description,
@@ -71,13 +71,13 @@ function sendOAuthFailure(reply: FastifyReply, failure: OAuthFailure) {
 function single(body: OAuthBody, name: string): string | undefined {
   const value = body[name];
   if (value === undefined) return undefined;
-  if (typeof value !== 'string') oauthFailure(400, 'invalid_request', `${name} must occur exactly once`);
+  if (typeof value !== 'string') failRequest(400, 'invalid_request', `${name} must occur exactly once`);
   return value;
 }
 
 function required(body: OAuthBody, name: string): string {
   const value = single(body, name);
-  if (!value) oauthFailure(400, 'invalid_request', `${name} is required`);
+  if (!value) failRequest(400, 'invalid_request', `${name} is required`);
   return value;
 }
 
@@ -87,10 +87,10 @@ function parseScopes(value: string): string[] {
       || value.startsWith(' ') || value.endsWith(' ') || value.includes('  ')
       || scopes.some((scope) => scope.length > 256
         || !/^[\x21\x23-\x5B\x5D-\x7E]+$/.test(scope))) {
-    oauthFailure(400, 'invalid_scope', 'scope must contain 1 to 100 space-delimited values');
+    failRequest(400, 'invalid_scope', 'scope must contain 1 to 100 space-delimited values');
   }
   if (new Set(scopes).size !== scopes.length) {
-    oauthFailure(400, 'invalid_scope', 'scope must not contain duplicate values');
+    failRequest(400, 'invalid_scope', 'scope must not contain duplicate values');
   }
   return scopes;
 }
@@ -102,10 +102,10 @@ function dpopHeader(headers: Record<string, unknown>): string | undefined {
 
 function idempotencyKeyHeader(headers: Record<string, unknown>): string | undefined {
   const value = headers['idempotency-key'];
-  if (Array.isArray(value)) oauthFailure(400, 'invalid_request', 'Idempotency-Key must occur exactly once');
+  if (Array.isArray(value)) failRequest(400, 'invalid_request', 'Idempotency-Key must occur exactly once');
   if (value === undefined) return undefined;
   if (typeof value !== 'string' || value.length < 16 || value.length > 256) {
-    oauthFailure(400, 'invalid_request', 'Idempotency-Key must contain 16 to 256 characters');
+    failRequest(400, 'invalid_request', 'Idempotency-Key must contain 16 to 256 characters');
   }
   return value;
 }
@@ -159,7 +159,7 @@ async function requireGrantCapacity(tx: TxSql, developerId: string): Promise<voi
   const plan = isPlanName(planName) ? planName : 'free';
   const count = Number(rows[0]?.['count'] ?? 0);
   if (!Number.isSafeInteger(count) || count >= PLAN_LIMITS[plan].grants) {
-    oauthFailure(402, 'temporarily_unavailable', 'The client grant limit has been reached');
+    failRequest(402, 'temporarily_unavailable', 'The client grant limit has been reached');
   }
 }
 
@@ -181,10 +181,10 @@ async function requireIssuanceOpen(
     await assertIssuanceOpen(sql, subject, { path, ...options });
   } catch (err) {
     if (err instanceof IssuanceFrozenError) {
-      oauthFailure(403, 'access_denied', 'Issuance for this client is frozen by an emergency stop');
+      failRequest(403, 'access_denied', 'Issuance for this client is frozen by an emergency stop');
     }
     if (err instanceof FreezeStateUnavailableError) {
-      oauthFailure(503, 'temporarily_unavailable', 'Issuance cannot be confirmed open; retry shortly');
+      failRequest(503, 'temporarily_unavailable', 'Issuance cannot be confirmed open; retry shortly');
     }
     throw err;
   }
@@ -231,27 +231,27 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
         const scopes = parseScopes(required(body, 'scope'));
 
         if (required(body, 'response_type') !== 'code') {
-          oauthFailure(400, 'unsupported_response_type', 'Only response_type=code is supported');
+          failRequest(400, 'unsupported_response_type', 'Only response_type=code is supported');
         }
         if (required(body, 'code_challenge_method') !== 'S256' || !isValidPkceChallenge(codeChallenge)) {
-          oauthFailure(400, 'invalid_request', 'PKCE S256 with a valid code_challenge is required');
+          failRequest(400, 'invalid_request', 'PKCE S256 with a valid code_challenge is required');
         }
         if (!validState(state)) {
-          oauthFailure(400, 'invalid_request', 'state must carry at least 128 bits in 22 or more URL-safe characters');
+          failRequest(400, 'invalid_request', 'state must carry at least 128 bits in 22 or more URL-safe characters');
         }
         if (requestedPrincipalHint !== undefined
             && (requestedPrincipalHint.length === 0 || requestedPrincipalHint.length > 256)) {
-          oauthFailure(400, 'invalid_request', 'login_hint must contain 1 to 256 characters when present');
+          failRequest(400, 'invalid_request', 'login_hint must contain 1 to 256 characters when present');
         }
 
         let parsedResource: URL;
         try {
           parsedResource = new URL(resource);
         } catch {
-          oauthFailure(400, 'invalid_target', 'resource must be an absolute URI');
+          failRequest(400, 'invalid_target', 'resource must be an absolute URI');
         }
         if (parsedResource.hash || !['https:', ...(process.env.NODE_ENV !== 'production' ? ['http:'] : [])].includes(parsedResource.protocol)) {
-          oauthFailure(400, 'invalid_target', 'resource must be an allowed absolute URI without a fragment');
+          failRequest(400, 'invalid_target', 'resource must be an allowed absolute URI without a fragment');
         }
 
         const sql = getSql();
@@ -264,21 +264,21 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
         `;
         const agent = agentRows[0];
         if (!agent || agent['status'] !== 'active') {
-          oauthFailure(400, 'invalid_request', 'Unknown or inactive client_id');
+          failRequest(400, 'invalid_request', 'Unknown or inactive client_id');
         }
         if (!(agent['redirect_uris'] as string[]).includes(redirectUri)) {
-          oauthFailure(400, 'invalid_request', 'redirect_uri does not exactly match the client registration');
+          failRequest(400, 'invalid_request', 'redirect_uri does not exactly match the client registration');
         }
         if (!(agent['resource_servers'] as string[]).includes(resource)) {
-          oauthFailure(400, 'invalid_target', 'resource is not registered for this client');
+          failRequest(400, 'invalid_target', 'resource is not registered for this client');
         }
         const registeredScopes = agent['scopes'] as string[];
         if (scopes.some((scope) => !registeredScopes.includes(scope))) {
-          oauthFailure(400, 'invalid_scope', 'Requested scope exceeds the client registration');
+          failRequest(400, 'invalid_scope', 'Requested scope exceeds the client registration');
         }
         const registeredThumbprint = agent['key_thumbprint'];
         if (typeof registeredThumbprint !== 'string' || registeredThumbprint.length === 0) {
-          oauthFailure(400, 'invalid_request', 'The client has no registered Agent Key');
+          failRequest(400, 'invalid_request', 'The client has no registered Agent Key');
         }
         const principalHint = requestedPrincipalHint
           ?? (agent['mode'] === 'sandbox' ? `sandbox:${clientId}` : null);
@@ -293,17 +293,17 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
           proofThumbprint = proof.thumbprint;
         }
         if (!dpopJktParameter && !proofThumbprint) {
-          oauthFailure(400, 'invalid_dpop_proof', 'dpop_jkt or a DPoP proof is required');
+          failRequest(400, 'invalid_dpop_proof', 'dpop_jkt or a DPoP proof is required');
         }
         if (dpopJktParameter && proofThumbprint && dpopJktParameter !== proofThumbprint) {
-          oauthFailure(400, 'invalid_dpop_proof', 'dpop_jkt does not match the DPoP proof key');
+          failRequest(400, 'invalid_dpop_proof', 'dpop_jkt does not match the DPoP proof key');
         }
         const boundThumbprint = proofThumbprint ?? dpopJktParameter!;
         if (boundThumbprint !== registeredThumbprint) {
-          oauthFailure(400, 'invalid_dpop_proof', 'The DPoP key is not registered for this client');
+          failRequest(400, 'invalid_dpop_proof', 'The DPoP key is not registered for this client');
         }
         if (!proofThumbprint && agent['key_verified_thumbprint'] !== boundThumbprint) {
-          oauthFailure(400, 'invalid_dpop_proof', 'dpop_jkt requires prior proof of possession for the registered key');
+          failRequest(400, 'invalid_dpop_proof', 'dpop_jkt requires prior proof of possession for the registered key');
         }
         if (proofThumbprint) {
           await sql`
@@ -329,7 +329,7 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
           try {
             authorizationDetails = JSON.parse(rawAuthorizationDetails);
           } catch {
-            oauthFailure(400, 'invalid_request', 'authorization_details must be valid JSON');
+            failRequest(400, 'invalid_request', 'authorization_details must be valid JSON');
           }
           if (!Array.isArray(authorizationDetails)
               || authorizationDetails.length === 0
@@ -340,7 +340,7 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
                 || typeof (detail as Record<string, unknown>)['type'] !== 'string'
                 || ((detail as Record<string, unknown>)['type'] as string).length === 0
                 || ((detail as Record<string, unknown>)['type'] as string).length > 128)) {
-            oauthFailure(400, 'invalid_request', 'authorization_details must contain 1 to 20 typed JSON objects');
+            failRequest(400, 'invalid_request', 'authorization_details must contain 1 to 20 typed JSON objects');
           }
         }
 
@@ -363,9 +363,9 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
         return reply.status(201).send({ request_uri: requestUri, expires_in: PAR_LIFETIME_SECONDS });
       } catch (error) {
         if (error instanceof DpopError) {
-          return sendOAuthFailure(reply, { statusCode: 400, error: 'invalid_dpop_proof', description: error.message });
+          return sendProtocolError(reply, { statusCode: 400, error: 'invalid_dpop_proof', description: error.message });
         }
-        if (isOAuthFailure(error)) return sendOAuthFailure(reply, error);
+        if (isProtocolError(error)) return sendProtocolError(reply, error);
         throw error;
       }
     },
@@ -379,7 +379,7 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
       const requestUri = request.query.request_uri;
       if (typeof clientId !== 'string' || typeof requestUri !== 'string'
           || clientId.length === 0 || requestUri.length === 0) {
-        return sendOAuthFailure(reply, { statusCode: 400, error: 'invalid_request', description: 'client_id and request_uri are required' });
+        return sendProtocolError(reply, { statusCode: 400, error: 'invalid_request', description: 'client_id and request_uri are required' });
       }
 
       const sql = getSql();
@@ -392,7 +392,7 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
       `;
       const par = rows[0];
       if (!par || par['status'] !== 'pushed' || new Date(par['expires_at'] as string) <= new Date()) {
-        return sendOAuthFailure(reply, { statusCode: 400, error: 'invalid_request_uri', description: 'The pushed request is unknown, expired, consumed, or belongs to another client' });
+        return sendProtocolError(reply, { statusCode: 400, error: 'invalid_request_uri', description: 'The pushed request is unknown, expired, consumed, or belongs to another client' });
       }
 
       const policyDecision = await getPolicyBackend().evaluate({
@@ -409,7 +409,7 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
           RETURNING request_uri
         `;
         if (!deniedRows[0]) {
-          return sendOAuthFailure(reply, { statusCode: 400, error: 'invalid_request_uri', description: 'The pushed request has already been consumed' });
+          return sendProtocolError(reply, { statusCode: 400, error: 'invalid_request_uri', description: 'The pushed request has already been consumed' });
         }
         const target = redirectUriWithParams(par['redirect_uri'] as string, {
           error: 'access_denied',
@@ -460,7 +460,7 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
       });
 
       if (!claimed) {
-        return sendOAuthFailure(reply, { statusCode: 400, error: 'invalid_request_uri', description: 'The pushed request has already been consumed' });
+        return sendProtocolError(reply, { statusCode: 400, error: 'invalid_request_uri', description: 'The pushed request has already been consumed' });
       }
       if (code) {
         return reply.redirect(redirectUriWithParams(par['redirect_uri'] as string, {
@@ -481,21 +481,16 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
       reply.header('Pragma', 'no-cache');
       try {
         const grantType = required(request.body ?? {}, 'grant_type');
-        if (grantType === 'authorization_code') {
-          return await authorizationCodeToken(request.body, request.headers, reply);
+        const grantHandler = TOKEN_GRANT_HANDLERS.get(grantType);
+        if (!grantHandler) {
+          failRequest(400, 'unsupported_grant_type', 'The requested grant type is not supported');
         }
-        if (grantType === 'refresh_token') {
-          return await refreshToken(request.body, request.headers, reply);
-        }
-        if (grantType === TOKEN_EXCHANGE_GRANT) {
-          return await exchangeToken(request.body, request.headers, reply);
-        }
-        oauthFailure(400, 'unsupported_grant_type', 'The requested grant type is not supported');
+        return await grantHandler(request.body, request.headers, reply);
       } catch (error) {
         if (error instanceof DpopError) {
-          return sendOAuthFailure(reply, { statusCode: 400, error: 'invalid_dpop_proof', description: error.message });
+          return sendProtocolError(reply, { statusCode: 400, error: 'invalid_dpop_proof', description: error.message });
         }
-        if (isOAuthFailure(error)) return sendOAuthFailure(reply, error);
+        if (isProtocolError(error)) return sendProtocolError(reply, error);
         throw error;
       }
     },
@@ -521,7 +516,7 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
         `;
         const agent = agentRows[0];
         if (!agent || agent['key_thumbprint'] !== proof.thumbprint) {
-          oauthFailure(401, 'invalid_client', 'Client authentication failed');
+          failRequest(401, 'invalid_client', 'Client authentication failed');
         }
 
         if (token.startsWith('ref_')) {
@@ -602,9 +597,9 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
         return reply.status(200).send();
       } catch (error) {
         if (error instanceof DpopError) {
-          return sendOAuthFailure(reply, { statusCode: 400, error: 'invalid_dpop_proof', description: error.message });
+          return sendProtocolError(reply, { statusCode: 400, error: 'invalid_dpop_proof', description: error.message });
         }
-        if (isOAuthFailure(error)) return sendOAuthFailure(reply, error);
+        if (isProtocolError(error)) return sendProtocolError(reply, error);
         throw error;
       }
     },
@@ -618,7 +613,7 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
       const match = typeof authorization === 'string' ? /^DPoP[ \t]+([^\s]+)$/.exec(authorization) : null;
       if (!match) {
         reply.header('WWW-Authenticate', 'DPoP error="invalid_token"');
-        return sendOAuthFailure(reply, { statusCode: 401, error: 'invalid_token', description: 'Use the DPoP authorization scheme' });
+        return sendProtocolError(reply, { statusCode: 401, error: 'invalid_token', description: 'Use the DPoP authorization scheme' });
       }
       const accessToken = match[1]!;
       try {
@@ -628,17 +623,17 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
           accessToken,
         });
         const checked = await checkActiveOAuthAccessToken(accessToken, OAUTH_PROTOCOL);
-        if (!checked.ok) oauthFailure(401, 'invalid_token', 'The access token is invalid, expired, or revoked');
+        if (!checked.ok) failRequest(401, 'invalid_token', 'The access token is invalid, expired, or revoked');
         const claims = checked.claims;
         if (claims.aud !== endpoint('/oauth/resource')) {
-          oauthFailure(401, 'invalid_token', 'The access token audience does not identify this resource');
+          failRequest(401, 'invalid_token', 'The access token audience does not identify this resource');
         }
         if (claims.cnf?.jkt !== proof.thumbprint) {
-          oauthFailure(401, 'invalid_token', 'The DPoP key does not match the access token binding');
+          failRequest(401, 'invalid_token', 'The DPoP key does not match the access token binding');
         }
         if (!claims.scopes.includes(RESOURCE_SCOPE)) {
           reply.header('WWW-Authenticate', `DPoP error="insufficient_scope", scope="${RESOURCE_SCOPE}"`);
-          oauthFailure(403, 'insufficient_scope', `The ${RESOURCE_SCOPE} scope is required`);
+          failRequest(403, 'insufficient_scope', `The ${RESOURCE_SCOPE} scope is required`);
         }
         return reply.send({
           subject: claims.sub,
@@ -649,16 +644,28 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
       } catch (error) {
         if (error instanceof DpopError) {
           reply.header('WWW-Authenticate', 'DPoP error="invalid_dpop_proof"');
-          return sendOAuthFailure(reply, { statusCode: 401, error: 'invalid_dpop_proof', description: error.message });
+          return sendProtocolError(reply, { statusCode: 401, error: 'invalid_dpop_proof', description: error.message });
         }
-        if (isOAuthFailure(error)) return sendOAuthFailure(reply, error);
+        if (isProtocolError(error)) return sendProtocolError(reply, error);
         throw error;
       }
     },
   );
 }
 
-async function authorizationCodeToken(
+type TokenGrantHandler = (
+  body: OAuthBody,
+  headers: Record<string, unknown>,
+  reply: FastifyReply,
+) => Promise<FastifyReply>;
+
+const TOKEN_GRANT_HANDLERS = new Map<string, TokenGrantHandler>([
+  ['authorization_code', issueCodeGrantToken],
+  ['refresh_token', refreshToken],
+  [TOKEN_EXCHANGE_GRANT, exchangeToken],
+]);
+
+async function issueCodeGrantToken(
   body: OAuthBody,
   headers: Record<string, unknown>,
   reply: FastifyReply,
@@ -668,7 +675,7 @@ async function authorizationCodeToken(
   const clientId = required(body, 'client_id');
   const redirectUri = required(body, 'redirect_uri');
   const codeVerifier = required(body, 'code_verifier');
-  if (!isValidPkceVerifier(codeVerifier)) oauthFailure(400, 'invalid_grant', 'The PKCE verifier is invalid');
+  if (!isValidPkceVerifier(codeVerifier)) failRequest(400, 'invalid_grant', 'The PKCE verifier is invalid');
   const proof = await verifyDpopProof(dpopHeader(headers), { method: 'POST', targetUri: endpoint('/oauth/token') });
 
   const sql = getSql();
@@ -694,19 +701,19 @@ async function authorizationCodeToken(
     `;
     const auth = rows[0];
     if (!auth || auth['status'] !== 'approved' || new Date(auth['expires_at'] as string) <= new Date()) {
-      oauthFailure(400, 'invalid_grant', 'The authorization code is invalid, expired, or already used');
+      failRequest(400, 'invalid_grant', 'The authorization code is invalid, expired, or already used');
     }
     if (auth['agent_status'] !== 'active' || auth['redirect_uri'] !== redirectUri) {
-      oauthFailure(400, 'invalid_grant', 'The client or redirect URI does not match the authorization code');
+      failRequest(400, 'invalid_grant', 'The client or redirect URI does not match the authorization code');
     }
     if (!verifyPkceChallenge(codeVerifier, auth['code_challenge'] as string)) {
-      oauthFailure(400, 'invalid_grant', 'The PKCE verifier does not match the authorization request');
+      failRequest(400, 'invalid_grant', 'The PKCE verifier does not match the authorization request');
     }
     if (auth['agent_key_thumbprint'] !== proof.thumbprint || auth['key_thumbprint'] !== proof.thumbprint) {
-      oauthFailure(400, 'invalid_dpop_proof', 'The token proof key does not match the PAR binding');
+      failRequest(400, 'invalid_dpop_proof', 'The token proof key does not match the PAR binding');
     }
     if (typeof auth['audience'] !== 'string' || auth['audience'].length === 0) {
-      oauthFailure(400, 'invalid_target', 'The authorization has no resource binding');
+      failRequest(400, 'invalid_target', 'The authorization has no resource binding');
     }
 
     await requireGrantCapacity(tx, auth['developer_id'] as string);
@@ -721,7 +728,7 @@ async function authorizationCodeToken(
           AND developer_id = ${auth['developer_id'] as string}
           AND status = 'active'
       `;
-      if (!activeAgent[0]) oauthFailure(400, 'invalid_grant', 'The client is not active');
+      if (!activeAgent[0]) failRequest(400, 'invalid_grant', 'The client is not active');
     }
     // In the transaction that writes the grant, after locks 3 and 4; the code
     // is not consumed when refused.
@@ -768,7 +775,7 @@ async function authorizationCodeToken(
       WHERE id = ${auth['id'] as string} AND status = 'approved'
       RETURNING id
     `;
-    if (!consumed[0]) oauthFailure(400, 'invalid_grant', 'The authorization code has already been used');
+    if (!consumed[0]) failRequest(400, 'invalid_grant', 'The authorization code has already been used');
   });
 
   return reply.status(200).send({
@@ -822,11 +829,11 @@ async function refreshToken(body: OAuthBody, headers: Record<string, unknown>, r
     `;
     const row = rows[0];
     if (!row || row['protocol'] !== OAUTH_PROTOCOL || row['agent_id'] !== clientId) {
-      oauthFailure(400, 'invalid_grant', 'The refresh token is invalid');
+      failRequest(400, 'invalid_grant', 'The refresh token is invalid');
     }
     if (row['agent_key_thumbprint'] !== proof.thumbprint
         || row['current_key_thumbprint'] !== proof.thumbprint) {
-      oauthFailure(400, 'invalid_dpop_proof', 'The refresh proof key does not match the token family');
+      failRequest(400, 'invalid_dpop_proof', 'The refresh proof key does not match the token family');
     }
     // An emergency stop's lockout over this grant, anything above it, its
     // client or its principal. Checked where a token would be handed out —
@@ -873,7 +880,7 @@ async function refreshToken(body: OAuthBody, headers: Record<string, unknown>, r
           if (row['status'] !== 'active'
               || row['agent_status'] !== 'active'
               || grantExpiresAt <= now) {
-            oauthFailure(400, 'invalid_grant', 'The refresh token or grant has expired or been revoked');
+            failRequest(400, 'invalid_grant', 'The refresh token or grant has expired or been revoked');
           }
           await requireIssuanceOpen(tx, lockoutSubject, 'oauth_refresh', { inTransaction: true, log });
           const originalAccessExpiry = Math.min(
@@ -920,7 +927,7 @@ async function refreshToken(body: OAuthBody, headers: Record<string, unknown>, r
     const grantExpiresAt = new Date(row['grant_expires_at'] as string);
     if (row['status'] !== 'active' || row['agent_status'] !== 'active'
         || new Date(row['refresh_expires_at'] as string) <= now || grantExpiresAt <= now) {
-      oauthFailure(400, 'invalid_grant', 'The refresh token or grant has expired or been revoked');
+      failRequest(400, 'invalid_grant', 'The refresh token or grant has expired or been revoked');
     }
     await requireIssuanceOpen(tx, lockoutSubject, 'oauth_refresh', { inTransaction: true, log });
     const accessExpiresAt = new Date(Math.min(now.getTime() + ACCESS_TOKEN_LIFETIME_SECONDS * 1000, grantExpiresAt.getTime()));
@@ -963,7 +970,7 @@ async function refreshToken(body: OAuthBody, headers: Record<string, unknown>, r
       WHERE id = ${refreshId} AND is_used = FALSE
       RETURNING id
     `;
-    if (!rotated[0]) oauthFailure(400, 'invalid_grant', 'The refresh token has already been used');
+    if (!rotated[0]) failRequest(400, 'invalid_grant', 'The refresh token has already been used');
     await tx`
       INSERT INTO grant_tokens (jti, grant_id, expires_at)
       VALUES (${jti}, ${row['grant_id'] as string}, ${accessExpiresAt})
@@ -980,7 +987,7 @@ async function refreshToken(body: OAuthBody, headers: Record<string, unknown>, r
       ));
       await getRedis().set(`revoked:grant:${fallback.grantId}`, '1', 'EX', grantTtl).catch(() => {});
     }
-    oauthFailure(400, 'invalid_grant', 'Refresh-token reuse revoked the token family');
+    failRequest(400, 'invalid_grant', 'Refresh-token reuse revoked the token family');
   }
   return reply.status(200).send({
     access_token: jwt,
@@ -999,23 +1006,23 @@ async function exchangeToken(body: OAuthBody, headers: Record<string, unknown>, 
   const scopes = parseScopes(required(body, 'scope'));
   if (required(body, 'subject_token_type') !== ACCESS_TOKEN_TYPE
       || required(body, 'requested_token_type') !== ACCESS_TOKEN_TYPE) {
-    oauthFailure(400, 'invalid_request', 'Only access-token input and output are supported');
+    failRequest(400, 'invalid_request', 'Only access-token input and output are supported');
   }
   if (single(body, 'actor_token') !== undefined || single(body, 'actor_token_type') !== undefined) {
-    oauthFailure(400, 'invalid_request', 'Cross-instance actor tokens are outside this profile');
+    failRequest(400, 'invalid_request', 'Cross-instance actor tokens are outside this profile');
   }
   const proof = await verifyDpopProof(dpopHeader(headers), { method: 'POST', targetUri: endpoint('/oauth/token') });
   const checked = await checkActiveOAuthAccessToken(subjectToken, OAUTH_PROTOCOL);
-  if (!checked.ok) oauthFailure(400, 'invalid_grant', 'The subject token is invalid, expired, or revoked');
+  if (!checked.ok) failRequest(400, 'invalid_grant', 'The subject token is invalid, expired, or revoked');
   const claims = checked.claims;
   if (claims.clientId !== clientId || claims.cnf?.jkt !== proof.thumbprint) {
-    oauthFailure(400, 'invalid_grant', 'The subject token does not belong to this client and sender key');
+    failRequest(400, 'invalid_grant', 'The subject token does not belong to this client and sender key');
   }
   if (typeof claims.aud !== 'string' || claims.aud !== resource) {
-    oauthFailure(400, 'invalid_target', 'resource must exactly match the subject token audience');
+    failRequest(400, 'invalid_target', 'resource must exactly match the subject token audience');
   }
   if (scopes.some((scope) => !claims.scopes.includes(scope))) {
-    oauthFailure(400, 'invalid_scope', 'The exchanged scope must be a subset of the subject token scope');
+    failRequest(400, 'invalid_scope', 'The exchanged scope must be a subset of the subject token scope');
   }
 
   const sql = getSql();
@@ -1026,7 +1033,7 @@ async function exchangeToken(body: OAuthBody, headers: Record<string, unknown>, 
   `;
   const agent = agentRows[0];
   if (!agent || agent['status'] !== 'active' || agent['key_thumbprint'] !== proof.thumbprint) {
-    oauthFailure(401, 'invalid_client', 'Client authentication failed');
+    failRequest(401, 'invalid_client', 'Client authentication failed');
   }
   // An emergency stop's lockout over the subject token's grant, anything above
   // it, the client or the principal refuses the exchanged token. The token
@@ -1041,7 +1048,7 @@ async function exchangeToken(body: OAuthBody, headers: Record<string, unknown>, 
 
   const now = Math.floor(Date.now() / 1000);
   const exp = Math.min(claims.exp, now + ACCESS_TOKEN_LIFETIME_SECONDS);
-  if (exp <= now) oauthFailure(400, 'invalid_grant', 'The subject token has expired');
+  if (exp <= now) failRequest(400, 'invalid_grant', 'The subject token has expired');
   const jti = newTokenId();
   const jwt = await signOAuthAccessToken({
     sub: claims.sub,

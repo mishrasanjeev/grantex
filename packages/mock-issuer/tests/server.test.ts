@@ -128,25 +128,22 @@ describe('mock issuer server', () => {
     try {
       const serving = MockIssuer.create({ dir });
       const issued = issue(serving);
-      const file = join(dir, 'state.json');
       const unchangedTime = new Date('2026-01-01T00:00:00Z');
-      const initial = openSync(file, 'r+');
-      let previous;
-      try {
-        previous = readFileSync(initial, 'utf8');
-        futimesSync(initial, unchangedTime, unchangedTime);
-      } finally {
-        closeSync(initial);
-      }
+      const readAndPinMtime = (targetPath: string, at: Date): string => {
+        const fd = openSync(targetPath, 'r+');
+        try {
+          const text = readFileSync(fd, 'utf8');
+          futimesSync(fd, at, at);
+          return text;
+        } finally {
+          closeSync(fd);
+        }
+      };
+      const previous = readAndPinMtime(join(dir, 'state.json'), unchangedTime);
       const server = await start(serving);
       MockIssuer.create({ dir }).revokePassport(issued.attestationId);
-      const updated = openSync(file, 'r+');
-      try {
-        expect(readFileSync(updated, 'utf8').length).toBe(previous.length);
-        futimesSync(updated, unchangedTime, unchangedTime);
-      } finally {
-        closeSync(updated);
-      }
+      const next = readAndPinMtime(join(dir, 'state.json'), unchangedTime);
+      expect(next.length).toBe(previous.length);
       const path = new URL(issued.status.status_list.uri).pathname;
       const claims = decodeJws(await (await fetch(`${server.origin}${path}`)).text()).payload;
       expect(decodeTokenStatusList(claims.status_list as { bits: number; lst: string }).statusAt(issued.status.status_list.idx)).toBe(1);

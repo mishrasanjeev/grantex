@@ -23,7 +23,7 @@ def test_concurrent_verifications_coalesce_registry_manifest_and_status_list_fet
     config = world.config(fetch=slow_fetch)
 
     results: list[Any] = []
-    errors: list[BaseException] = []
+    errors: list[Exception] = []
     lock = threading.Lock()
     barrier = threading.Barrier(6)
 
@@ -34,7 +34,7 @@ def test_concurrent_verifications_coalesce_registry_manifest_and_status_list_fet
             res = verify(passport, grant, req, tx(), config=config)
             with lock:
                 results.append(res)
-        except BaseException as exc:  # pragma: no cover - defensive
+        except Exception as exc:  # pragma: no cover - defensive
             with lock:
                 errors.append(exc)
 

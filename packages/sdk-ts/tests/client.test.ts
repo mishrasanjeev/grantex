@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { Grantex } from '../src/client.js';
 import { GrantexApiError, GrantexAuthError, GrantexNetworkError } from '../src/errors.js';
 

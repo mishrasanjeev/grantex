@@ -110,7 +110,7 @@ async function test_token_refresh() {
 async function test_budget_enforcement() {
   console.log('\n── 2. Budget Enforcement ──');
 
-  const { agentId, grantToken, grantId } = await setupAgent('budget');
+  const { grantId } = await setupAgent('budget');
 
   // Allocate budget
   const allocation = await grantex.budgets.allocate({ grantId, initialBudget: 100.00, currency: 'USD' });
@@ -257,7 +257,7 @@ async function test_concurrent_access() {
 async function test_payload_edge_cases() {
   console.log('\n── 6. Payload Edge Cases ──');
 
-  const { agentId, grantToken, grantId } = await setupAgent('payload');
+  const { agentId, grantId } = await setupAgent('payload');
   const agentDid = `did:grantex:${agentId}`;
 
   // Large metadata in audit log
@@ -364,7 +364,7 @@ async function test_grant_listing() {
 async function test_token_introspection() {
   console.log('\n── 8. Token Introspection Fields ──');
 
-  const { agentId, grantToken, grantId } = await setupAgent('introspect', ['calendar:read', 'email:send']);
+  const { grantToken } = await setupAgent('introspect', ['calendar:read', 'email:send']);
 
   // Online verify — check all returned fields
   const verified = await grantex.tokens.verify(grantToken);

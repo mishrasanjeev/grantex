@@ -295,19 +295,27 @@ export async function scimRoutes(app: FastifyInstance): Promise<void> {
     if (!developerId) return;
 
     const operations = request.body?.Operations ?? [];
-    const patch: Record<string, unknown> = {};
+    const patch: { active?: boolean; userName?: string; displayName?: string } = {};
 
     for (const op of operations) {
       const opLower = op.op.toLowerCase();
       if (opLower === 'replace' || opLower === 'add') {
-        if (op.path === 'active' || op.path === 'userName' || op.path === 'displayName') {
-          patch[op.path] = op.value;
+        if (op.path === 'active') {
+          patch.active = op.value as boolean;
+        } else if (op.path === 'userName') {
+          patch.userName = op.value as string;
+        } else if (op.path === 'displayName') {
+          patch.displayName = op.value as string;
         } else if (!op.path && typeof op.value === 'object' && op.value !== null) {
-          const allowed = ['active', 'userName', 'displayName'] as const;
-          for (const key of allowed) {
-            if (key in (op.value as Record<string, unknown>)) {
-              patch[key] = (op.value as Record<string, unknown>)[key];
-            }
+          const obj = op.value as Record<string, unknown>;
+          if (Object.prototype.hasOwnProperty.call(obj, 'active')) {
+            patch.active = obj['active'] as boolean;
+          }
+          if (Object.prototype.hasOwnProperty.call(obj, 'userName')) {
+            patch.userName = obj['userName'] as string;
+          }
+          if (Object.prototype.hasOwnProperty.call(obj, 'displayName')) {
+            patch.displayName = obj['displayName'] as string;
           }
         }
       }
@@ -319,9 +327,9 @@ export async function scimRoutes(app: FastifyInstance): Promise<void> {
       const tx = _tx as unknown as TxSql;
       const rows = await tx<Array<Record<string, unknown>>>`
         UPDATE scim_users
-        SET user_name    = COALESCE(${(patch['userName'] as string | undefined) ?? null}, user_name),
-            display_name = COALESCE(${(patch['displayName'] as string | undefined) ?? null}, display_name),
-            active       = COALESCE(${(patch['active'] as boolean | undefined) ?? null}, active),
+        SET user_name    = COALESCE(${patch.userName ?? null}, user_name),
+            display_name = COALESCE(${patch.displayName ?? null}, display_name),
+            active       = COALESCE(${patch.active ?? null}, active),
             updated_at   = NOW()
         WHERE id = ${request.params.id} AND developer_id = ${developerId}
         RETURNING id, external_id, user_name, display_name, active, emails, created_at, updated_at

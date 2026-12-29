@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { describeScope, SCOPE_DESCRIPTIONS } from '../src/lib/scopes.js';
+import { describeScope } from '../src/lib/scopes.js';
 
 describe('describeScope', () => {
   it('returns description for known scopes', () => {

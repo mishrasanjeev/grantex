@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import { buildTestApp, authHeader, seedAuth, sqlMock, mockRedis, TEST_AGENT, TEST_DEVELOPER } from './helpers.js';
 import type { FastifyInstance } from 'fastify';
-import { signGrantToken, initKeys } from '../src/lib/crypto.js';
+import { signGrantToken } from '../src/lib/crypto.js';
 import { decodeJwt } from 'jose';
 
 let app: FastifyInstance;
