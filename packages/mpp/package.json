@@ -1,6 +1,6 @@
 {
   "name": "@grantex/mpp",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Grantex agent identity and delegation for MPP (Machine Payments Protocol)",
   "author": {
     "name": "Sanjeev Kumar",

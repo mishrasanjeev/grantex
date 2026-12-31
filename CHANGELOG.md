@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### SDK Security Patch Releases & Dependency Hygiene (`grantex` `0.10.2`, `grantex-go` `v0.7.1`, `@grantex/mcp-auth` `4.2.2`, `@grantex/cli` `0.5.1`, `@grantex/mpp` `0.1.5`)
+- **Go SDK (`github.com/mishrasanjeev/grantex-go` `v0.7.1`) & `examples/quickstart-go`:** Upgrade `golang.org/x/crypto` from `v0.55.0` to `v0.62.0` to resolve `GO-2026-5932`, `GO-2026-6354`, and `GO-2026-6355`.
+- **Python SDK (`grantex` `0.10.2`):** Release the `_verify.py` single-flight JWKS cancellation-safety fix (narrow `BaseException` catch to `Exception`).
+- **MCP Auth (`@grantex/mcp-auth` `4.2.2`), CLI (`@grantex/cli` `0.5.1`), and MPP (`@grantex/mpp` `0.1.5`):** Release the CodeQL security hardening landed in `#2451` (`/token` typed dispatch in `mcp-auth`, `http:`/`https:` base URL protocol validation in `cli`, and `parseMiddlewareHeader` refactor in `mpp`), and add selective `publish_cli` and `publish_mpp` workflow inputs to `.github/workflows/publish-primary-sdks.yml`.
+- **Auth Service (`apps/auth-service`):** Upgrade `ws` override from `^8.23.1` to `^8.23.4` to resolve `GHSA-25qv-j4h4-x525`, `GHSA-8862-65x6-997w`, `GHSA-rx28-c24h-x234`, and `GHSA-w7p6-25gg-jppr`.
+
 ### Python SDK `0.10.1` (`grantex`)
 - Fix `AgentsClient.update` to send `PATCH /v1/agents/{id}` (matching `apps/auth-service` and `@grantex/sdk`) instead of `POST`.
 - Add native async `register_agent`, `get_agent`, `update_agent`, `delegate_grant`, and `create_principal_session` methods to `AsyncGrantex`.

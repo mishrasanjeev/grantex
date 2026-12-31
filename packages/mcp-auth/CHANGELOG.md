@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### 4.2.2
+
+- Harden `/token` endpoint grant-type dispatch and authorization checks using
+  typed handler maps and explicit callable checks (`src/endpoints/token.ts`).
+
 ### 4.2.1
 
 - Align `@grantex/sdk` dev lockfile metadata and release packaging with

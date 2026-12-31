@@ -1,6 +1,6 @@
 {
   "name": "@grantex/cli",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Agent-friendly CLI for Grantex delegated authorization",
   "author": {
     "name": "Sanjeev Kumar",

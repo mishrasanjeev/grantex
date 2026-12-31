@@ -1,5 +1,8 @@
 # Grantex Go SDK
 
+Version v0.7.1 upgrades the transitive `golang.org/x/crypto` dependency to
+`v0.62.0` to address `GO-2026-5932`, `GO-2026-6354`, and `GO-2026-6355`.
+
 Version v0.7.0 adds the fail-closed `RevocationFeed` (snapshot pagination,
 incremental long-polling, exponential backoff, and expiry pruning for O(1)
 hot-path checks), single-flight stale-while-revalidate caching on OACP JWKS
