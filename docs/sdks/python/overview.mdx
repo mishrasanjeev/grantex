@@ -6,18 +6,19 @@ description: "Install and configure the Grantex Python SDK for delegated authori
 
 ## Installation
 
-Published release: **`grantex==0.10.1`**. Published via PyPI trusted publishing
+Published release: **`grantex==0.10.2`**. Published via PyPI trusted publishing
 with digital attestations; a clean pinned public-index installation and import
-passed. Version `0.10.1` fixes `AgentsClient.update` (`PATCH /v1/agents/{id}`)
-and adds native async agent, delegation, and principal-session methods to
-`AsyncGrantex`, building on `0.10.0` (`AsyncGrantex` / `AsyncHttpClient` /
-`AsyncAuditBuffer`, single-flight SWR JWKS caching) and `Registry`,
+passed. Version `0.10.2` hardens single-flight JWKS refresh exception handling
+for cancellation safety, building on `0.10.1` (`AgentsClient.update` via
+`PATCH /v1/agents/{id}` and native async agent, delegation, and principal-session
+methods on `AsyncGrantex`), `0.10.0` (`AsyncGrantex` / `AsyncHttpClient` /
+`AsyncAuditBuffer`, single-flight SWR JWKS caching), and `Registry`,
 `ConsentBundles`, `EmergencyStop`, DPDP breach register, SSO enforcement/logout,
 `budgets.allocations`, `me`/`livez`/`health`, and explicit `null` policy clears. See
 [Release Status](/release-status).
 
 ```bash
-python -m pip install grantex==0.10.1
+python -m pip install grantex==0.10.2
 ```
 
 The unpinned `python -m pip install grantex` command follows PyPI's current
@@ -26,7 +27,7 @@ release. Keep the exact version above in reproducible builds. See
 
 ### Requirements
 
-Version `0.10.1` requires Python 3.10+ and security-fixed dependencies.
+Version `0.10.2` requires Python 3.10+ and security-fixed dependencies.
 
 Version `0.7.1` adds opt-in `current_authority`, `expected_principal_id` and
 `expected_agent_did` verification options. Use host-authenticated identity and
