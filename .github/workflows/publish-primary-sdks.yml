@@ -67,6 +67,16 @@ on:
         required: true
         default: false
         type: boolean
+      publish_cli:
+        description: 'Publish only the validated @grantex/cli package'
+        required: true
+        default: false
+        type: boolean
+      publish_mpp:
+        description: 'Publish only the validated @grantex/mpp package'
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -83,11 +93,19 @@ jobs:
       - name: Validate confirmation
         env:
           CONFIRMATION: ${{ inputs.confirmation }}
-          PUBLISH: ${{ inputs.publish_typescript_sdk || inputs.publish_x402 || inputs.publish_pypi || inputs.publish_go || inputs.publish_integrations || inputs.publish_mcp_auth || inputs.publish_mcp || inputs.publish_dpdp || inputs.publish_auxiliary_npm || inputs.publish_auxiliary_pypi || inputs.publish_auxiliary_extras || inputs.publish_async_py_integrations }}
+          PUBLISH: ${{ inputs.publish_typescript_sdk || inputs.publish_x402 || inputs.publish_pypi || inputs.publish_go || inputs.publish_integrations || inputs.publish_mcp_auth || inputs.publish_mcp || inputs.publish_dpdp || inputs.publish_auxiliary_npm || inputs.publish_auxiliary_pypi || inputs.publish_auxiliary_extras || inputs.publish_async_py_integrations || inputs.publish_cli || inputs.publish_mpp }}
         run: |
           test "$CONFIRMATION" = 'RELEASE_PRIMARY_SDKS'
           if [ "${{ inputs.publish_mcp }}" = 'true' ] && [ "${{ inputs.publish_auxiliary_npm }}" = 'true' ]; then
             echo 'Do not select MCP separately and in the auxiliary npm batch' >&2
+            exit 1
+          fi
+          if [ "${{ inputs.publish_cli }}" = 'true' ] && [ "${{ inputs.publish_integrations }}" = 'true' ]; then
+            echo 'Do not select CLI separately and in the full integration batch' >&2
+            exit 1
+          fi
+          if [ "${{ inputs.publish_mpp }}" = 'true' ] && ( [ "${{ inputs.publish_auxiliary_npm }}" = 'true' ] || [ "${{ inputs.publish_auxiliary_extras }}" = 'true' ] ); then
+            echo 'Do not select MPP separately and in an auxiliary npm batch' >&2
             exit 1
           fi
           if [ "${{ inputs.publish_integrations }}" = 'true' ] && [ "${{ inputs.publish_auxiliary_npm }}" = 'true' ]; then
@@ -182,9 +200,19 @@ jobs:
           PUBLISH_AUX_PYPI: ${{ inputs.publish_auxiliary_pypi }}
           PUBLISH_AUX_EXTRAS: ${{ inputs.publish_auxiliary_extras }}
           PUBLISH_ASYNC_PY: ${{ inputs.publish_async_py_integrations }}
+          PUBLISH_CLI: ${{ inputs.publish_cli }}
+          PUBLISH_MPP: ${{ inputs.publish_mpp }}
         run: |
           set -euo pipefail
           fail=0
+          if [ "$PUBLISH_CLI" = 'true' ]; then
+            version=$(node -p "require('./packages/cli/package.json').version")
+            node scripts/require-unpublished-npm.mjs '@grantex/cli' "$version"
+          fi
+          if [ "$PUBLISH_MPP" = 'true' ]; then
+            version=$(node -p "require('./packages/mpp/package.json').version")
+            node scripts/require-unpublished-npm.mjs '@grantex/mpp' "$version"
+          fi
           if [ "$PUBLISH_ASYNC_PY" = 'true' ]; then
             for package in google-adk crewai openai-agents strands-py; do
               name=$(grep -Eo '^name = "[^"]+"' "packages/$package/pyproject.toml" | cut -d'"' -f2)
@@ -337,12 +365,19 @@ jobs:
           node scripts/verify-mcp-consent-artifact.mjs "$RUNNER_TEMP/grantex-sdk-consumer"
 
       - name: Verify and pack DPDP and changed auxiliary npm packages
-        if: ${{ inputs.publish_dpdp || inputs.publish_auxiliary_npm || inputs.publish_mcp || inputs.publish_auxiliary_extras }}
+        if: ${{ inputs.publish_dpdp || inputs.publish_auxiliary_npm || inputs.publish_mcp || inputs.publish_auxiliary_extras || inputs.publish_mpp }}
         run: |
           set -euo pipefail
-          packages=(mcp)
+          packages=()
           if [ "${{ inputs.publish_dpdp }}" = 'true' ] || [ "${{ inputs.publish_auxiliary_npm }}" = 'true' ] || [ "${{ inputs.publish_auxiliary_extras }}" = 'true' ]; then
             packages=(dpdp gateway mcp mpp gemma conformance)
+          else
+            if [ "${{ inputs.publish_mcp }}" = 'true' ]; then
+              packages+=(mcp)
+            fi
+            if [ "${{ inputs.publish_mpp }}" = 'true' ]; then
+              packages+=(mpp)
+            fi
           fi
           for package in "${packages[@]}"; do
             (cd "packages/$package" && npm ci && npm run typecheck && npm test && npm run build && npm pack --pack-destination ../../release-artifacts/npm)
@@ -413,7 +448,7 @@ jobs:
   npm:
     name: Publish npm SDKs
     needs: verify
-    if: ${{ inputs.publish_typescript_sdk || inputs.publish_x402 || inputs.publish_integrations || inputs.publish_mcp_auth || inputs.publish_mcp || inputs.publish_dpdp || inputs.publish_auxiliary_npm || inputs.publish_auxiliary_extras }}
+    if: ${{ inputs.publish_typescript_sdk || inputs.publish_x402 || inputs.publish_integrations || inputs.publish_mcp_auth || inputs.publish_mcp || inputs.publish_dpdp || inputs.publish_auxiliary_npm || inputs.publish_auxiliary_extras || inputs.publish_cli || inputs.publish_mpp }}
     runs-on: ubuntu-latest
     environment: sdk-release
     permissions:
@@ -447,12 +482,18 @@ jobs:
           for package in cli gateway adapters strands anthropic autogen langchain vercel-ai express a2a; do
             npm publish release-artifacts/npm/grantex-$package-*.tgz --access public
           done
+      - name: Publish only CLI
+        if: ${{ inputs.publish_cli }}
+        run: npm publish release-artifacts/npm/grantex-cli-*.tgz --access public
       - name: Publish only MCP Auth
         if: ${{ inputs.publish_mcp_auth }}
         run: npm publish release-artifacts/npm/grantex-mcp-auth-*.tgz --access public
       - name: Publish only MCP server
         if: ${{ inputs.publish_mcp }}
         run: npm publish release-artifacts/npm/grantex-mcp-[0-9]*.tgz --access public
+      - name: Publish only MPP
+        if: ${{ inputs.publish_mpp }}
+        run: npm publish release-artifacts/npm/grantex-mpp-*.tgz --access public
       - name: Publish DPDP
         if: ${{ inputs.publish_dpdp }}
         run: npm publish release-artifacts/npm/grantex-dpdp-*.tgz --access public
