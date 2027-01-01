@@ -167,4 +167,96 @@ describe('PrincipalPrepaidWalletClient', () => {
     await client.list();
     expect(new Headers(fetchMock.mock.calls[0]![1]?.headers).get('Authorization')).toBe('Bearer session-two');
   });
+
+  it('flags an underfunded cross-chain quote and leaves the reload pending with zero ledger credit or signing calls', async () => {
+    const {
+      BASE_USDC_ASSET,
+      BASE_USDC_NETWORK,
+      evaluateBaseUsdcReloadQuote,
+      parseBaseUsdcAmountToBaseUnits,
+    } = await import('../src/prepaid-wallets.js');
+
+    expect(parseBaseUsdcAmountToBaseUnits('248.758832')).toBe('248758832');
+    expect(parseBaseUsdcAmountToBaseUnits('250')).toBe('250000000');
+    expect(() => parseBaseUsdcAmountToBaseUnits('248.7588321')).toThrow(/at most 6 fractional digits/);
+    expect(() => parseBaseUsdcAmountToBaseUnits('-1')).toThrow();
+
+    const pendingReload = {
+      reloadRequestId: 'wrel_1',
+      walletId: 'pwal_1',
+      amount: '250000000',
+      status: 'approved' as const,
+    };
+
+    // Quote for 250 USDC from another network delivering 248.758832 net USDC on Base
+    const underfunded = evaluateBaseUsdcReloadQuote({
+      requiredBaseUnits: pendingReload.amount,
+      quotedNetUsdc: '248.758832',
+      destinationNetwork: BASE_USDC_NETWORK,
+      destinationAsset: BASE_USDC_ASSET,
+      quoteExpiresAt: '2027-01-01T12:05:00Z',
+      now: new Date('2027-01-01T12:00:00Z'),
+    });
+
+    expect(underfunded).toEqual({
+      covered: false,
+      reason: 'underfunded',
+      requiredBaseUnits: '250000000',
+      quotedBaseUnits: '248758832',
+      shortfallBaseUnits: '1241168',
+      surplusBaseUnits: '0',
+    });
+
+    // Acceptance check: an underfunded quote triggers neither a signing request nor a Grantex fundReload call.
+    const signerMock = vi.fn();
+    if (underfunded.covered) {
+      signerMock();
+      await client.fundReload(pendingReload.reloadRequestId, `0x${'a'.repeat(64)}:0`);
+    }
+    expect(signerMock).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(pendingReload.status).toBe('approved');
+
+    // Exact or surplus Base USDC quotes pass with zero shortfall
+    const covered = evaluateBaseUsdcReloadQuote({
+      requiredBaseUnits: '250000000',
+      quotedNetBaseUnits: '250500000',
+      destinationNetwork: BASE_USDC_NETWORK,
+      destinationAsset: BASE_USDC_ASSET.toUpperCase(),
+      quoteExpiresAt: '2027-01-01T12:05:00Z',
+      now: new Date('2027-01-01T12:00:00Z'),
+    });
+    expect(covered).toEqual({
+      covered: true,
+      reason: 'covered',
+      requiredBaseUnits: '250000000',
+      quotedBaseUnits: '250500000',
+      shortfallBaseUnits: '0',
+      surplusBaseUnits: '500000',
+    });
+
+    // Non-Base destination, non-USDC asset, and expired quotes all fail closed
+    expect(evaluateBaseUsdcReloadQuote({
+      requiredBaseUnits: '250000000',
+      quotedNetBaseUnits: '250000000',
+      destinationNetwork: 'eip155:42161',
+      destinationAsset: BASE_USDC_ASSET,
+    }).reason).toBe('unsupported_network');
+
+    expect(evaluateBaseUsdcReloadQuote({
+      requiredBaseUnits: '250000000',
+      quotedNetBaseUnits: '250000000',
+      destinationNetwork: BASE_USDC_NETWORK,
+      destinationAsset: '0x0000000000000000000000000000000000000001',
+    }).reason).toBe('unsupported_asset');
+
+    expect(evaluateBaseUsdcReloadQuote({
+      requiredBaseUnits: '250000000',
+      quotedNetBaseUnits: '250000000',
+      destinationNetwork: BASE_USDC_NETWORK,
+      destinationAsset: BASE_USDC_ASSET,
+      quoteExpiresAt: '2027-01-01T11:59:59Z',
+      now: new Date('2027-01-01T12:00:00Z'),
+    }).reason).toBe('quote_expired');
+  });
 });

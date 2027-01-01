@@ -29,3 +29,10 @@ test('Base reconciliation API references resolve and match authenticated server 
   assert.deepEqual(schemas.WalletEvmPayment.required, ['signature', 'authorization']);
   assert.deepEqual(schemas.WalletReconciliation.properties.status.enum, ['reserved', 'settled', 'expired']);
 });
+
+test('Base USDC custody guide documents quote-only pre-funding coverage and rejects bridge quotes as funding proof', () => {
+  const guide = readFileSync(new URL('../../docs/guides/base-usdc-custody.mdx', import.meta.url), 'utf8');
+  assert.match(guide, /evaluateBaseUsdcReloadQuote/);
+  assert.match(guide, /Neither a bridge quote nor a source-chain transaction receipt qualifies/i);
+  assert.match(guide, /no Grantex API\s+tokens, principal session tokens, or custody keys/i);
+});

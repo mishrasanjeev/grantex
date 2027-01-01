@@ -107,6 +107,62 @@ is credited only once and chain balance must cover the total credited balance.
 Pending outgoing settlements can delay new credits until reconciliation catches
 up. Approved agent reload requests use the same proof through `fundReload`.
 
+### Optional cross-chain quote check before funding
+
+When an operator holds treasury funds on another network (for example, Arbitrum)
+and plans to bridge into native Base USDC before funding an approved reload, run
+a **quote-only coverage check** before requesting any treasury signature. This
+comparison is completely offline from Grantex custody: pass no Grantex API
+tokens, principal session tokens, or custody keys to the quote provider, and
+never give the agent permission to move treasury funds.
+
+For example, suppose an approved reload requests `250000000` base units
+(`250.000000` USDC), and a read-only quote from an external bridge API or
+Streamable HTTP quote MCP server estimates `248.758832` net USDC delivered on
+Base (`eip155:8453`) after bridge fees:
+
+```ts
+import {
+  BASE_USDC_ASSET,
+  BASE_USDC_NETWORK,
+  evaluateBaseUsdcReloadQuote,
+} from '@grantex/sdk'; // checkout build; pure integer comparison
+
+// Read-only quote returned by the operator's chosen quote provider (no signing).
+const check = evaluateBaseUsdcReloadQuote({
+  requiredBaseUnits: reloadRequest.amount, // '250000000'
+  quotedNetUsdc: '248.758832',             // 248,758,832 base units
+  destinationNetwork: BASE_USDC_NETWORK,   // 'eip155:8453'
+  destinationAsset: BASE_USDC_ASSET,       // native Base USDC
+  quoteExpiresAt: quote.expiresAt,
+});
+
+if (!check.covered) {
+  // Shortfall is 1,241,168 base units (1.241168 USDC).
+  // Leave the reload request pending/approved — do NOT sign a treasury transfer
+  // and do NOT call principal.reload() or principal.fundReload().
+  throw new Error(
+    `Quote underfunded by ${check.shortfallBaseUnits} base units (${check.reason})`,
+  );
+}
+```
+
+If the quote covers the full reload amount and the operator approves the bridge:
+
+1. Receive native Base USDC into the operator's **separate Base treasury wallet**
+   first (never bridge directly into a Grantex custody address unless your
+   funding process guarantees an exact single `Transfer` log to that wallet).
+2. Execute the operator's approved Base USDC transfer from the treasury wallet
+   to the provisioned Grantex custody address for the exact reload amount.
+3. Wait for Base finality, then call `principal.reload(...)` or
+   `principal.fundReload(...)` with that finalized Base transfer's
+   `<lowercaseTransactionHash>:<decimalLogIndex>`.
+
+**Neither a bridge quote nor a source-chain transaction receipt qualifies as
+Grantex funding proof.** `verifyFunding` fails closed unless the reference
+resolves to a finalized canonical native USDC `Transfer` log on Base
+(`eip155:8453`) crediting the provisioned custody address for the exact amount.
+
 Assign recipients, resource origins, scopes, per-transaction and cumulative
 limits through the usual principal API. Layered amount/count budgets and exact
 approval policies also apply. Hex address letter case cannot evade policy.

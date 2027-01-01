@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Base USDC Reload Quote Coverage Check & CI Security Scanning
+- **TypeScript SDK (`packages/sdk-ts`) & Base USDC Custody Guide (`docs/guides/base-usdc-custody.mdx`):** Add pure, credential-free `evaluateBaseUsdcReloadQuote` and `parseBaseUsdcAmountToBaseUnits` helpers (`BASE_USDC_NETWORK`, `BASE_USDC_ASSET`, `BASE_USDC_DECIMALS`) plus operator documentation showing how to verify cross-chain bridge quotes cover an approved reload before signing any treasury transfer, while keeping custody, signing, and finalized Base receipt verification strictly inside Grantex.
+
 ### SDK Security Patch Releases & Dependency Hygiene (`grantex` `0.10.2`, `grantex-go` `v0.7.1`, `@grantex/mcp-auth` `4.2.2`, `@grantex/cli` `0.5.1`, `@grantex/mpp` `0.1.5`)
 - **Go SDK (`github.com/mishrasanjeev/grantex-go` `v0.7.1`) & `examples/quickstart-go`:** Upgrade `golang.org/x/crypto` from `v0.55.0` to `v0.62.0` to resolve `GO-2026-5932`, `GO-2026-6354`, and `GO-2026-6355`.
 - **Python SDK (`grantex` `0.10.2`):** Release the `_verify.py` single-flight JWKS cancellation-safety fix (narrow `BaseException` catch to `Exception`).

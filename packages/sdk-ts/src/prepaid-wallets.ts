@@ -280,6 +280,181 @@ export interface PrepaidWalletActivity {
   paymentApprovals: WalletPaymentApproval[];
 }
 
+export const BASE_USDC_NETWORK = 'eip155:8453' as const;
+export const BASE_USDC_ASSET = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913' as const;
+export const BASE_USDC_DECIMALS = 6 as const;
+
+export type BaseUsdcReloadQuoteReason =
+  | 'covered'
+  | 'underfunded'
+  | 'unsupported_network'
+  | 'unsupported_asset'
+  | 'quote_expired'
+  | 'invalid_amount';
+
+export interface BaseUsdcReloadQuoteCheckInput {
+  /** Required reload amount in integer USDC base units (6 decimals), e.g. '250000000'. */
+  requiredBaseUnits: string;
+  /** Quoted net amount delivered on Base in integer base units, e.g. '248758832'. */
+  quotedNetBaseUnits?: string;
+  /** Quoted net amount delivered on Base in decimal USDC (up to 6 decimal places), e.g. '248.758832'. */
+  quotedNetUsdc?: string;
+  /** Destination CAIP-2 network returned by the quote provider; must be 'eip155:8453'. */
+  destinationNetwork: string;
+  /** Destination token contract returned by the quote provider; must be native Base USDC. */
+  destinationAsset: string;
+  /** Optional quote expiry timestamp. Expired quotes fail closed. */
+  quoteExpiresAt?: string | Date;
+  /** Optional clock override for deterministic tests. */
+  now?: Date;
+}
+
+export interface BaseUsdcReloadQuoteCheckResult {
+  /** True only when destination network/asset match Base USDC, the quote is unexpired, and quoted >= required. */
+  covered: boolean;
+  reason: BaseUsdcReloadQuoteReason;
+  requiredBaseUnits: string;
+  quotedBaseUnits: string | null;
+  shortfallBaseUnits: string;
+  surplusBaseUnits: string;
+}
+
+const UINT_BASE_UNITS_RE = /^(0|[1-9][0-9]*)$/;
+const DECIMAL_USDC_RE = /^(0|[1-9][0-9]*)(?:\.([0-9]{1,6}))?$/;
+
+/**
+ * Convert an exact non-negative decimal USDC string (up to 6 fractional digits)
+ * into an integer base-unit string without floating-point arithmetic.
+ */
+export function parseBaseUsdcAmountToBaseUnits(amount: string): string {
+  const trimmed = amount.trim();
+  const match = DECIMAL_USDC_RE.exec(trimmed);
+  if (!match) {
+    throw new Error('USDC amount must be a non-negative decimal string with at most 6 fractional digits');
+  }
+  const whole = match[1]!;
+  const frac = (match[2] ?? '').padEnd(BASE_USDC_DECIMALS, '0');
+  return (BigInt(whole) * 1_000_000n + BigInt(frac)).toString();
+}
+
+/**
+ * Pure, credential-free pre-funding comparison for operators bridging treasury
+ * funds from another network before funding a Base USDC Grantex reload.
+ *
+ * Neither a bridge quote nor a source-chain receipt qualifies as Grantex
+ * reload funding proof; only the finalized native Base USDC transfer from the
+ * operator's treasury wallet to the provisioned custody wallet qualifies.
+ */
+export function evaluateBaseUsdcReloadQuote(
+  input: BaseUsdcReloadQuoteCheckInput,
+): BaseUsdcReloadQuoteCheckResult {
+  const requiredRaw = typeof input.requiredBaseUnits === 'string' ? input.requiredBaseUnits.trim() : '';
+  if (!UINT_BASE_UNITS_RE.test(requiredRaw) || BigInt(requiredRaw) <= 0n) {
+    return {
+      covered: false,
+      reason: 'invalid_amount',
+      requiredBaseUnits: requiredRaw,
+      quotedBaseUnits: null,
+      shortfallBaseUnits: '0',
+      surplusBaseUnits: '0',
+    };
+  }
+  const required = BigInt(requiredRaw);
+
+  if (input.destinationNetwork.trim() !== BASE_USDC_NETWORK) {
+    return {
+      covered: false,
+      reason: 'unsupported_network',
+      requiredBaseUnits: required.toString(),
+      quotedBaseUnits: null,
+      shortfallBaseUnits: required.toString(),
+      surplusBaseUnits: '0',
+    };
+  }
+
+  if (input.destinationAsset.trim().toLowerCase() !== BASE_USDC_ASSET) {
+    return {
+      covered: false,
+      reason: 'unsupported_asset',
+      requiredBaseUnits: required.toString(),
+      quotedBaseUnits: null,
+      shortfallBaseUnits: required.toString(),
+      surplusBaseUnits: '0',
+    };
+  }
+
+  if (input.quoteExpiresAt !== undefined) {
+    const expiresMs = input.quoteExpiresAt instanceof Date
+      ? input.quoteExpiresAt.getTime()
+      : Date.parse(input.quoteExpiresAt);
+    const nowMs = (input.now ?? new Date()).getTime();
+    if (!Number.isFinite(expiresMs) || expiresMs <= nowMs) {
+      return {
+        covered: false,
+        reason: 'quote_expired',
+        requiredBaseUnits: required.toString(),
+        quotedBaseUnits: null,
+        shortfallBaseUnits: required.toString(),
+        surplusBaseUnits: '0',
+      };
+    }
+  }
+
+  let quoted: bigint;
+  try {
+    if (input.quotedNetBaseUnits !== undefined && input.quotedNetUsdc !== undefined) {
+      return {
+        covered: false,
+        reason: 'invalid_amount',
+        requiredBaseUnits: required.toString(),
+        quotedBaseUnits: null,
+        shortfallBaseUnits: required.toString(),
+        surplusBaseUnits: '0',
+      };
+    }
+    if (input.quotedNetBaseUnits !== undefined) {
+      const qRaw = input.quotedNetBaseUnits.trim();
+      if (!UINT_BASE_UNITS_RE.test(qRaw)) {
+        throw new Error('Invalid quotedNetBaseUnits');
+      }
+      quoted = BigInt(qRaw);
+    } else if (input.quotedNetUsdc !== undefined) {
+      quoted = BigInt(parseBaseUsdcAmountToBaseUnits(input.quotedNetUsdc));
+    } else {
+      throw new Error('Missing quoted amount');
+    }
+  } catch {
+    return {
+      covered: false,
+      reason: 'invalid_amount',
+      requiredBaseUnits: required.toString(),
+      quotedBaseUnits: null,
+      shortfallBaseUnits: required.toString(),
+      surplusBaseUnits: '0',
+    };
+  }
+
+  if (quoted < required) {
+    return {
+      covered: false,
+      reason: 'underfunded',
+      requiredBaseUnits: required.toString(),
+      quotedBaseUnits: quoted.toString(),
+      shortfallBaseUnits: (required - quoted).toString(),
+      surplusBaseUnits: '0',
+    };
+  }
+
+  return {
+    covered: true,
+    reason: 'covered',
+    requiredBaseUnits: required.toString(),
+    quotedBaseUnits: quoted.toString(),
+    shortfallBaseUnits: '0',
+    surplusBaseUnits: (quoted - required).toString(),
+  };
+}
+
 interface DpopResourceClient {
   fetch(input: string | URL, accessToken: string, init?: RequestInit): Promise<Response>;
 }
