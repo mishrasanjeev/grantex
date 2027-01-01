@@ -41,8 +41,9 @@ test('loopback HTTPS proxy terminates TLS and forwards x-forwarded-proto=https',
   await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
   const upstreamPort = upstream.address().port;
 
+  const certPem = readFileSync(certPath);
   const proxy = createLoopbackHttpsProxy({
-    cert: readFileSync(certPath),
+    cert: certPem,
     key: readFileSync(keyPath),
     targetPort: upstreamPort,
   });
@@ -57,7 +58,7 @@ test('loopback HTTPS proxy terminates TLS and forwards x-forwarded-proto=https',
           port: proxyPort,
           path: '/health',
           method: 'GET',
-          rejectUnauthorized: false,
+          ca: certPem,
         },
         (res) => {
           let body = '';
