@@ -14,7 +14,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "tsx": "^4.23.16",
+    "tsx": "^4.23.17",
     "typescript": "^7.1.2"
   },
   "author": {
