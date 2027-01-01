@@ -35,4 +35,22 @@ describe('operator-provisioned Base custody boundary', () => {
     vi.stubEnv('BASE_USDC_RPC_URL', 'http://localhost:8545');
     expect(() => baseUsdcCustody(binding)).toThrow('configuration is invalid');
   });
+  it.each([
+    'quote_arb_to_base_248758832',
+    `0x${'ab'.repeat(32)}`,
+    `eip155:42161:0x${'ab'.repeat(32)}:0`,
+  ])('rejects bridge quote IDs and non-Base receipt formats %s before crediting a reload', async (reference) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x2105' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    try {
+      await expect(baseUsdcCustody(binding).verifyFunding('250000000', reference, '0'))
+        .rejects.toThrow('Use a lowercase transactionHash:logIndex funding reference');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });
