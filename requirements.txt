@@ -11,7 +11,7 @@ idna>=3.22                        # IDNA validation fixes
 cryptography>=51.0.1              # RSA/Ed25519 key operations
 
 # ─── Framework Integrations (install as needed) ─────────────────────────────
-grantex-fastapi>=0.1.7            # FastAPI middleware (requires: fastapi>=0.115.0)
+grantex-fastapi>=0.1.8            # FastAPI middleware (requires: fastapi>=0.115.0)
 grantex-crewai>=0.2.0             # CrewAI integration
 grantex-openai-agents>=0.2.0      # OpenAI Agents SDK integration
 grantex-adk>=0.2.0                # Google ADK integration
