@@ -8,14 +8,14 @@
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.144",
-    "@grantex/sdk": "^0.10.0",
+    "@grantex/sdk": "^0.11.0",
     "@grantex/vercel-ai": "^0.1.8",
-    "ai": "^7.1.17",
+    "ai": "^7.1.22",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "tsx": "^4.23.16",
+    "tsx": "^4.23.17",
     "typescript": "^7.1.2"
   },
   "author": {
