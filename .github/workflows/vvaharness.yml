@@ -50,7 +50,11 @@ jobs:
         shell: bash
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          INPUT_SKIP_PREFLIGHT: ${{ inputs.skip_preflight }}
+          INPUT_FULL_PIPELINE: ${{ inputs.full_pipeline }}
+          INPUT_STOP_AFTER: ${{ inputs.stop_after }}
         run: |
+          set -euo pipefail
           args=(
             scan
             --repo "$GITHUB_WORKSPACE"
@@ -60,12 +64,16 @@ jobs:
             --step1-config "$GITHUB_WORKSPACE/security/vvaharness-step1.yaml"
           )
 
-          if [[ "${{ inputs.skip_preflight }}" == "true" ]]; then
+          if [[ "$INPUT_SKIP_PREFLIGHT" == "true" ]]; then
             args+=(--skip-preflight)
           fi
 
-          if [[ "${{ inputs.full_pipeline }}" != "true" && -n "${{ inputs.stop_after }}" ]]; then
-            args+=(--stop-after "${{ inputs.stop_after }}")
+          if [[ "$INPUT_FULL_PIPELINE" != "true" && -n "$INPUT_STOP_AFTER" ]]; then
+            if [[ ! "$INPUT_STOP_AFTER" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              echo "Invalid stop_after value" >&2
+              exit 1
+            fi
+            args+=(--stop-after "$INPUT_STOP_AFTER")
           fi
 
           vvaharness "${args[@]}"

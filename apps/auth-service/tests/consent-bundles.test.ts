@@ -1002,3 +1002,147 @@ describe('Consent bundle hardening regressions (C-05)', () => {
   });
 });
 
+describe('Consent bundle Wave 0 regressions (GX-C1)', () => {
+  let gxC1App: FastifyInstance;
+
+  beforeAll(async () => {
+    gxC1App = await buildTestApp();
+  });
+
+  it('preserves delegation_depth, parent_grant_id, actor_chain, and authorization_details on bundle creation from an existing grant', async () => {
+    const { decodeJwt } = await import('jose');
+    seedAuth();
+    sqlMock.mockResolvedValueOnce([{
+      id: TEST_AGENT.id,
+      did: TEST_AGENT.did,
+      scopes: ['read'],
+      key_thumbprint: 'jkt_AGENT_01',
+    }]);
+    sqlMock.mockResolvedValueOnce([]); // policies
+    sqlMock.mockResolvedValueOnce([{
+      id: 'grnt_DELEGATED_01',
+      scopes: ['read'],
+      expires_at: new Date(Date.now() + 2 * 3_600_000).toISOString(),
+      audience: 'https://merchant.example',
+      delegation_depth: 2,
+      parent_grant_id: 'grnt_PARENT_01',
+      parent_agent_did: 'did:grantex:ag_PARENT',
+      actor_chain: { sub: 'did:grantex:ag_PARENT', act: { sub: 'did:grantex:ag_ROOT' } },
+      authorization_details: [{ type: 'urn:grantex:tools:v1', tools: ['read_invoice'] }],
+      agent_key_thumbprint: 'jkt_GRANT_01',
+      fido_evidence: null,
+    }]);
+    sqlMock.mockResolvedValueOnce([]); // JWKS commerce keys
+    sqlMock.mockResolvedValueOnce([]); // JWKS OACP keys
+    sqlMock.mockResolvedValueOnce([{ id: 'grnt_DELEGATED_01' }]); // FOR SHARE lock
+    sqlMock.mockResolvedValueOnce([]); // INSERT grant_tokens
+    sqlMock.mockResolvedValueOnce([]); // INSERT consent_bundles
+
+    const res = await gxC1App.inject({
+      method: 'POST',
+      url: '/v1/consent-bundles',
+      headers: authHeader(),
+      payload: {
+        agentId: TEST_AGENT.id,
+        userId: 'user_123',
+        scopes: ['read'],
+        grantId: 'grnt_DELEGATED_01',
+        offlineTTL: '48h',
+      },
+    });
+
+    expect(res.statusCode).toBe(201);
+    const claims = decodeJwt(res.json().data.grantToken) as Record<string, unknown>;
+    const grantClaim = claims['urn:grantex:grant'] as Record<string, unknown>;
+    expect(grantClaim['delegation_depth']).toBe(2);
+    expect(grantClaim['parent_grant_id']).toBe('grnt_PARENT_01');
+    expect(claims['act']).toEqual({ sub: 'did:grantex:ag_PARENT', act: { sub: 'did:grantex:ag_ROOT' } });
+    expect(claims['authorization_details']).toEqual([{ type: 'urn:grantex:tools:v1', tools: ['read_invoice'] }]);
+    expect(claims['cnf']).toEqual({ jkt: 'jkt_GRANT_01' });
+  });
+
+  it('caps refreshed bundle expiry at underlying grant_expires_at, never extends grants.expires_at, and preserves delegation/RFC9396 claims', async () => {
+    const { decodeJwt } = await import('jose');
+    const grantExpiry = new Date(Date.now() + 900_000); // 15 minutes remaining on original grant
+    seedAuth();
+    sqlMock.mockResolvedValueOnce([{
+      id: 'bundle_CAP01',
+      agent_id: TEST_AGENT.id,
+      grant_id: 'grnt_CAP01',
+      user_id: 'user_123',
+      scopes: ['read'],
+      offline_ttl: '168h',
+      offline_expires_at: new Date(Date.now() + 300_000).toISOString(),
+      status: 'active',
+      agent_did: TEST_AGENT.did,
+      agent_status: 'active',
+      key_thumbprint: 'jkt_AGENT_02',
+      grant_status: 'active',
+      grant_audience: 'https://merchant.example',
+      grant_expires_at: grantExpiry.toISOString(),
+      delegation_depth: 3,
+      parent_grant_id: 'grnt_PARENT_02',
+      parent_agent_did: 'did:grantex:ag_PARENT2',
+      actor_chain: { sub: 'did:grantex:ag_PARENT2' },
+      grant_authorization_details: [{ type: 'urn:grantex:tools:v1', max_calls: 5 }],
+      grant_key_thumbprint: 'jkt_GRANT_02',
+      fido_evidence: null,
+    }]);
+    sqlMock.mockResolvedValueOnce([]); // JWKS commerce keys
+    sqlMock.mockResolvedValueOnce([]); // JWKS OACP keys
+    sqlMock.mockResolvedValueOnce([{ id: 'bundle_CAP01' }]); // UPDATE consent_bundles
+    sqlMock.mockResolvedValueOnce([{ id: 'grnt_CAP01' }]); // SELECT grants FOR SHARE
+    sqlMock.mockResolvedValueOnce([]); // INSERT grant_tokens
+
+    const res = await gxC1App.inject({
+      method: 'POST',
+      url: '/v1/consent-bundles/bundle_CAP01/refresh',
+      headers: authHeader(),
+    });
+
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(new Date(body.offlineExpiresAt).getTime()).toBeLessThanOrEqual(grantExpiry.getTime());
+
+    const claims = decodeJwt(body.grantToken) as Record<string, unknown>;
+    const grantClaim = claims['urn:grantex:grant'] as Record<string, unknown>;
+    expect(grantClaim['delegation_depth']).toBe(3);
+    expect(grantClaim['parent_grant_id']).toBe('grnt_PARENT_02');
+    expect(claims['act']).toEqual({ sub: 'did:grantex:ag_PARENT2' });
+    expect(claims['authorization_details']).toEqual([{ type: 'urn:grantex:tools:v1', max_calls: 5 }]);
+    expect(claims['exp']).toBeLessThanOrEqual(Math.floor(grantExpiry.getTime() / 1000));
+
+    const allSql = sqlMock.mock.calls.map((call) => (call[0] as TemplateStringsArray).join(' ')).join('\n');
+    expect(allSql).not.toContain('UPDATE grants');
+    expect(allSql).toContain('FOR SHARE');
+  });
+
+  it('refuses to refresh a bundle whose underlying grant has already expired', async () => {
+    seedAuth();
+    sqlMock.mockResolvedValueOnce([{
+      id: 'bundle_EXP01',
+      agent_id: TEST_AGENT.id,
+      grant_id: 'grnt_EXP01',
+      user_id: 'user_123',
+      scopes: ['read'],
+      offline_ttl: '48h',
+      offline_expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      status: 'active',
+      agent_did: TEST_AGENT.did,
+      agent_status: 'active',
+      grant_status: 'active',
+      grant_expires_at: new Date(Date.now() - 10_000).toISOString(),
+    }]);
+
+    const res = await gxC1App.inject({
+      method: 'POST',
+      url: '/v1/consent-bundles/bundle_EXP01/refresh',
+      headers: authHeader(),
+    });
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: 'GRANT_EXPIRED' });
+  });
+});
+
+
