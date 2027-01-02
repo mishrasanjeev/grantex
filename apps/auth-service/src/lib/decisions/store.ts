@@ -583,13 +583,11 @@ export async function createDecisionRequest(
         'caseVersion is not the current version of this case; register the new version first',
       );
     }
-    if (input.agentId !== undefined || input.grantId !== undefined) {
-      await assertIssuanceOpen(t as unknown as TxSql, {
-        developerId: input.developerId,
-        ...(input.agentId !== undefined ? { agentIds: [input.agentId] } : {}),
-        ...(input.grantId !== undefined ? { grantIds: [input.grantId] } : {}),
-      }, { path: 'decision_request', inTransaction: true });
-    }
+    await assertIssuanceOpen(t as unknown as TxSql, {
+      developerId: input.developerId,
+      ...(input.agentId !== undefined ? { agentIds: [input.agentId] } : {}),
+      ...(input.grantId !== undefined ? { grantIds: [input.grantId] } : {}),
+    }, { path: 'decision_request', inTransaction: true });
     // Retire any expired open request for the same (developer, action, case_version)
     // so an expired row cannot permanently hold the partial unique index and block
     // re-requesting the action.
@@ -775,13 +773,11 @@ export async function approveDecisionRequest(sql: Sql, input: ApproveInput): Pro
     `;
     const request = requests[0];
     if (!request) throw new DecisionError(DecisionSubReason.UNKNOWN_GRANT, 404, 'Decision request not found');
-    if (request.agent_id !== null || request.grant_id !== null) {
-      await assertIssuanceOpen(t as unknown as TxSql, {
-        developerId: session.developer_id,
-        ...(request.agent_id !== null ? { agentIds: [request.agent_id] } : {}),
-        ...(request.grant_id !== null ? { grantIds: [request.grant_id] } : {}),
-      }, { path: 'decision_approve', inTransaction: true });
-    }
+    await assertIssuanceOpen(t as unknown as TxSql, {
+      developerId: session.developer_id,
+      ...(request.agent_id !== null ? { agentIds: [request.agent_id] } : {}),
+      ...(request.grant_id !== null ? { grantIds: [request.grant_id] } : {}),
+    }, { path: 'decision_approve', inTransaction: true });
     const live = await t<(ApproverSessionRow & { idp_acr_values?: string[] })[]>`
       SELECT s.*, i.acr_values AS idp_acr_values FROM decision_approver_sessions s
       JOIN decision_approver_idps i ON i.id = s.idp_id

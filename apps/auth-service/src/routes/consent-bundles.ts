@@ -15,6 +15,63 @@ import {
   verifyOfflineAuditEntrySignature,
   type SignedOfflineAuditEntry,
 } from '../lib/offline-audit.js';
+import { parseActorClaim } from '../lib/grant-token-claims.js';
+import { grantWebAuthnEvidence, parseWebAuthnEvidence } from '../lib/webauthn-evidence.js';
+
+interface PreservedGrantClaims {
+  delegationDepth?: number;
+  parentGrnt?: string;
+  parentAgt?: string;
+  act?: Record<string, unknown>;
+  authorizationDetails?: Array<Record<string, unknown>>;
+  webauthnEvidence?: ReturnType<typeof grantWebAuthnEvidence>;
+  keyThumbprint?: string;
+}
+
+function extractPreservedGrantClaims(
+  row: Record<string, unknown>,
+  fallbackKeyThumbprint?: string,
+): PreservedGrantClaims {
+  const depthRaw = row['delegation_depth'];
+  const delegationDepth = typeof depthRaw === 'number' && Number.isSafeInteger(depthRaw) && depthRaw > 0
+    ? depthRaw
+    : (typeof depthRaw === 'string' && /^\d+$/.test(depthRaw) && Number(depthRaw) > 0 ? Number(depthRaw) : undefined);
+  const parentGrnt = typeof row['parent_grant_id'] === 'string' && row['parent_grant_id'].length > 0
+    ? row['parent_grant_id']
+    : undefined;
+  const parentAgt = typeof row['parent_agent_did'] === 'string' && row['parent_agent_did'].length > 0
+    ? row['parent_agent_did']
+    : undefined;
+
+  let act: Record<string, unknown> | undefined;
+  if (row['actor_chain'] !== null && row['actor_chain'] !== undefined) {
+    act = parseActorClaim(row['actor_chain']) as Record<string, unknown>;
+  } else if (parentAgt) {
+    act = { sub: parentAgt };
+  }
+
+  const rawDetails = row['grant_authorization_details'] ?? row['authorization_details'];
+  const authorizationDetails = Array.isArray(rawDetails) && rawDetails.length > 0
+    ? (rawDetails as Array<Record<string, unknown>>)
+    : undefined;
+
+  const webauthnEvidence = row['fido_evidence'] !== null && row['fido_evidence'] !== undefined
+    ? grantWebAuthnEvidence(parseWebAuthnEvidence(row['fido_evidence']))
+    : undefined;
+
+  const rawJkt = row['grant_key_thumbprint'] ?? row['agent_key_thumbprint'] ?? row['key_thumbprint'] ?? fallbackKeyThumbprint;
+  const keyThumbprint = typeof rawJkt === 'string' && rawJkt.length > 0 ? rawJkt : undefined;
+
+  return {
+    ...(delegationDepth !== undefined ? { delegationDepth } : {}),
+    ...(parentGrnt !== undefined ? { parentGrnt } : {}),
+    ...(parentAgt !== undefined ? { parentAgt } : {}),
+    ...(act !== undefined ? { act } : {}),
+    ...(authorizationDetails !== undefined ? { authorizationDetails } : {}),
+    ...(webauthnEvidence !== undefined ? { webauthnEvidence } : {}),
+    ...(keyThumbprint !== undefined ? { keyThumbprint } : {}),
+  };
+}
 
 interface CreateBundleBody {
   agentId: string;
@@ -238,22 +295,23 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
       let grantId = requestedGrantId?.trim() ?? newGrantId();
       let audience = requestedAudience;
       const useExistingGrant = Boolean(requestedGrantId);
+      let preservedClaims: PreservedGrantClaims = {};
 
       if (useExistingGrant) {
-        const existingGrantRows = await sql<{
-          id: string;
-          scopes: string[];
-          expires_at: string;
-          audience: string | null;
-        }[]>`
-          SELECT id, scopes, expires_at, audience
-          FROM grants
-          WHERE id = ${grantId}
-            AND developer_id = ${developerId}
-            AND agent_id = ${agentId}
-            AND principal_id = ${userId}
-            AND status = 'active'
-            AND expires_at > NOW()
+        const existingGrantRows = await sql<Array<Record<string, unknown>>>`
+          SELECT g.id, g.scopes, g.expires_at, g.audience,
+                 g.delegation_depth, g.parent_grant_id, g.actor_chain,
+                 g.authorization_details, g.agent_key_thumbprint, g.fido_evidence,
+                 parent_agent.did AS parent_agent_did
+          FROM grants g
+          LEFT JOIN grants parent_grant ON parent_grant.id = g.parent_grant_id
+          LEFT JOIN agents parent_agent ON parent_agent.id = parent_grant.agent_id
+          WHERE g.id = ${grantId}
+            AND g.developer_id = ${developerId}
+            AND g.agent_id = ${agentId}
+            AND g.principal_id = ${userId}
+            AND g.status = 'active'
+            AND g.expires_at > NOW()
         `;
         const existingGrant = existingGrantRows[0];
         if (!existingGrant) {
@@ -263,7 +321,7 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
             requestId: request.id,
           });
         }
-        const grantScopes = existingGrant.scopes ?? [];
+        const grantScopes = (existingGrant['scopes'] as string[] | null | undefined) ?? [];
         if (scopes.some((s) => !grantScopes.includes(s))) {
           return reply.status(422).send({
             message: 'Requested scopes exceed the existing grant scopes',
@@ -271,20 +329,22 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
             requestId: request.id,
           });
         }
-        if (existingGrant.audience !== null) {
-          if (audience !== undefined && audience !== existingGrant.audience) {
+        const existingAudience = existingGrant['audience'] as string | null | undefined;
+        if (existingAudience !== null && existingAudience !== undefined) {
+          if (audience !== undefined && audience !== existingAudience) {
             return reply.status(422).send({
               message: 'Requested audience does not match the existing grant audience',
               code: 'INVALID_AUDIENCE',
               requestId: request.id,
             });
           }
-          audience = existingGrant.audience;
+          audience = existingAudience;
         }
-        const existingExpiry = new Date(existingGrant.expires_at);
+        const existingExpiry = new Date(existingGrant['expires_at'] as string);
         if (existingExpiry.getTime() < offlineExpiresAt.getTime()) {
           offlineExpiresAt = existingExpiry;
         }
+        preservedClaims = extractPreservedGrantClaims(existingGrant);
       } else if (config.consentBundlesRequireExistingGrant === false) {
         // Enforce plan grant quota when minting a brand-new grant
         const subRows = await sql<{ plan: string; status?: string }[]>`
@@ -311,12 +371,11 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
       const grantExpiresAt = offlineExpiresAt;
       const jti = newTokenId();
       const agentDid = agent['did'] as string;
-      const agentKeyThumbprint = typeof agent['key_thumbprint'] === 'string'
-        ? agent['key_thumbprint'] as string
-        : undefined;
+      const agentKeyThumbprint = preservedClaims.keyThumbprint
+        ?? (typeof agent['key_thumbprint'] === 'string' ? agent['key_thumbprint'] as string : undefined);
       const expTimestamp = Math.floor(grantExpiresAt.getTime() / 1000);
 
-      // Sign grant token (preserving agent key binding cnf.jkt and audience)
+      // Sign grant token (preserving key binding, audience, delegation depth/chain, RFC 9396 details, and WebAuthn evidence)
       const grantToken = await signGrantToken({
         sub: userId,
         agt: agentDid,
@@ -327,6 +386,12 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
         grnt: grantId,
         ...(audience !== undefined ? { aud: audience } : {}),
         ...(agentKeyThumbprint !== undefined ? { cnf: { jkt: agentKeyThumbprint } } : {}),
+        ...(preservedClaims.delegationDepth !== undefined ? { delegationDepth: preservedClaims.delegationDepth } : {}),
+        ...(preservedClaims.parentGrnt !== undefined ? { parentGrnt: preservedClaims.parentGrnt } : {}),
+        ...(preservedClaims.parentAgt !== undefined ? { parentAgt: preservedClaims.parentAgt } : {}),
+        ...(preservedClaims.act !== undefined ? { act: preservedClaims.act } : {}),
+        ...(preservedClaims.authorizationDetails !== undefined ? { authorizationDetails: preservedClaims.authorizationDetails } : {}),
+        ...(preservedClaims.webauthnEvidence !== undefined ? { webauthnEvidence: preservedClaims.webauthnEvidence } : {}),
         exp: expTimestamp,
       });
 
@@ -919,10 +984,18 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
         SELECT cb.id, cb.agent_id, cb.grant_id, cb.user_id, cb.scopes,
                cb.offline_ttl, cb.offline_expires_at, cb.status,
                a.did AS agent_did, a.status AS agent_status, a.key_thumbprint,
-               g.status AS grant_status, g.audience AS grant_audience
+               g.status AS grant_status, g.audience AS grant_audience,
+               g.expires_at AS grant_expires_at, g.delegation_depth,
+               g.parent_grant_id, g.actor_chain,
+               g.authorization_details AS grant_authorization_details,
+               g.agent_key_thumbprint AS grant_key_thumbprint,
+               g.fido_evidence,
+               parent_agent.did AS parent_agent_did
         FROM consent_bundles cb
         JOIN agents a ON a.id = cb.agent_id AND a.developer_id = cb.developer_id
         JOIN grants g ON g.id = cb.grant_id AND g.developer_id = cb.developer_id
+        LEFT JOIN grants parent_grant ON parent_grant.id = g.parent_grant_id
+        LEFT JOIN agents parent_agent ON parent_agent.id = parent_grant.agent_id
         WHERE cb.id = ${bundleId} AND cb.developer_id = ${developerId}
       `;
 
@@ -964,13 +1037,37 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
         });
       }
 
+      const now = new Date();
+      const rawGrantExpiresAt = bundle['grant_expires_at'];
+      let grantExpiresAt: Date | null = null;
+      if (rawGrantExpiresAt !== undefined && rawGrantExpiresAt !== null) {
+        grantExpiresAt = new Date(rawGrantExpiresAt as string);
+        if (Number.isNaN(grantExpiresAt.getTime()) || grantExpiresAt.getTime() <= now.getTime()) {
+          return reply.status(409).send({
+            message: 'Cannot refresh a bundle whose underlying grant has expired',
+            code: 'GRANT_EXPIRED',
+            requestId: request.id,
+          });
+        }
+      }
+
       const offlineTTL = bundle['offline_ttl'] as string;
       let ttlSeconds = parseExpiresIn(offlineTTL);
       if (config.maxGrantLifetimeSeconds !== null) {
         ttlSeconds = Math.min(ttlSeconds, config.maxGrantLifetimeSeconds);
       }
-      const now = new Date();
-      const offlineExpiresAt = new Date(now.getTime() + ttlSeconds * 1000);
+      let offlineExpiresAt = new Date(now.getTime() + ttlSeconds * 1000);
+      // Never extend an offline bundle beyond the original consented grant lifetime.
+      if (grantExpiresAt !== null && grantExpiresAt.getTime() < offlineExpiresAt.getTime()) {
+        offlineExpiresAt = grantExpiresAt;
+      }
+
+      const preservedClaims = extractPreservedGrantClaims(
+        bundle as Record<string, unknown>,
+        typeof bundle['key_thumbprint'] === 'string' && bundle['key_thumbprint'].length > 0
+          ? bundle['key_thumbprint'] as string
+          : undefined,
+      );
       const jti = newTokenId();
       const grantId = bundle['grant_id'] as string;
       const grantToken = await signGrantToken({
@@ -984,9 +1081,13 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
         ...(typeof bundle['grant_audience'] === 'string' && bundle['grant_audience'].length > 0
           ? { aud: bundle['grant_audience'] as string }
           : {}),
-        ...(typeof bundle['key_thumbprint'] === 'string' && bundle['key_thumbprint'].length > 0
-          ? { cnf: { jkt: bundle['key_thumbprint'] as string } }
-          : {}),
+        ...(preservedClaims.keyThumbprint !== undefined ? { cnf: { jkt: preservedClaims.keyThumbprint } } : {}),
+        ...(preservedClaims.delegationDepth !== undefined ? { delegationDepth: preservedClaims.delegationDepth } : {}),
+        ...(preservedClaims.parentGrnt !== undefined ? { parentGrnt: preservedClaims.parentGrnt } : {}),
+        ...(preservedClaims.parentAgt !== undefined ? { parentAgt: preservedClaims.parentAgt } : {}),
+        ...(preservedClaims.act !== undefined ? { act: preservedClaims.act } : {}),
+        ...(preservedClaims.authorizationDetails !== undefined ? { authorizationDetails: preservedClaims.authorizationDetails } : {}),
+        ...(preservedClaims.webauthnEvidence !== undefined ? { webauthnEvidence: preservedClaims.webauthnEvidence } : {}),
         exp: Math.floor(offlineExpiresAt.getTime() / 1000),
       });
 
@@ -1041,15 +1142,16 @@ export async function consentBundlesRoutes(app: FastifyInstance): Promise<void> 
             throw new BundleRefreshRaceError('BUNDLE_INACTIVE');
           }
 
-          const updatedGrants = await tx<{ id: string }[]>`
-            UPDATE grants
-            SET expires_at = ${offlineExpiresAt}
+          // Verify the underlying grant is still active and unexpired without extending its lifetime.
+          const activeGrants = await tx<{ id: string }[]>`
+            SELECT id FROM grants
             WHERE id = ${grantId}
               AND developer_id = ${developerId}
               AND status = 'active'
-            RETURNING id
+              AND expires_at > NOW()
+            FOR SHARE
           `;
-          if (!updatedGrants[0]) {
+          if (!activeGrants[0]) {
             throw new BundleRefreshRaceError('GRANT_INACTIVE');
           }
 

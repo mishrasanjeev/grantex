@@ -54,7 +54,15 @@ jobs:
           npm --prefix packages/sdk-ts ci
           pip install -e "packages/sdk-py[dev]"
       - name: Measure revocation propagation
+        shell: bash
         env:
           RELEASE_DATABASE_URL: postgres://grantex_test:grantex_test@127.0.0.1:5432/grantex_test
           RELEASE_REDIS_URL: redis://127.0.0.1:6379
-        run: bash scripts/revocation-release-test.sh "${{ inputs.trials || '10' }}"
+          INPUT_TRIALS: ${{ inputs.trials || '10' }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$INPUT_TRIALS" =~ ^[1-9][0-9]{0,3}$ ]]; then
+            echo "Invalid trials count" >&2
+            exit 1
+          fi
+          bash scripts/revocation-release-test.sh "$INPUT_TRIALS"
